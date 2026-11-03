@@ -1,0 +1,24 @@
+[project]
+name = "medibot-mcp-server"
+version = "0.1.0"
+description = "MediBot demo MCP server: tools protected by AgentPass access tokens"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28.1",
+    "mcp[cli]>=2.3.0",
+    "pyjwt[crypto]>=2.15.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.3",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

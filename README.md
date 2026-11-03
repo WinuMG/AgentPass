@@ -1,0 +1,77 @@
+# AgentPass
+
+An OAuth 2.1 / OpenID Connect identity server for humans **and AI agents**, built from scratch in Java.
+
+Agents get their own identity, act for users only through narrow delegated tokens (RFC 8693 Token Exchange),
+and must get live human approval (OpenID CIBA) before risky actions such as payments. MCP tool servers use
+AgentPass for authorization.
+
+> Status: project scaffold (build plan week 1). Demo video, conformance results and load-test numbers will be
+> added here as they are produced.
+
+## Repository layout
+
+| Path | What it is | Stack |
+|---|---|---|
+| [`server/`](server) | The identity server | Java 21, Spring Boot 4, PostgreSQL, Redis |
+| [`console/`](console) | Admin console | React 19, TypeScript, Vite |
+| [`medibot/mcp-server/`](medibot/mcp-server) | Demo MCP tool server (resource server) | Python, MCP SDK |
+| [`medibot/agent/`](medibot/agent) | Demo AI agent | Python, LangGraph |
+| [`deploy/`](deploy) | Docker Compose and Helm chart | Docker, Kubernetes |
+| [`tests/`](tests) | k6 load tests and OpenID conformance results | k6 |
+| [`docs/`](docs) | Architecture, threat model, ADRs | |
+
+## Prerequisites
+
+Java 21 (Temurin), Docker Desktop, Node.js 22+, Python 3.12+ with [uv](https://docs.astral.sh/uv/), k6.
+Maven is not needed: the server uses the Maven Wrapper.
+
+## Quick start
+
+```bash
+# 1. Database and cache
+docker compose -f deploy/docker-compose.yml up -d
+
+# 2. Identity server on http://localhost:8080
+cd server
+./mvnw spring-boot:run          # Windows: mvnw.cmd spring-boot:run
+
+# 3. Admin console on http://localhost:5173 (proxies /admin/api to the server)
+cd console
+npm install
+npm run dev
+```
+
+Run the whole stack in containers instead:
+
+```bash
+docker compose -f deploy/docker-compose.yml --profile app up -d --build
+```
+
+Check it is up: `curl http://localhost:8080/actuator/health`
+
+## Build and test
+
+```bash
+cd server && ./mvnw verify          # checkstyle, unit + Testcontainers tests, JaCoCo, SpotBugs
+cd console && npm run lint && npm run build
+cd medibot/mcp-server && uv run ruff check . && uv run pytest
+cd medibot/agent && uv run ruff check . && uv run pytest
+k6 run tests/k6/token.js            # once /token supports client_credentials (week 6)
+```
+
+## Standards
+
+OAuth 2.1, OpenID Connect Core and Discovery, PKCE (RFC 7636), JWT access tokens (RFC 9068), JWKS (RFC 7517),
+Token Revocation (RFC 7009), Introspection (RFC 7662), Dynamic Client Registration (RFC 7591), Server Metadata
+(RFC 8414), Token Exchange (RFC 8693), Protected Resource Metadata (RFC 9728), OpenID CIBA, WebAuthn, TOTP (RFC 6238).
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Threat model](docs/threat-model.md)
+- [Architecture Decision Records](docs/adr)
+
+## License
+
+[Apache License 2.0](LICENSE)

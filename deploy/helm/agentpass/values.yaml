@@ -1,0 +1,29 @@
+replicaCount: 2
+
+image:
+  repository: agentpass
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8080
+
+config:
+  issuer: http://agentpass.local
+  dbUrl: jdbc:postgresql://postgres:5432/agentpass
+  redisHost: redis
+  redisPort: "6379"
+  cookieSecure: "true"
+
+# Override at install time (--set secrets.dbPassword=...) or use an external secret manager.
+secrets:
+  dbUsername: agentpass
+  dbPassword: change-me
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
