@@ -18,8 +18,9 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
-  thymeleaf:
-    cache: true
+  mvc:
+    problemdetails:
+      enabled: true # framework errors (bad JSON, 404...) answer in RFC 9457 format like our own API errors
 
 server:
   port: ${PORT:8080}

@@ -1,57 +1,57 @@
 package lk.agentpass.authn;
 
-import jakarta.validation.Valid;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import org.springframework.stereotype.Controller;
-import org.springframework.ui.Model;
-import org.springframework.validation.BindingResult;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.ModelAttribute;
+import lk.agentpass.web.ApiProblems;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The sign-up page: {@code GET /signup} shows the form, {@code POST /signup} creates the account.
+ * Sign-up API used by the React sign-up page.
+ *
+ * <ul>
+ *   <li>201 {@code {"email": ...}}: account created</li>
+ *   <li>400 {@code validation_failed} with {@code errors} per field</li>
+ *   <li>409 {@code email_taken}</li>
+ * </ul>
  */
-@Controller
+@RestController
 public class SignupController {
 
-    private static final String VIEW = "signup";
-
     private final SignupService signupService;
+    private final Validator validator;
 
-    public SignupController(SignupService signupService) {
+    public SignupController(SignupService signupService, Validator validator) {
         this.signupService = signupService;
+        this.validator = validator;
     }
 
-    @GetMapping("/signup")
-    String form(Model model) {
-        return show(model, "", Map.of());
-    }
-
-    @PostMapping("/signup")
-    String submit(@Valid @ModelAttribute SignupForm form, BindingResult validation, Model model) {
+    @PostMapping("/api/auth/signup")
+    ResponseEntity<?> signup(@RequestBody SignupRequest request) {
         Map<String, String> errors = new LinkedHashMap<>();
-        validation.getFieldErrors().forEach(error -> errors.putIfAbsent(error.getField(), error.getDefaultMessage()));
-        if (!errors.containsKey("password") && !form.passwordsMatch()) {
+        for (ConstraintViolation<SignupRequest> violation : validator.validate(request)) {
+            errors.putIfAbsent(violation.getPropertyPath().toString(), violation.getMessage());
+        }
+        if (!errors.containsKey("password") && !request.passwordsMatch()) {
             errors.put("confirmPassword", "Passwords do not match");
         }
-        if (errors.isEmpty()) {
-            try {
-                signupService.signup(form.email(), form.password());
-                // Post/Redirect/Get: refreshing the next page does not post the form again.
-                return "redirect:/login?registered";
-            } catch (EmailAlreadyRegisteredException e) {
-                errors.put("email", "This email is already registered");
-            }
+        if (!errors.isEmpty()) {
+            return ApiProblems.validation(errors);
         }
-        return show(model, form.email(), errors);
+        try {
+            User user = signupService.signup(request.email(), request.password());
+            return ResponseEntity.status(HttpStatus.CREATED).body(new SignupResponse(user.getEmail()));
+        } catch (EmailAlreadyRegisteredException e) {
+            return ApiProblems.problem(HttpStatus.CONFLICT, "email_taken", "This email is already registered");
+        }
     }
 
-    /** Only the email goes back to the page; passwords are never echoed. */
-    private static String show(Model model, String email, Map<String, String> errors) {
-        model.addAttribute("email", email);
-        model.addAttribute("errors", errors);
-        return VIEW;
+    /** Answer of a successful sign-up. */
+    record SignupResponse(String email) {
     }
 }

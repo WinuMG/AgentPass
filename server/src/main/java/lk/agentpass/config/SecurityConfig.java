@@ -1,11 +1,14 @@
 package lk.agentpass.config;
 
+import lk.agentpass.web.SpaPages;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 
 /**
@@ -16,7 +19,8 @@ import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWrite
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, CsrfTokenRepository csrfTokenRepository)
+            throws Exception {
         http
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
@@ -24,25 +28,39 @@ public class SecurityConfig {
                                 "/jwks.json",
                                 "/actuator/health/**",
                                 "/actuator/info",
-                                "/error",
-                                "/css/**",
-                                // Pages of the authn package; they check the AgentPass session themselves.
-                                "/signup",
-                                "/login",
-                                "/logout",
-                                "/account")
+                                "/error")
                         .permitAll()
+                        // The React pages (index.html for every page route) and their built files.
+                        .requestMatchers(SpaPages.ROUTES.toArray(String[]::new)).permitAll()
+                        .requestMatchers("/index.html", "/assets/**", "/favicon.svg").permitAll()
+                        // JSON API behind the pages; the controllers check the AgentPass session themselves.
+                        .requestMatchers("/api/auth/**", "/api/account").permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll())
+                // Single-page app CSRF: the token is in the XSRF-TOKEN cookie, and the React app sends it back in
+                // the X-XSRF-TOKEN header on every POST. A page on another site can neither read the cookie nor
+                // set the header.
+                .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository))
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; frame-ancestors 'none'; form-action 'self'"))
                         .referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER)))
                 .httpBasic(basic -> basic.disable())
                 .formLogin(form -> form.disable())
-                // authn.LoginController owns POST /logout; Spring's filter would otherwise answer it first.
+                // authn.LoginController owns logout (POST /api/auth/logout).
                 .logout(logout -> logout.disable());
         return http.build();
+    }
+
+    /**
+     * The CSRF cookie store, as a bean so login and logout can issue a fresh token (an old token must not survive
+     * a change of who is logged in).
+     */
+    @Bean
+    CsrfTokenRepository csrfTokenRepository() {
+        CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        repository.setCookieCustomizer(cookie -> cookie.sameSite("Lax").path("/"));
+        return repository;
     }
 
     /** Argon2id with Spring Security's recommended parameters (FR-01). */

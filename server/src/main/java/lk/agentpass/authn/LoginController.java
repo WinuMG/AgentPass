@@ -1,72 +1,69 @@
 package lk.agentpass.authn;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.time.Clock;
 import java.util.UUID;
-import org.springframework.stereotype.Controller;
-import org.springframework.ui.Model;
-import org.springframework.web.bind.annotation.GetMapping;
+import lk.agentpass.web.ApiProblems;
+import lk.agentpass.web.CsrfTokens;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Password login and logout pages. Spring Security's own login and logout are switched off: this controller owns
- * the AgentPass session (see {@link SessionKeys}).
+ * Login and logout API used by the React pages. Spring Security's own login and logout are switched off: this
+ * controller owns the AgentPass session (see {@link SessionKeys}).
+ *
+ * <ul>
+ *   <li>{@code POST /api/auth/login}: 200 {@code {"next": "/account"}}, 401 {@code invalid_credentials},
+ *       429 {@code too_many_attempts}</li>
+ *   <li>{@code POST /api/auth/logout}: 204</li>
+ * </ul>
  */
-@Controller
+@RestController
 public class LoginController {
 
     static final String INVALID_CREDENTIALS = "Email or password is wrong";
     static final String TOO_MANY_ATTEMPTS = "Too many attempts, try again later";
 
-    private static final String VIEW = "login";
-
     private final LoginService loginService;
+    private final CsrfTokens csrfTokens;
     private final Clock clock;
 
-    public LoginController(LoginService loginService, Clock clock) {
+    public LoginController(LoginService loginService, CsrfTokens csrfTokens, Clock clock) {
         this.loginService = loginService;
+        this.csrfTokens = csrfTokens;
         this.clock = clock;
     }
 
-    @GetMapping("/login")
-    String form(@RequestParam(required = false) String registered,
-                @RequestParam(required = false) String logout,
-                Model model) {
-        if (registered != null) {
-            model.addAttribute("info", "Account created, please log in");
-        } else if (logout != null) {
-            model.addAttribute("info", "You have been logged out");
-        }
-        model.addAttribute("email", "");
-        return VIEW;
-    }
-
-    @PostMapping("/login")
-    String login(@RequestParam(defaultValue = "") String email,
-                 @RequestParam(defaultValue = "") String password,
-                 HttpServletRequest request,
-                 Model model) {
-        LoginResult result = loginService.login(email, password, request.getRemoteAddr());
+    @PostMapping("/api/auth/login")
+    ResponseEntity<?> login(@RequestBody LoginRequest body, HttpServletRequest request, HttpServletResponse response) {
+        LoginResult result = loginService.login(body.email(), body.password(), request.getRemoteAddr());
         return switch (result) {
             case LoginResult.Success success -> {
                 startSession(request, success.userId());
-                // TODO(day5): when login started from /authorize, go back there instead.
-                yield "redirect:/account";
+                csrfTokens.rotate(request, response);
+                // TODO(day5): when login started from /authorize, answer with that URL instead.
+                yield ResponseEntity.ok(new LoginResponse("/account"));
             }
-            case LoginResult.InvalidCredentials invalid -> showError(model, email, INVALID_CREDENTIALS);
-            case LoginResult.Blocked blocked -> showError(model, email, TOO_MANY_ATTEMPTS);
+            case LoginResult.InvalidCredentials invalid ->
+                    ApiProblems.problem(HttpStatus.UNAUTHORIZED, "invalid_credentials", INVALID_CREDENTIALS);
+            case LoginResult.Blocked blocked ->
+                    ApiProblems.problem(HttpStatus.TOO_MANY_REQUESTS, "too_many_attempts", TOO_MANY_ATTEMPTS);
         };
     }
 
-    @PostMapping("/logout")
-    String logout(HttpServletRequest request) {
+    @PostMapping("/api/auth/logout")
+    ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
         HttpSession session = request.getSession(false);
         if (session != null) {
             session.invalidate();
         }
-        return "redirect:/login?logout";
+        csrfTokens.rotate(request, response);
+        return ResponseEntity.noContent().build();
     }
 
     private void startSession(HttpServletRequest request, UUID userId) {
@@ -80,10 +77,11 @@ public class LoginController {
         session.setAttribute(SessionKeys.LOGIN_METHOD, "password");
     }
 
-    /** Shows the page again with one message; the email is kept, the password never. */
-    private static String showError(Model model, String email, String message) {
-        model.addAttribute("error", message);
-        model.addAttribute("email", EmailAddress.normalize(email));
-        return VIEW;
+    /**
+     * Answer of a successful login.
+     *
+     * @param next where the browser should go now
+     */
+    record LoginResponse(String next) {
     }
 }
