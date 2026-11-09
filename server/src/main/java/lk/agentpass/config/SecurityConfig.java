@@ -24,7 +24,10 @@ public class SecurityConfig {
                                 "/jwks.json",
                                 "/actuator/health/**",
                                 "/actuator/info",
-                                "/error")
+                                "/error",
+                                "/css/**",
+                                // Pages of the authn package; they check the AgentPass session themselves.
+                                "/signup")
                         .permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll())

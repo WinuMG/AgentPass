@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<!-- Shared <head> for every page. Styles live in /css/app.css: the CSP (default-src 'self') blocks inline CSS. -->
+<head th:fragment="head(title)">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="${title} + ' · AgentPass'">AgentPass</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+</html>
