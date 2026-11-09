@@ -20,6 +20,8 @@ config:
 secrets:
   dbUsername: agentpass
   dbPassword: change-me
+  # Required: Base64 of 32 random bytes (openssl rand -base64 32). Same value for every replica and every upgrade.
+  masterKey: ""
 
 resources:
   requests:

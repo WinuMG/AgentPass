@@ -36,6 +36,9 @@ services:
       DB_PASSWORD: agentpass
       REDIS_HOST: redis
       AGENTPASS_ISSUER: http://localhost:8080
+      # From your shell or a .env file next to this file (openssl rand -base64 32). Without it the server stops
+      # at startup. Not ":?" here: that would break every compose command, even for postgres and redis only.
+      AGENTPASS_MASTER_KEY: ${AGENTPASS_MASTER_KEY:-}
     ports: ["8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }

@@ -33,16 +33,20 @@ Maven is not needed: the server uses the Maven Wrapper.
 # 1. Database and cache
 docker compose -f deploy/docker-compose.yml up -d
 
-# 2. Identity server on http://localhost:8080 (also serves the user pages: /login, /signup, /account)
-cd server
-./mvnw spring-boot:run          # Windows: mvnw.cmd spring-boot:run
+# 2. Master key (encrypts the token-signing keys in the database). Required, see "Master key" below.
+export AGENTPASS_MASTER_KEY="$(openssl rand -base64 32)"      # PowerShell: $env:AGENTPASS_MASTER_KEY = "..."
 
-# 3. Optional, while working on the user pages: live reload on http://localhost:5174 (proxies /api to :8080)
+# 3. Identity server on http://localhost:8080 (also serves the user pages: /login, /signup, /account)
+#    The dev profile registers the test client test-app / test-secret.
+cd server
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev     # Windows: mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"
+
+# 4. Optional, while working on the user pages: live reload on http://localhost:5174 (proxies /api to :8080)
 cd server/src/main/frontend
 npm install
 npm run dev
 
-# 4. Admin console on http://localhost:5173 (proxies /admin/api to the server)
+# 5. Admin console on http://localhost:5173 (proxies /admin/api to the server)
 cd console
 npm install
 npm run dev
@@ -55,6 +59,19 @@ docker compose -f deploy/docker-compose.yml --profile app up -d --build
 ```
 
 Check it is up: `curl http://localhost:8080/actuator/health`
+
+### Master key
+
+`AGENTPASS_MASTER_KEY` is the AES-256 key that encrypts the private signing keys (and later TOTP secrets) before
+they are stored. It must be Base64 of exactly 32 random bytes; the server refuses to start otherwise.
+
+- Generate it with a secure random source: `openssl rand -base64 32`, or
+  `python -c "import secrets,base64;print(base64.b64encode(secrets.token_bytes(32)).decode())"`.
+  Do not use PowerShell's `Get-Random`: it is not a cryptographic random generator.
+- Keep it out of git (`.env` files are ignored). In IntelliJ, set it under Run Configuration → Environment variables.
+- Keep the same value across restarts: with a different key the stored signing key cannot be decrypted and the
+  server stops at startup. Losing the key means deleting the `signing_keys` rows, which invalidates issued tokens.
+- Tests use a fixed test-only key from `server/src/test/resources/application.properties`.
 
 ## Build and test
 

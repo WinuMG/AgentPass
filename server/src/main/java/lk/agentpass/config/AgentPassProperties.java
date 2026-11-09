@@ -17,6 +17,7 @@ import org.springframework.validation.annotation.Validated;
  * @param authorizationCodeTtl lifetime of a one-time authorization code (60 seconds)
  * @param cibaRequestTtl    how long a CIBA approval request stays open (2 minutes)
  * @param loginRateLimit    how many failed logins are allowed before login is blocked
+ * @param masterKey         encrypts private keys and other secrets at rest ({@code AGENTPASS_MASTER_KEY})
  */
 @Validated
 @ConfigurationProperties(prefix = "agentpass")
@@ -26,7 +27,8 @@ public record AgentPassProperties(
         @NotNull Duration refreshTokenTtl,
         @NotNull Duration authorizationCodeTtl,
         @NotNull Duration cibaRequestTtl,
-        @NotNull @Valid LoginRateLimit loginRateLimit) {
+        @NotNull @Valid LoginRateLimit loginRateLimit,
+        @NotNull MasterKey masterKey) {
 
     /**
      * Failed-login limits (security checklist: "too many login attempts → rate limited").
