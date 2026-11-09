@@ -1,0 +1,175 @@
+/* AgentPass user pages (login, sign-up, account; later consent and approve).
+   Plain CSS file: the server's Content-Security-Policy (default-src 'self') blocks inline <style> tags. */
+
+:root {
+  --bg: #f4f6f9;
+  --card: #ffffff;
+  --text: #1d2733;
+  --muted: #5b6573;
+  --line: #d5dae1;
+  --brand: #1f3a5f;
+  --brand-hover: #2b4f7f;
+  --error: #a23b3b;
+  --error-bg: #fbeaea;
+  --ok: #2e6b34;
+  --ok-bg: #eaf4ea;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12161c;
+    --card: #1b212a;
+    --text: #e6e9ee;
+    --muted: #9aa4b2;
+    --line: #2f3844;
+    --brand: #6c9bd2;
+    --brand-hover: #8ab2e0;
+    --error: #f08a8a;
+    --error-bg: #3a2224;
+    --ok: #8fd197;
+    --ok-bg: #1f3323;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+#root {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.card {
+  width: 100%;
+  max-width: 400px;
+  padding: 32px 28px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.brand {
+  margin: 0 0 4px;
+  color: var(--brand);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+h1 {
+  margin: 0 0 24px;
+  font-size: 1.5rem;
+}
+
+.field {
+  margin-top: 16px;
+}
+
+label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+}
+
+input:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+input.invalid {
+  border-color: var(--error);
+}
+
+button {
+  width: 100%;
+  margin-top: 24px;
+  padding: 11px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--brand);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: var(--brand-hover);
+}
+
+button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+button.secondary {
+  background: transparent;
+  color: var(--brand);
+  border: 1px solid var(--line);
+}
+
+.hint,
+.muted {
+  color: var(--muted);
+}
+
+.hint,
+.field-error {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
+}
+
+.field-error {
+  color: var(--error);
+}
+
+.message {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 0.95rem;
+}
+
+.message.error {
+  background: var(--error-bg);
+  color: var(--error);
+}
+
+.message.success {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.alt {
+  margin: 20px 0 0;
+  color: var(--muted);
+  text-align: center;
+}
+
+a {
+  color: var(--brand);
+}

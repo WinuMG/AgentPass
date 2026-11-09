@@ -1,0 +1,40 @@
+// Typed calls to the AgentPass authentication API (server package lk.agentpass.authn).
+import { apiGet, apiPost } from './client.ts'
+
+export interface SignupInput {
+  email: string
+  password: string
+  confirmPassword: string
+}
+
+export interface LoginInput {
+  email: string
+  password: string
+}
+
+export interface Account {
+  email: string
+  /** ISO-8601 time of this session's login. */
+  authTime: string
+  /** "password" today; "passkey" once passkeys exist. */
+  loginMethod: string
+}
+
+/** 201 on success; 400 validation_failed (with errors per field); 409 email_taken. */
+export function signup(input: SignupInput): Promise<{ email: string }> {
+  return apiPost('/api/auth/signup', input)
+}
+
+/** 200 with where to go next; 401 invalid_credentials; 429 too_many_attempts. */
+export function login(input: LoginInput): Promise<{ next: string }> {
+  return apiPost('/api/auth/login', input)
+}
+
+export function logout(): Promise<void> {
+  return apiPost('/api/auth/logout')
+}
+
+/** 401 not_logged_in when there is no session. */
+export function getAccount(): Promise<Account> {
+  return apiGet('/api/account')
+}
