@@ -14,6 +14,7 @@ AgentPass for authorization.
 | Path | What it is | Stack |
 |---|---|---|
 | [`server/`](server) | The identity server | Java 21, Spring Boot 4, PostgreSQL, Redis |
+| [`server/src/main/frontend/`](server/src/main/frontend) | User pages: login, sign-up, account (served by the server) | React 19, TypeScript, Vite |
 | [`console/`](console) | Admin console | React 19, TypeScript, Vite |
 | [`medibot/mcp-server/`](medibot/mcp-server) | Demo MCP tool server (resource server) | Python, MCP SDK |
 | [`medibot/agent/`](medibot/agent) | Demo AI agent | Python, LangGraph |
@@ -32,11 +33,16 @@ Maven is not needed: the server uses the Maven Wrapper.
 # 1. Database and cache
 docker compose -f deploy/docker-compose.yml up -d
 
-# 2. Identity server on http://localhost:8080
+# 2. Identity server on http://localhost:8080 (also serves the user pages: /login, /signup, /account)
 cd server
 ./mvnw spring-boot:run          # Windows: mvnw.cmd spring-boot:run
 
-# 3. Admin console on http://localhost:5173 (proxies /admin/api to the server)
+# 3. Optional, while working on the user pages: live reload on http://localhost:5174 (proxies /api to :8080)
+cd server/src/main/frontend
+npm install
+npm run dev
+
+# 4. Admin console on http://localhost:5173 (proxies /admin/api to the server)
 cd console
 npm install
 npm run dev
@@ -53,7 +59,9 @@ Check it is up: `curl http://localhost:8080/actuator/health`
 ## Build and test
 
 ```bash
-cd server && ./mvnw verify          # checkstyle, unit + Testcontainers tests, JaCoCo, SpotBugs
+cd server && ./mvnw verify          # builds the user pages, then checkstyle, tests, JaCoCo, SpotBugs
+cd server && ./mvnw verify -Dskip.installnodenpm -Dskip.npm   # same, without rebuilding the user pages
+cd server/src/main/frontend && npm run lint && npm test && npm run build
 cd console && npm run lint && npm run build
 cd medibot/mcp-server && uv run ruff check . && uv run pytest
 cd medibot/agent && uv run ruff check . && uv run pytest
