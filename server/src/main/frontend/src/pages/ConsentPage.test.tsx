@@ -1,0 +1,102 @@
+import { screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { goToServerPage } from '../navigation.ts'
+import { giveCsrfCookie, jsonResponse, mockFetch, renderApp } from '../test/helpers.tsx'
+
+vi.mock('../navigation.ts', () => ({ goToServerPage: vi.fn() }))
+
+const CONSENT = {
+  requestId: 'req-1',
+  clientName: 'Test App',
+  scopes: [
+    { name: 'openid', description: 'Confirm who you are' },
+    { name: 'email', description: 'See your email address' },
+  ],
+}
+
+describe('ConsentPage', () => {
+  beforeEach(() => {
+    vi.mocked(goToServerPage).mockClear()
+  })
+
+  it('shows the app and the scopes in plain words', async () => {
+    mockFetch(jsonResponse(200, CONSENT))
+
+    renderApp('/consent')
+
+    expect(await screen.findByRole('heading', { name: 'Allow Test App?' })).toBeInTheDocument()
+    expect(screen.getByText('See your email address')).toBeInTheDocument()
+    expect(screen.getByText('Confirm who you are')).toBeInTheDocument()
+  })
+
+  it('sends Allow with the request id and goes back to the app', async () => {
+    giveCsrfCookie()
+    const fetchMock = mockFetch(
+      jsonResponse(200, CONSENT),
+      jsonResponse(200, { redirect: 'http://localhost:3000/callback?code=abc&state=xyz' }),
+    )
+    const { user } = renderApp('/consent')
+
+    await user.click(await screen.findByRole('button', { name: 'Allow' }))
+
+    await waitFor(() =>
+      expect(goToServerPage).toHaveBeenCalledWith('http://localhost:3000/callback?code=abc&state=xyz'),
+    )
+    expect(fetchMock.mock.calls[1]![0]).toBe('/api/consent')
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toEqual({ requestId: 'req-1', decision: 'allow' })
+  })
+
+  it('sends Deny', async () => {
+    giveCsrfCookie()
+    const fetchMock = mockFetch(
+      jsonResponse(200, CONSENT),
+      jsonResponse(200, { redirect: 'http://localhost:3000/callback?error=access_denied&state=xyz' }),
+    )
+    const { user } = renderApp('/consent')
+
+    await user.click(await screen.findByRole('button', { name: 'Deny' }))
+
+    await waitFor(() =>
+      expect(goToServerPage).toHaveBeenCalledWith('http://localhost:3000/callback?error=access_denied&state=xyz'),
+    )
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toEqual({ requestId: 'req-1', decision: 'deny' })
+  })
+
+  it('shows the server message when the request has ended', async () => {
+    mockFetch(
+      jsonResponse(404, {
+        status: 404,
+        code: 'no_pending_request',
+        detail: 'This sign-in request has ended. Go back to the app and start again.',
+      }),
+    )
+
+    renderApp('/consent')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('This sign-in request has ended')
+    expect(screen.queryByRole('button', { name: 'Allow' })).not.toBeInTheDocument()
+  })
+
+  it('shows an error from the answer and lets the user try again', async () => {
+    giveCsrfCookie()
+    mockFetch(
+      jsonResponse(200, CONSENT),
+      jsonResponse(409, { status: 409, code: 'consent_changed', detail: 'Another sign-in was started' }),
+    )
+    const { user } = renderApp('/consent')
+
+    await user.click(await screen.findByRole('button', { name: 'Allow' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Another sign-in was started')
+    expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled()
+    expect(goToServerPage).not.toHaveBeenCalled()
+  })
+
+  it('sends people who are not logged in to the login page', async () => {
+    mockFetch(jsonResponse(401, { status: 401, code: 'not_logged_in', detail: 'Please log in' }))
+
+    renderApp('/consent')
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/login'))
+  })
+})

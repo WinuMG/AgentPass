@@ -18,8 +18,9 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
-  thymeleaf:
-    cache: true
+  mvc:
+    problemdetails:
+      enabled: true # framework errors (bad JSON, 404...) answer in RFC 9457 format like our own API errors
 
 server:
   port: ${PORT:8080}
@@ -52,6 +53,12 @@ agentpass:
   refresh-token-ttl: 30d
   authorization-code-ttl: 60s
   ciba-request-ttl: 2m
+  # Base64 of 32 random bytes (openssl rand -base64 32). No default on purpose: never commit a real key.
+  master-key: ${AGENTPASS_MASTER_KEY}
+  login-rate-limit:
+    max-failures-per-email: 5
+    max-failures-per-ip: 20
+    window: 15m
 
 logging:
   level:

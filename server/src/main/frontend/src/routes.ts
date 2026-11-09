@@ -1,0 +1,24 @@
+// Page routes handled by React Router. Keep in sync with SpaPages.ROUTES on the server, which answers these
+// paths with index.html and opens them in SecurityConfig.
+export const ROUTES = {
+  login: '/login',
+  signup: '/signup',
+  account: '/account',
+  consent: '/consent',
+  oauthError: '/oauth/error',
+} as const
+
+const appRoutes = new Set<string>(Object.values(ROUTES))
+
+/**
+ * Only same-site paths are allowed as a destination ("/account"), never "//evil.com" or "https://evil.com".
+ * This stops the login page from being used to send people to another website (open redirect).
+ */
+export function isSafeNext(next: string): boolean {
+  return next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')
+}
+
+/** True for pages of this app; other paths (like /authorize) need a full page load on the server. */
+export function isAppRoute(path: string): boolean {
+  return appRoutes.has(new URL(path, window.location.origin).pathname)
+}
