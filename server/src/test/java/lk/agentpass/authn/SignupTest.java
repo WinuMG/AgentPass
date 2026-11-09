@@ -4,10 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.UUID;
@@ -17,12 +16,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * Sign-up against real PostgreSQL (FR-01).
+ * Sign-up API against real PostgreSQL (FR-01).
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
@@ -41,19 +41,12 @@ class SignupTest {
     private JdbcTemplate jdbc;
 
     @Test
-    void showsTheFormWithACsrfField() throws Exception {
-        mvc.perform(get("/signup"))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("name=\"_csrf\"")));
-    }
-
-    @Test
     void storesAnArgon2idHashNeverThePassword() throws Exception {
         String email = uniqueEmail();
 
         signup(email, PASSWORD, PASSWORD)
-                .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/login?registered"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").value(email));
 
         User user = users.findByEmailIgnoreCase(email).orElseThrow();
         assertThat(user.getPasswordHash()).startsWith("$argon2id$").doesNotContain(PASSWORD);
@@ -66,21 +59,21 @@ class SignupTest {
         String local = "kasun-" + UUID.randomUUID();
 
         signup("  " + local.toUpperCase() + "@Example.COM ", PASSWORD, PASSWORD)
-                .andExpect(redirectedUrl("/login?registered"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").value(local + "@example.com"));
 
         assertThat(rowsWithEmail(local + "@example.com")).isEqualTo(1);
-        assertThat(users.findByEmailIgnoreCase(local + "@example.com").orElseThrow().getEmail())
-                .isEqualTo(local + "@example.com");
     }
 
     @Test
     void refusesAnEmailThatIsAlreadyRegisteredInAnyLetterCase() throws Exception {
         String email = uniqueEmail();
-        signup(email, PASSWORD, PASSWORD).andExpect(redirectedUrl("/login?registered"));
+        signup(email, PASSWORD, PASSWORD).andExpect(status().isCreated());
 
         signup(email.toUpperCase(), PASSWORD, PASSWORD)
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("This email is already registered")));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("email_taken"))
+                .andExpect(jsonPath("$.detail").value("This email is already registered"));
 
         assertThat(rowsWithEmail(email)).isEqualTo(1);
     }
@@ -90,8 +83,9 @@ class SignupTest {
         String email = uniqueEmail();
 
         signup(email, "elevenchars", "elevenchars")
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Password must be 12 to 128 characters long")));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("validation_failed"))
+                .andExpect(jsonPath("$.errors.password").value("Password must be 12 to 128 characters long"));
 
         assertThat(rowsWithEmail(email)).isZero();
     }
@@ -101,7 +95,9 @@ class SignupTest {
         String email = uniqueEmail();
         String tooLong = "x".repeat(129);
 
-        signup(email, tooLong, tooLong).andExpect(status().isOk());
+        signup(email, tooLong, tooLong)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.password").exists());
 
         assertThat(rowsWithEmail(email)).isZero();
     }
@@ -111,8 +107,8 @@ class SignupTest {
         String email = uniqueEmail();
 
         signup(email, PASSWORD, PASSWORD + "!")
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Passwords do not match")));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.confirmPassword").value("Passwords do not match"));
 
         assertThat(rowsWithEmail(email)).isZero();
     }
@@ -120,14 +116,21 @@ class SignupTest {
     @Test
     void refusesAnInvalidEmail() throws Exception {
         signup("not-an-email", PASSWORD, PASSWORD)
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Enter a valid email address")));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.email").value("Enter a valid email address"));
 
         assertThat(rowsWithEmail("not-an-email")).isZero();
     }
 
     @Test
-    void neverEchoesThePasswordBackToThePage() throws Exception {
+    void answersInProblemDetailsFormat() throws Exception {
+        signup("not-an-email", PASSWORD, PASSWORD)
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void neverEchoesThePassword() throws Exception {
         signup(uniqueEmail(), PASSWORD, PASSWORD + "!")
                 .andExpect(content().string(not(containsString(PASSWORD))));
     }
@@ -136,26 +139,41 @@ class SignupTest {
     void requiresTheCsrfToken() throws Exception {
         String email = uniqueEmail();
 
-        mvc.perform(post("/signup")
-                        .param("email", email)
-                        .param("password", PASSWORD)
-                        .param("confirmPassword", PASSWORD))
+        mvc.perform(post("/api/auth/signup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(email, PASSWORD, PASSWORD)))
                 .andExpect(status().isForbidden());
 
         assertThat(rowsWithEmail(email)).isZero();
     }
 
+    @Test
+    void refusesFormPostsSoOtherSitesCannotSubmitIt() throws Exception {
+        mvc.perform(post("/api/auth/signup")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("email", uniqueEmail())
+                        .param("password", PASSWORD)
+                        .param("confirmPassword", PASSWORD))
+                .andExpect(status().isUnsupportedMediaType());
+    }
+
     private ResultActions signup(String email, String password, String confirmPassword) throws Exception {
-        return mvc.perform(post("/signup")
+        return mvc.perform(post("/api/auth/signup")
                 .with(csrf())
-                .param("email", email)
-                .param("password", password)
-                .param("confirmPassword", confirmPassword));
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(email, password, confirmPassword)));
+    }
+
+    private static String json(String email, String password, String confirmPassword) {
+        return """
+                {"email": "%s", "password": "%s", "confirmPassword": "%s"}"""
+                .formatted(email, password, confirmPassword);
     }
 
     private int rowsWithEmail(String email) {
         Integer rows = jdbc.queryForObject(
-                "select count(*) from users where lower(email) = lower(?)", Integer.class, email);
+                "select count(*) from users where lower(email) = lower(?)", Integer.class, email.trim());
         return rows == null ? 0 : rows;
     }
 
