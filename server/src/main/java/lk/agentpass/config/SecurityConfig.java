@@ -27,7 +27,10 @@ public class SecurityConfig {
                                 "/error",
                                 "/css/**",
                                 // Pages of the authn package; they check the AgentPass session themselves.
-                                "/signup")
+                                "/signup",
+                                "/login",
+                                "/logout",
+                                "/account")
                         .permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll())
@@ -36,7 +39,9 @@ public class SecurityConfig {
                                 "default-src 'self'; frame-ancestors 'none'; form-action 'self'"))
                         .referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER)))
                 .httpBasic(basic -> basic.disable())
-                .formLogin(form -> form.disable());
+                .formLogin(form -> form.disable())
+                // authn.LoginController owns POST /logout; Spring's filter would otherwise answer it first.
+                .logout(logout -> logout.disable());
         return http.build();
     }
 

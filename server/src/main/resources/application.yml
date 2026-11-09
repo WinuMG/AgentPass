@@ -52,6 +52,10 @@ agentpass:
   refresh-token-ttl: 30d
   authorization-code-ttl: 60s
   ciba-request-ttl: 2m
+  login-rate-limit:
+    max-failures-per-email: 5
+    max-failures-per-ip: 20
+    window: 15m
 
 logging:
   level:
