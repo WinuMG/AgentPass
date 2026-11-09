@@ -164,6 +164,19 @@ button.secondary {
   color: var(--ok);
 }
 
+.scopes {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.scopes li + li {
+  margin-top: 6px;
+}
+
+.actions button + button {
+  margin-top: 12px;
+}
+
 .alt {
   margin: 20px 0 0;
   color: var(--muted);

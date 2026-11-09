@@ -10,7 +10,7 @@ import java.util.List;
  */
 public final class SpaPages {
 
-    public static final List<String> ROUTES = List.of("/login", "/signup", "/account");
+    public static final List<String> ROUTES = List.of("/login", "/signup", "/account", "/consent", "/oauth/error");
 
     private SpaPages() {
     }

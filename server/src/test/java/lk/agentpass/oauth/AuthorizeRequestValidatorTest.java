@@ -1,0 +1,304 @@
+package lk.agentpass.oauth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.Optional;
+import lk.agentpass.oauth.AuthorizeValidation.Reason;
+import lk.agentpass.oauth.AuthorizeValidation.RedirectError;
+import lk.agentpass.oauth.AuthorizeValidation.ShowError;
+import lk.agentpass.oauth.AuthorizeValidation.Valid;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
+
+/**
+ * Every rule of the {@code /authorize} check (Day 4, rules a–f), in order.
+ */
+class AuthorizeRequestValidatorTest {
+
+    static final String CALLBACK = "http://localhost:3000/callback";
+    /** RFC 7636, Appendix B. */
+    static final String CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+    private final ClientRepository clients = mock(ClientRepository.class);
+    private final AuthorizeRequestValidator validator = new AuthorizeRequestValidator(clients);
+
+    @BeforeEach
+    void registerTestApp() {
+        when(clients.findById(anyString())).thenReturn(Optional.empty());
+        when(clients.findById("test-app")).thenReturn(Optional.of(Client.confidential(
+                "test-app", "Test App", ClientSecrets.hash("test-secret"),
+                List.of(CALLBACK),
+                List.of("openid", "profile", "email", "doctors:read"),
+                List.of("authorization_code", "refresh_token"))));
+    }
+
+    @Test
+    void validRequestPasses() {
+        AuthorizeValidation result = validator.validate(validParams());
+
+        assertThat(result).isInstanceOfSatisfying(Valid.class, valid -> {
+            AuthorizationRequest request = valid.request();
+            assertThat(request.clientId()).isEqualTo("test-app");
+            assertThat(request.redirectUri()).isEqualTo(CALLBACK);
+            assertThat(request.scopes()).containsExactly("openid", "email");
+            assertThat(request.state()).isEqualTo("xyz");
+            assertThat(request.codeChallenge()).isEqualTo(CHALLENGE);
+            assertThat(request.nonce()).isEqualTo("n-1");
+        });
+    }
+
+    // a) client_id
+
+    @Test
+    void unknownClientShowsTheErrorPage() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("client_id", "no-such-app");
+
+        assertThat(validator.validate(params)).isEqualTo(new ShowError(Reason.UNKNOWN_CLIENT));
+    }
+
+    @Test
+    void missingClientShowsTheErrorPage() {
+        MultiValueMap<String, String> params = validParams();
+        params.remove("client_id");
+
+        assertThat(validator.validate(params)).isEqualTo(new ShowError(Reason.UNKNOWN_CLIENT));
+    }
+
+    @Test
+    void repeatedClientIdShowsTheErrorPage() {
+        MultiValueMap<String, String> params = validParams();
+        params.add("client_id", "test-app");
+
+        assertThat(validator.validate(params)).isEqualTo(new ShowError(Reason.UNKNOWN_CLIENT));
+    }
+
+    @Test
+    void unknownClientIsCheckedBeforeTheRedirectUri() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("client_id", "no-such-app");
+        params.set("redirect_uri", "https://evil.example/steal");
+
+        assertThat(validator.validate(params)).isEqualTo(new ShowError(Reason.UNKNOWN_CLIENT));
+    }
+
+    // b) redirect_uri: exact match only
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "http://localhost:3000/callback/evil",
+        "http://localhost:3000/callback/",
+        "HTTP://localhost:3000/callback",
+        "http://LOCALHOST:3000/callback",
+        "http://localhost:3000/callbacK",
+        "http://localhost:3000/callback?x=1",
+        "http://localhost:3000/callback#x",
+        "http://localhost:3000/callback%2F..",
+        "http://localhost:3000/callback ",
+        "http://localhost:3001/callback",
+        "https://localhost:3000/callback",
+        "http://localhost:3000@evil.example/callback",
+        "https://evil.example/callback",
+        ""
+    })
+    void anyOtherRedirectUriShowsTheErrorPage(String redirectUri) {
+        MultiValueMap<String, String> params = validParams();
+        params.set("redirect_uri", redirectUri);
+
+        assertThat(validator.validate(params)).isEqualTo(new ShowError(Reason.INVALID_REDIRECT_URI));
+    }
+
+    @Test
+    void missingRedirectUriShowsTheErrorPage() {
+        MultiValueMap<String, String> params = validParams();
+        params.remove("redirect_uri");
+
+        assertThat(validator.validate(params)).isEqualTo(new ShowError(Reason.INVALID_REDIRECT_URI));
+    }
+
+    @Test
+    void repeatedRedirectUriShowsTheErrorPage() {
+        MultiValueMap<String, String> params = validParams();
+        params.add("redirect_uri", "https://evil.example/steal");
+
+        assertThat(validator.validate(params)).isEqualTo(new ShowError(Reason.INVALID_REDIRECT_URI));
+    }
+
+    @Test
+    void badRedirectUriIsCheckedBeforeEverythingElse() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("redirect_uri", "https://evil.example/steal");
+        params.set("response_type", "token");
+        params.remove("code_challenge");
+
+        assertThat(validator.validate(params)).isEqualTo(new ShowError(Reason.INVALID_REDIRECT_URI));
+    }
+
+    // c) response_type
+
+    @ParameterizedTest
+    @ValueSource(strings = {"token", "code token", "CODE", ""})
+    void otherResponseTypeIsRedirectedBack(String responseType) {
+        MultiValueMap<String, String> params = validParams();
+        params.set("response_type", responseType);
+
+        assertThat(validator.validate(params)).isEqualTo(
+                new RedirectError(CALLBACK, "unsupported_response_type", "response_type must be code", "xyz"));
+    }
+
+    @Test
+    void missingResponseTypeIsRedirectedBack() {
+        MultiValueMap<String, String> params = validParams();
+        params.remove("response_type");
+
+        assertThat(validator.validate(params))
+                .isInstanceOfSatisfying(RedirectError.class,
+                        error -> assertThat(error.error()).isEqualTo("unsupported_response_type"));
+    }
+
+    @Test
+    void clientWithoutTheCodeGrantIsRefused() {
+        when(clients.findById("machine-app")).thenReturn(Optional.of(Client.confidential(
+                "machine-app", "Machine", ClientSecrets.hash("s"), List.of(CALLBACK), List.of("openid"),
+                List.of("client_credentials"))));
+        MultiValueMap<String, String> params = validParams();
+        params.set("client_id", "machine-app");
+        params.set("scope", "openid");
+
+        assertThat(validator.validate(params))
+                .isInstanceOfSatisfying(RedirectError.class,
+                        error -> assertThat(error.error()).isEqualTo("unauthorized_client"));
+    }
+
+    // d) PKCE
+
+    @Test
+    void missingCodeChallengeIsInvalid() {
+        MultiValueMap<String, String> params = validParams();
+        params.remove("code_challenge");
+
+        assertInvalidRequest(params);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "too-short",
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw+cM",
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM="
+    })
+    void malformedCodeChallengeIsInvalid(String challenge) {
+        MultiValueMap<String, String> params = validParams();
+        params.set("code_challenge", challenge);
+
+        assertInvalidRequest(params);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"plain", "s256", ""})
+    void methodOtherThanS256IsInvalid(String method) {
+        MultiValueMap<String, String> params = validParams();
+        params.set("code_challenge_method", method);
+
+        assertInvalidRequest(params);
+    }
+
+    @Test
+    void missingMethodIsInvalidBecauseItMeansPlain() {
+        MultiValueMap<String, String> params = validParams();
+        params.remove("code_challenge_method");
+
+        assertInvalidRequest(params);
+    }
+
+    // e) scope
+
+    @Test
+    void scopeNotAllowedForTheAppIsRefused() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("scope", "openid appointments:book");
+
+        assertThat(validator.validate(params)).isEqualTo(
+                new RedirectError(CALLBACK, "invalid_scope", "The requested scope is not allowed", "xyz"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    void emptyScopeIsRefused(String scope) {
+        MultiValueMap<String, String> params = validParams();
+        params.set("scope", scope);
+
+        assertThat(validator.validate(params))
+                .isInstanceOfSatisfying(RedirectError.class,
+                        error -> assertThat(error.error()).isEqualTo("invalid_scope"));
+    }
+
+    @Test
+    void repeatedScopeNamesAreCountedOnce() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("scope", "email openid email");
+
+        assertThat(validator.validate(params)).isInstanceOfSatisfying(Valid.class,
+                valid -> assertThat(valid.request().scopes()).containsExactly("email", "openid"));
+    }
+
+    // f) state
+
+    @Test
+    void stateComesBackUnchangedOnEveryError() {
+        String state = "a b&c={x}%20ü";
+        MultiValueMap<String, String> params = validParams();
+        params.set("state", state);
+        params.set("response_type", "token");
+
+        assertThat(validator.validate(params))
+                .isInstanceOfSatisfying(RedirectError.class, error -> assertThat(error.state()).isEqualTo(state));
+    }
+
+    @Test
+    void noStateIsSentBackWhenTheAppSentNone() {
+        MultiValueMap<String, String> params = validParams();
+        params.remove("state");
+        params.set("scope", "admin");
+
+        assertThat(validator.validate(params))
+                .isInstanceOfSatisfying(RedirectError.class, error -> assertThat(error.state()).isNull());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce"})
+    void repeatedParameterIsInvalid(String name) {
+        MultiValueMap<String, String> params = validParams();
+        params.add(name, "second");
+
+        assertInvalidRequest(params);
+    }
+
+    private void assertInvalidRequest(MultiValueMap<String, String> params) {
+        assertThat(validator.validate(params)).isInstanceOfSatisfying(RedirectError.class, error -> {
+            assertThat(error.redirectUri()).isEqualTo(CALLBACK);
+            assertThat(error.error()).isEqualTo("invalid_request");
+            assertThat(error.state()).isEqualTo("xyz");
+        });
+    }
+
+    static MultiValueMap<String, String> validParams() {
+        MultiValueMap<String, String> params = new LinkedMultiValueMap<>();
+        params.add("response_type", "code");
+        params.add("client_id", "test-app");
+        params.add("redirect_uri", CALLBACK);
+        params.add("scope", "openid email");
+        params.add("state", "xyz");
+        params.add("code_challenge", CHALLENGE);
+        params.add("code_challenge_method", "S256");
+        params.add("nonce", "n-1");
+        return params;
+    }
+}

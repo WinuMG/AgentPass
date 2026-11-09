@@ -34,7 +34,9 @@ public class SecurityConfig {
                         .requestMatchers(SpaPages.ROUTES.toArray(String[]::new)).permitAll()
                         .requestMatchers("/index.html", "/assets/**", "/favicon.svg").permitAll()
                         // JSON API behind the pages; the controllers check the AgentPass session themselves.
-                        .requestMatchers("/api/auth/**", "/api/account").permitAll()
+                        .requestMatchers("/api/auth/**", "/api/account", "/api/consent").permitAll()
+                        // OAuth endpoints check the request and the session themselves.
+                        .requestMatchers("/authorize").permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll())
                 // Single-page app CSRF: the token is in the XSRF-TOKEN cookie, and the React app sends it back in

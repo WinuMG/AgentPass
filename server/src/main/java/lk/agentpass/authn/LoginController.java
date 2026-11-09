@@ -18,7 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
  * controller owns the AgentPass session (see {@link SessionKeys}).
  *
  * <ul>
- *   <li>{@code POST /api/auth/login}: 200 {@code {"next": "/account"}}, 401 {@code invalid_credentials},
+ *   <li>{@code POST /api/auth/login}: 200 {@code {"next": "/account"}} (or the {@code /authorize} request that
+ *       sent the user here), 401 {@code invalid_credentials},
  *       429 {@code too_many_attempts}</li>
  *   <li>{@code POST /api/auth/logout}: 204</li>
  * </ul>
@@ -46,8 +47,7 @@ public class LoginController {
             case LoginResult.Success success -> {
                 startSession(request, success.userId());
                 csrfTokens.rotate(request, response);
-                // TODO(day5): when login started from /authorize, answer with that URL instead.
-                yield ResponseEntity.ok(new LoginResponse("/account"));
+                yield ResponseEntity.ok(new LoginResponse(nextPage(request.getSession())));
             }
             case LoginResult.InvalidCredentials invalid ->
                     ApiProblems.problem(HttpStatus.UNAUTHORIZED, "invalid_credentials", INVALID_CREDENTIALS);
@@ -75,6 +75,19 @@ public class LoginController {
         session.setAttribute(SessionKeys.USER_ID, userId);
         session.setAttribute(SessionKeys.AUTH_TIME, clock.instant());
         session.setAttribute(SessionKeys.LOGIN_METHOD, "password");
+    }
+
+    /**
+     * Back to the {@code /authorize} request that sent the user here, else the account page. The saved value is
+     * checked again so that nothing but our own {@code /authorize} can ever be the destination (no open redirect).
+     */
+    private static String nextPage(HttpSession session) {
+        Object saved = session.getAttribute(SessionKeys.CONTINUE);
+        session.removeAttribute(SessionKeys.CONTINUE);
+        if (saved instanceof String path && (path.equals("/authorize") || path.startsWith("/authorize?"))) {
+            return path;
+        }
+        return "/account";
     }
 
     /**

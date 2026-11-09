@@ -1,0 +1,116 @@
+package lk.agentpass.oauth;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
+import lk.agentpass.oauth.AuthorizeValidation.Reason;
+import lk.agentpass.oauth.AuthorizeValidation.RedirectError;
+import lk.agentpass.oauth.AuthorizeValidation.ShowError;
+import lk.agentpass.oauth.AuthorizeValidation.Valid;
+import org.springframework.stereotype.Component;
+import org.springframework.util.MultiValueMap;
+
+/**
+ * Checks a {@code /authorize} request (FR-02) before anything is shown to the user.
+ *
+ * <p>The order is a security rule: the app ({@code client_id}) and its return address ({@code redirect_uri}) are
+ * checked first, and until both are trusted no error is ever sent to the return address. Otherwise anyone could use
+ * AgentPass to send people to a site of their choice (open redirect) or receive their login.
+ */
+@Component
+public class AuthorizeRequestValidator {
+
+    static final String AUTHORIZATION_CODE = "authorization_code";
+
+    /** RFC 7636, Section 4.2: BASE64URL(SHA-256(verifier)) is 43 characters; up to 128 are allowed. */
+    private static final Pattern CODE_CHALLENGE = Pattern.compile("[A-Za-z0-9._~-]{43,128}");
+
+    private static final int MAX_CLIENT_ID_LENGTH = 100;
+
+    private static final List<String> SINGLE_VALUE_PARAMETERS = List.of(
+            "response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce");
+
+    private final ClientRepository clients;
+
+    public AuthorizeRequestValidator(ClientRepository clients) {
+        this.clients = clients;
+    }
+
+    /** Checks the query parameters of one {@code /authorize} request. */
+    public AuthorizeValidation validate(MultiValueMap<String, String> params) {
+        // a) the app must be registered
+        Optional<String> clientId = single(params, "client_id");
+        Optional<Client> client = clientId
+                .filter(id -> !id.isBlank() && id.length() <= MAX_CLIENT_ID_LENGTH)
+                .flatMap(clients::findById);
+        if (client.isEmpty()) {
+            return new ShowError(Reason.UNKNOWN_CLIENT);
+        }
+
+        // b) exact, letter-by-letter match with a registered return address: no prefix or normalised match
+        Optional<String> redirectUri = single(params, "redirect_uri");
+        if (redirectUri.isEmpty() || !client.get().getRedirectUris().contains(redirectUri.get())) {
+            return new ShowError(Reason.INVALID_REDIRECT_URI);
+        }
+
+        // From here on the return address is trusted, so errors go back to the app, always with its state (f).
+        String uri = redirectUri.get();
+        String state = params.getFirst("state");
+        for (String name : SINGLE_VALUE_PARAMETERS) {
+            if (count(params, name) > 1) {
+                return new RedirectError(uri, "invalid_request", name + " must not be repeated", state);
+            }
+        }
+
+        // c) only the authorization code flow exists in OAuth 2.1
+        if (!"code".equals(params.getFirst("response_type"))) {
+            return new RedirectError(uri, "unsupported_response_type", "response_type must be code", state);
+        }
+        if (!client.get().getGrantTypes().contains(AUTHORIZATION_CODE)) {
+            return new RedirectError(uri, "unauthorized_client",
+                    "This client may not use the authorization code flow", state);
+        }
+
+        // d) PKCE is required for every client, and only S256 ("plain" would send the secret itself)
+        String codeChallenge = params.getFirst("code_challenge");
+        if (codeChallenge == null || !CODE_CHALLENGE.matcher(codeChallenge).matches()) {
+            return new RedirectError(uri, "invalid_request", "code_challenge is missing or malformed", state);
+        }
+        if (!"S256".equals(params.getFirst("code_challenge_method"))) {
+            return new RedirectError(uri, "invalid_request", "code_challenge_method must be S256", state);
+        }
+
+        // e) every requested scope must be allowed for this app
+        Set<String> scopes = parseScopes(params.getFirst("scope"));
+        if (scopes.isEmpty() || !client.get().getAllowedScopes().containsAll(scopes)) {
+            return new RedirectError(uri, "invalid_scope", "The requested scope is not allowed", state);
+        }
+
+        return new Valid(new AuthorizationRequest(
+                client.get().getId(), uri, List.copyOf(scopes), state, codeChallenge, params.getFirst("nonce")));
+    }
+
+    /** The value of a parameter given exactly once; a missing or repeated parameter gives empty. */
+    private static Optional<String> single(MultiValueMap<String, String> params, String name) {
+        return count(params, name) == 1 ? Optional.ofNullable(params.getFirst(name)) : Optional.empty();
+    }
+
+    private static int count(MultiValueMap<String, String> params, String name) {
+        List<String> values = params.get(name);
+        return values == null ? 0 : values.size();
+    }
+
+    private static Set<String> parseScopes(String scope) {
+        Set<String> scopes = new LinkedHashSet<>();
+        if (scope != null) {
+            for (String part : scope.split(" ")) {
+                if (!part.isEmpty()) {
+                    scopes.add(part);
+                }
+            }
+        }
+        return scopes;
+    }
+}

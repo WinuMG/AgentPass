@@ -1,8 +1,28 @@
 import { screen, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { goToServerPage } from '../navigation.ts'
 import { giveCsrfCookie, jsonResponse, mockFetch, renderApp } from '../test/helpers.tsx'
 
+vi.mock('../navigation.ts', () => ({ goToServerPage: vi.fn() }))
+
 describe('LoginPage', () => {
+  beforeEach(() => {
+    vi.mocked(goToServerPage).mockClear()
+  })
+
+  it('goes back to /authorize with a full page load after login', async () => {
+    giveCsrfCookie()
+    const next = '/authorize?response_type=code&client_id=test-app&state=xyz'
+    mockFetch(jsonResponse(200, { next }))
+    const { user } = renderApp('/login')
+
+    await user.type(screen.getByLabelText('Email'), 'kasun@example.com')
+    await user.type(screen.getByLabelText('Password'), 'correct horse battery')
+    await user.click(screen.getByRole('button', { name: 'Log in' }))
+
+    await waitFor(() => expect(goToServerPage).toHaveBeenCalledWith(next))
+  })
+
   it('says the account was created after sign-up', () => {
     renderApp('/login?registered')
 

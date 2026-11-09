@@ -4,6 +4,8 @@ export const ROUTES = {
   login: '/login',
   signup: '/signup',
   account: '/account',
+  consent: '/consent',
+  oauthError: '/oauth/error',
 } as const
 
 const appRoutes = new Set<string>(Object.values(ROUTES))
@@ -16,7 +18,7 @@ export function isSafeNext(next: string): boolean {
   return next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')
 }
 
-/** True for pages of this app; other paths (later /authorize) need a full page load on the server. */
+/** True for pages of this app; other paths (like /authorize) need a full page load on the server. */
 export function isAppRoute(path: string): boolean {
   return appRoutes.has(new URL(path, window.location.origin).pathname)
 }

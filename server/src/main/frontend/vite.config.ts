@@ -12,6 +12,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': 'http://localhost:8080',
+      '/authorize': 'http://localhost:8080',
     },
   },
   build: {

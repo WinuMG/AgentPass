@@ -5,6 +5,7 @@ import { messageOf } from '../api/client.ts'
 import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
 import { TextField } from '../components/TextField.tsx'
+import { goToServerPage } from '../navigation.ts'
 import { ROUTES, isAppRoute, isSafeNext } from '../routes.ts'
 
 export default function LoginPage() {
@@ -31,8 +32,8 @@ export default function LoginPage() {
       if (isAppRoute(destination)) {
         navigate(destination, { replace: true })
       } else {
-        // A server page (from Day 5: back to /authorize), so load it from the server.
-        window.location.assign(destination)
+        // A server page (back to /authorize), so load it from the server.
+        goToServerPage(destination)
       }
     } catch (err) {
       // The server sends one message for "wrong password" and "unknown email" on purpose.
