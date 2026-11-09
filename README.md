@@ -6,8 +6,9 @@ Agents get their own identity, act for users only through narrow delegated token
 and must get live human approval (OpenID CIBA) before risky actions such as payments. MCP tool servers use
 AgentPass for authorization.
 
-> Status: project scaffold (build plan week 1). Demo video, conformance results and load-test numbers will be
-> added here as they are produced.
+> Status: Milestone 1 reached (week 1): sign-up, login, consent and the authorization code flow with PKCE issue a
+> signed ES256 access token that a separate app verifies against `/jwks.json` ([`tests/demo-client`](tests/demo-client)).
+> Demo video, conformance results and load-test numbers will be added here as they are produced.
 
 ## Repository layout
 
@@ -19,6 +20,7 @@ AgentPass for authorization.
 | [`medibot/mcp-server/`](medibot/mcp-server) | Demo MCP tool server (resource server) | Python, MCP SDK |
 | [`medibot/agent/`](medibot/agent) | Demo AI agent | Python, LangGraph |
 | [`deploy/`](deploy) | Docker Compose and Helm chart | Docker, Kubernetes |
+| [`tests/demo-client/`](tests/demo-client) | Demo "customer" app: logs in through AgentPass, verifies the token | Python, Flask, PyJWT |
 | [`tests/`](tests) | k6 load tests and OpenID conformance results | k6 |
 | [`docs/`](docs) | Architecture, threat model, ADRs | |
 
