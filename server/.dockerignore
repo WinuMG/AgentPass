@@ -2,3 +2,6 @@ target/
 .idea/
 .vscode/
 *.iml
+# The React pages are rebuilt inside the image by the frontend-maven-plugin
+src/main/frontend/node_modules/
+src/main/frontend/dist/
