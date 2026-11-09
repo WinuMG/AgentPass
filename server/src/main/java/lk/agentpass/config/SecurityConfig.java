@@ -35,14 +35,16 @@ public class SecurityConfig {
                         .requestMatchers("/index.html", "/assets/**", "/favicon.svg").permitAll()
                         // JSON API behind the pages; the controllers check the AgentPass session themselves.
                         .requestMatchers("/api/auth/**", "/api/account", "/api/consent").permitAll()
-                        // OAuth endpoints check the request and the session themselves.
-                        .requestMatchers("/authorize").permitAll()
+                        // OAuth endpoints check the request, the session or the client themselves.
+                        .requestMatchers("/authorize", "/token").permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll())
                 // Single-page app CSRF: the token is in the XSRF-TOKEN cookie, and the React app sends it back in
                 // the X-XSRF-TOKEN header on every POST. A page on another site can neither read the cookie nor
                 // set the header.
-                .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository))
+                // /token is called by app servers with client credentials, not by a browser with our cookies, so
+                // CSRF does not apply there (and only there).
+                .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository).ignoringRequestMatchers("/token"))
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; frame-ancestors 'none'; form-action 'self'"))
