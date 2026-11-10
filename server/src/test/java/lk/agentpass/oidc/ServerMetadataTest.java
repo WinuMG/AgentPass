@@ -1,0 +1,55 @@
+package lk.agentpass.oidc;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.List;
+import java.util.Map;
+import lk.agentpass.oauth.ScopeDescriptions;
+import org.junit.jupiter.api.Test;
+
+class ServerMetadataTest {
+
+    @Test
+    void everyUrlIsBuiltFromTheConfiguredIssuer() {
+        Map<String, Object> document = ServerMetadata.build("https://id.example.com");
+
+        assertThat(document.get("issuer")).isEqualTo("https://id.example.com");
+        assertThat(document.get("authorization_endpoint")).isEqualTo("https://id.example.com/authorize");
+        assertThat(document.get("token_endpoint")).isEqualTo("https://id.example.com/token");
+        assertThat(document.get("userinfo_endpoint")).isEqualTo("https://id.example.com/userinfo");
+        assertThat(document.get("jwks_uri")).isEqualTo("https://id.example.com/jwks.json");
+        assertThat(document.toString()).doesNotContain("localhost");
+    }
+
+    @Test
+    void scopesComeFromTheSameListAsTheConsentPage() {
+        assertThat(ServerMetadata.build("https://id.example.com").get("scopes_supported"))
+                .isEqualTo(ScopeDescriptions.supported());
+    }
+
+    @Test
+    void onlyImplementedFeaturesAreListed() {
+        Map<String, Object> document = ServerMetadata.build("https://id.example.com");
+
+        assertThat(document.get("grant_types_supported")).isEqualTo(List.of("authorization_code"));
+        assertThat(document.get("response_types_supported")).isEqualTo(List.of("code"));
+        assertThat(document.get("code_challenge_methods_supported")).isEqualTo(List.of("S256"));
+        assertThat(document).doesNotContainKeys("revocation_endpoint", "introspection_endpoint",
+                "registration_endpoint", "end_session_endpoint");
+    }
+
+    @Test
+    void theDocumentCannotBeChanged() {
+        Map<String, Object> document = ServerMetadata.build("https://id.example.com");
+
+        assertThatThrownBy(() -> document.put("issuer", "https://evil.example"))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void anInvalidIssuerStopsTheBuild() {
+        assertThatThrownBy(() -> ServerMetadata.build("https://id.example.com/"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+}
