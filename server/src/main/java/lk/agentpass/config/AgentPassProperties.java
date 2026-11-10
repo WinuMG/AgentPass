@@ -13,6 +13,7 @@ import org.springframework.validation.annotation.Validated;
  *
  * @param issuer            the {@code iss} claim and base URL published in discovery
  * @param accessTokenTtl    lifetime of access tokens (5 to 15 minutes)
+ * @param idTokenTtl        lifetime of ID tokens
  * @param refreshTokenTtl   lifetime of a refresh token family
  * @param authorizationCodeTtl lifetime of a one-time authorization code (60 seconds)
  * @param cibaRequestTtl    how long a CIBA approval request stays open (2 minutes)
@@ -24,11 +25,16 @@ import org.springframework.validation.annotation.Validated;
 public record AgentPassProperties(
         @NotBlank String issuer,
         @NotNull Duration accessTokenTtl,
+        @NotNull Duration idTokenTtl,
         @NotNull Duration refreshTokenTtl,
         @NotNull Duration authorizationCodeTtl,
         @NotNull Duration cibaRequestTtl,
         @NotNull @Valid LoginRateLimit loginRateLimit,
         @NotNull MasterKey masterKey) {
+
+    public AgentPassProperties {
+        IssuerUrl.requireValid(issuer);
+    }
 
     /**
      * Failed-login limits (security checklist: "too many login attempts → rate limited").

@@ -1,10 +1,13 @@
 package lk.agentpass.oauth;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import lk.agentpass.authn.User;
+import lk.agentpass.authn.UserRepository;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
 import lk.agentpass.oauth.ClientAuthentication.Failed;
 import lk.agentpass.oauth.TokenService.AccessToken;
@@ -39,12 +42,14 @@ public class TokenController {
     private final ClientAuthenticator clientAuthenticator;
     private final AuthorizationCodeStore codes;
     private final TokenService tokens;
+    private final UserRepository users;
 
     public TokenController(ClientAuthenticator clientAuthenticator, AuthorizationCodeStore codes,
-            TokenService tokens) {
+            TokenService tokens, UserRepository users) {
         this.clientAuthenticator = clientAuthenticator;
         this.codes = codes;
         this.tokens = tokens;
+        this.users = users;
     }
 
     @PostMapping(path = "/token", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
@@ -106,9 +111,18 @@ public class TokenController {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_GRANT);
         }
 
+        // The user may have been deleted in the seconds since the code was issued.
+        Optional<User> user = users.findById(saved.get().userId());
+        if (user.isEmpty()) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_GRANT);
+        }
+
         AccessToken token = tokens.issueAccessToken(saved.get());
+        String idToken = saved.get().scopes().contains(ScopeDescriptions.OPENID)
+                ? tokens.issueIdToken(saved.get(), user.get(), token.value())
+                : null;
         return noStore(ResponseEntity.ok())
-                .body(new TokenResponse(token.value(), "Bearer", token.expiresIn(), token.scope()));
+                .body(new TokenResponse(token.value(), "Bearer", token.expiresIn(), token.scope(), idToken));
     }
 
     private static ResponseEntity<?> clientError(Failed failed) {
@@ -133,12 +147,14 @@ public class TokenController {
                 .header(HttpHeaders.PRAGMA, "no-cache");
     }
 
-    /** RFC 6749, Section 5.1. */
+    /** RFC 6749, Section 5.1, plus {@code id_token} when {@code openid} was granted (OIDC Core 3.1.3.3). */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     record TokenResponse(
             @JsonProperty("access_token") String accessToken,
             @JsonProperty("token_type") String tokenType,
             @JsonProperty("expires_in") long expiresIn,
-            @JsonProperty("scope") String scope) {
+            @JsonProperty("scope") String scope,
+            @JsonProperty("id_token") String idToken) {
 
         @Override
         public String toString() {

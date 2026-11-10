@@ -281,6 +281,34 @@ class AuthorizeRequestValidatorTest {
         assertInvalidRequest(params);
     }
 
+    @Test
+    void stateAndNonceUpToTheLimitPass() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("state", "s".repeat(AuthorizeRequestValidator.MAX_STATE_OR_NONCE_LENGTH));
+        params.set("nonce", "n".repeat(AuthorizeRequestValidator.MAX_STATE_OR_NONCE_LENGTH));
+
+        assertThat(validator.validate(params)).isInstanceOf(Valid.class);
+    }
+
+    @Test
+    void tooLongNonceIsInvalid() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("nonce", "n".repeat(AuthorizeRequestValidator.MAX_STATE_OR_NONCE_LENGTH + 1));
+
+        assertInvalidRequest(params);
+    }
+
+    @Test
+    void tooLongStateIsInvalidAndNotEchoedBack() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("state", "s".repeat(AuthorizeRequestValidator.MAX_STATE_OR_NONCE_LENGTH + 1));
+
+        assertThat(validator.validate(params)).isInstanceOfSatisfying(RedirectError.class, error -> {
+            assertThat(error.error()).isEqualTo("invalid_request");
+            assertThat(error.state()).isNull();
+        });
+    }
+
     private void assertInvalidRequest(MultiValueMap<String, String> params) {
         assertThat(validator.validate(params)).isInstanceOfSatisfying(RedirectError.class, error -> {
             assertThat(error.redirectUri()).isEqualTo(CALLBACK);
