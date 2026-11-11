@@ -37,11 +37,14 @@ public class ConsentController {
     private final ClientRepository clients;
     private final AppConsentStore consents;
     private final AuthorizationCodeStore codes;
+    private final AuthorizeRedirects redirects;
 
-    public ConsentController(ClientRepository clients, AppConsentStore consents, AuthorizationCodeStore codes) {
+    public ConsentController(ClientRepository clients, AppConsentStore consents, AuthorizationCodeStore codes,
+            AuthorizeRedirects redirects) {
         this.clients = clients;
         this.consents = consents;
         this.codes = codes;
+        this.redirects = redirects;
     }
 
     @GetMapping("/api/consent")
@@ -89,13 +92,13 @@ public class ConsentController {
         }
 
         if (!allow) {
-            return ResponseEntity.ok(new ConsentResult(AuthorizeRedirects.error(authorization.redirectUri(),
+            return ResponseEntity.ok(new ConsentResult(redirects.error(authorization.redirectUri(),
                     "access_denied", "The user denied the request", authorization.state())));
         }
         SignedInUser signedIn = user.get();
         consents.grant(signedIn.userId(), authorization.clientId(), authorization.scopes());
         String code = codes.issue(AuthorizationCode.of(authorization, signedIn.userId(), signedIn.authTime()));
-        return ResponseEntity.ok(new ConsentResult(AuthorizeRedirects.code(authorization, code)));
+        return ResponseEntity.ok(new ConsentResult(redirects.code(authorization, code)));
     }
 
     private static ResponseEntity<?> notLoggedIn() {

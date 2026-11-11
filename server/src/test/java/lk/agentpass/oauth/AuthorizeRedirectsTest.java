@@ -10,18 +10,23 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 class AuthorizeRedirectsTest {
 
-    @Test
-    void codeAndStateAreAdded() {
-        String url = AuthorizeRedirects.code(request("http://localhost:3000/callback", "xyz"), "abc_-123");
+    private static final String ISSUER = "http://localhost:8080";
+    private static final String ISS = "&iss=http%3A%2F%2Flocalhost%3A8080";
 
-        assertThat(url).isEqualTo("http://localhost:3000/callback?code=abc_-123&state=xyz");
+    private final AuthorizeRedirects redirects = new AuthorizeRedirects(ISSUER);
+
+    @Test
+    void codeStateAndIssuerAreAdded() {
+        String url = redirects.code(request("http://localhost:3000/callback", "xyz"), "abc_-123");
+
+        assertThat(url).isEqualTo("http://localhost:3000/callback?code=abc_-123&state=xyz" + ISS);
     }
 
     @Test
     void stateWithSpecialCharactersComesBackExactly() {
         String state = "a b&c={x}%20ü#frag";
 
-        String url = AuthorizeRedirects.code(request("http://localhost:3000/callback", state), "abc");
+        String url = redirects.code(request("http://localhost:3000/callback", state), "abc");
 
         String encoded = UriComponentsBuilder.fromUriString(url).build().getQueryParams().getFirst("state");
         assertThat(URLDecoder.decode(encoded, StandardCharsets.UTF_8)).isEqualTo(state);
@@ -30,16 +35,16 @@ class AuthorizeRedirectsTest {
 
     @Test
     void queryOfTheRegisteredUriIsKept() {
-        String url = AuthorizeRedirects.code(request("https://app.example/cb?tenant=7", "s"), "abc");
+        String url = redirects.code(request("https://app.example/cb?tenant=7", "s"), "abc");
 
-        assertThat(url).isEqualTo("https://app.example/cb?tenant=7&code=abc&state=s");
+        assertThat(url).isEqualTo("https://app.example/cb?tenant=7&code=abc&state=s" + ISS);
     }
 
     @Test
-    void missingStateIsLeftOut() {
-        String url = AuthorizeRedirects.error("http://localhost:3000/callback", "access_denied", "Denied", null);
+    void missingStateIsLeftOutAndTheIssuerStays() {
+        String url = redirects.error("http://localhost:3000/callback", "access_denied", "Denied", null);
 
-        assertThat(url).isEqualTo("http://localhost:3000/callback?error=access_denied&error_description=Denied");
+        assertThat(url).isEqualTo("http://localhost:3000/callback?error=access_denied&error_description=Denied" + ISS);
     }
 
     private static AuthorizationRequest request(String redirectUri, String state) {

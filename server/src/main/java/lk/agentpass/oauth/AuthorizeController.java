@@ -37,13 +37,15 @@ public class AuthorizeController {
     private final UserRepository users;
     private final AppConsentStore consents;
     private final AuthorizationCodeStore codes;
+    private final AuthorizeRedirects redirects;
 
     public AuthorizeController(AuthorizeRequestValidator validator, UserRepository users, AppConsentStore consents,
-            AuthorizationCodeStore codes) {
+            AuthorizationCodeStore codes, AuthorizeRedirects redirects) {
         this.validator = validator;
         this.users = users;
         this.consents = consents;
         this.codes = codes;
+        this.redirects = redirects;
     }
 
     @GetMapping("/authorize")
@@ -51,7 +53,7 @@ public class AuthorizeController {
         return switch (validator.validate(params)) {
             case ShowError error -> redirect(ERROR_PAGE + "?reason=" + error.reason().name());
             case RedirectError error -> redirect(
-                    AuthorizeRedirects.error(error.redirectUri(), error.error(), error.description(), error.state()));
+                    redirects.error(error.redirectUri(), error.error(), error.description(), error.state()));
             case Valid valid -> continueValid(valid.request(), request);
         };
     }
@@ -68,7 +70,7 @@ public class AuthorizeController {
         SignedInUser signedIn = user.get();
         if (consents.grantedScopes(signedIn.userId(), authorization.clientId()).containsAll(authorization.scopes())) {
             String code = codes.issue(AuthorizationCode.of(authorization, signedIn.userId(), signedIn.authTime()));
-            return redirect(AuthorizeRedirects.code(authorization, code));
+            return redirect(redirects.code(authorization, code));
         }
 
         HttpSession session = request.getSession(true);
