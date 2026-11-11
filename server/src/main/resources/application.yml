@@ -56,6 +56,8 @@ agentpass:
   ciba-request-ttl: 2m
   # Base64 of 32 random bytes (openssl rand -base64 32). No default on purpose: never commit a real key.
   master-key: ${AGENTPASS_MASTER_KEY}
+  # Client ids of the APIs allowed to call /introspect (comma-separated). The answer says who a token belongs to.
+  introspection-clients: ${AGENTPASS_INTROSPECTION_CLIENTS:medibot-api}
   login-rate-limit:
     max-failures-per-email: 5
     max-failures-per-ip: 20

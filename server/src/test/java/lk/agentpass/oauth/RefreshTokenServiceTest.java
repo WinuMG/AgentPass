@@ -175,6 +175,6 @@ class RefreshTokenServiceTest {
         return new AgentPassProperties("https://id.example.com", Duration.ofMinutes(15), Duration.ofMinutes(15),
                 Duration.ofDays(30), Duration.ofSeconds(60), Duration.ofMinutes(2),
                 new AgentPassProperties.LoginRateLimit(5, 20, Duration.ofMinutes(15)),
-                new MasterKey(Base64.getEncoder().encodeToString(new byte[32])));
+                new MasterKey(Base64.getEncoder().encodeToString(new byte[32])), List.of());
     }
 }

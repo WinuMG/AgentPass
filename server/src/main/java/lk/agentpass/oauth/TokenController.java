@@ -1,12 +1,13 @@
 package lk.agentpass.oauth;
 
+import static lk.agentpass.oauth.OAuthResponses.error;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -18,7 +19,6 @@ import lk.agentpass.oauth.RefreshResult.Rejected;
 import lk.agentpass.oauth.RefreshResult.Rotated;
 import lk.agentpass.oauth.RefreshTokenService.IssuedRefreshToken;
 import lk.agentpass.oauth.TokenService.AccessToken;
-import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -36,11 +36,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>{@code refresh_token}: the app swaps its refresh token for new tokens (FR-05);</li>
  *   <li>{@code client_credentials}: a program gets a token for itself, no person involved (FR-06).</li>
  * </ul>
- * The client is always checked first, then whether it may use the grant, then the grant itself.
- *
- * <p>Answers follow OAuth, not the RFC 9457 format of the page API: errors are
- * {@code {"error": "...", "error_description": "..."}}, and every answer carries {@code Cache-Control: no-store}.
- * Descriptions are fixed texts, never parts of the request.
+ * The client is always checked first, then whether it may use the grant, then the grant itself. Answers follow
+ * {@link OAuthResponses}.
  */
 @RestController
 public class TokenController {
@@ -69,17 +66,13 @@ public class TokenController {
     }
 
     @PostMapping(path = "/token", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
-    ResponseEntity<?> token(@RequestBody MultiValueMap<String, String> form,
+    ResponseEntity<?> token(@RequestBody(required = false) MultiValueMap<String, String> body,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             HttpServletRequest request) {
-        // Secrets and codes in a URL end up in logs and browser history (OAuth 2.1, Section 3.2).
-        if (request.getQueryString() != null) {
-            return error(HttpStatus.BAD_REQUEST, "invalid_request", "Send the parameters in the request body");
-        }
-        Optional<String> repeated = form.entrySet().stream()
-                .filter(entry -> entry.getValue().size() > 1).map(Map.Entry::getKey).findFirst();
-        if (repeated.isPresent()) {
-            return error(HttpStatus.BAD_REQUEST, "invalid_request", "A parameter is repeated");
+        MultiValueMap<String, String> form = OAuthResponses.formOrEmpty(body);
+        Optional<ResponseEntity<?>> malformed = OAuthResponses.malformed(request, form);
+        if (malformed.isPresent()) {
+            return malformed.get();
         }
         String grantType = form.getFirst("grant_type");
         if (grantType == null || grantType.isEmpty()) {
@@ -89,7 +82,7 @@ public class TokenController {
         Client client;
         switch (clientAuthenticator.authenticate(authorization, form)) {
             case Failed failed -> {
-                return clientError(failed);
+                return OAuthResponses.clientError(failed);
             }
             case Authenticated authenticated -> client = authenticated.client();
         }
@@ -121,7 +114,7 @@ public class TokenController {
         }
 
         // Read and delete in one step: whatever happens next, this code can never be tried again.
-        // TODO(day 14): on a reused code, revoke the tokens issued from it (RFC 6749, Section 4.1.2).
+        // TODO(later): on a reused code, revoke the tokens issued from it (RFC 6749, Section 4.1.2).
         // That needs a "used code" marker kept for the code's lifetime.
         Optional<AuthorizationCode> saved = codes.consume(code);
         if (saved.isEmpty()
@@ -204,30 +197,8 @@ public class TokenController {
     }
 
     private static ResponseEntity<?> ok(AccessToken token, String idToken, String refreshToken) {
-        return noStore(ResponseEntity.ok()).body(
+        return OAuthResponses.ok(
                 new TokenResponse(token.value(), "Bearer", token.expiresIn(), token.scope(), idToken, refreshToken));
-    }
-
-    private static ResponseEntity<?> clientError(Failed failed) {
-        if (!"invalid_client".equals(failed.error())) {
-            return error(HttpStatus.BAD_REQUEST, failed.error(), failed.description());
-        }
-        ResponseEntity.BodyBuilder builder = noStore(ResponseEntity.status(HttpStatus.UNAUTHORIZED));
-        if (failed.usedBasic()) {
-            builder.header(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"agentpass\"");
-        }
-        return builder.body(new OAuthError(failed.error(), failed.description()));
-    }
-
-    private static ResponseEntity<?> error(HttpStatus status, String error, String description) {
-        return noStore(ResponseEntity.status(status)).body(new OAuthError(error, description));
-    }
-
-    private static ResponseEntity.BodyBuilder noStore(ResponseEntity.BodyBuilder builder) {
-        return builder
-                .contentType(MediaType.APPLICATION_JSON)
-                .cacheControl(CacheControl.noStore())
-                .header(HttpHeaders.PRAGMA, "no-cache");
     }
 
     /**
@@ -247,11 +218,5 @@ public class TokenController {
         public String toString() {
             return "TokenResponse[tokenType=" + tokenType + ", expiresIn=" + expiresIn + ", scope=" + scope + "]";
         }
-    }
-
-    /** RFC 6749, Section 5.2. */
-    record OAuthError(
-            @JsonProperty("error") String error,
-            @JsonProperty("error_description") String errorDescription) {
     }
 }
