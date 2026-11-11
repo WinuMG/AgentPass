@@ -22,7 +22,7 @@ import org.springframework.util.MultiValueMap;
 @Component
 public class AuthorizeRequestValidator {
 
-    static final String AUTHORIZATION_CODE = "authorization_code";
+    static final String AUTHORIZATION_CODE = GrantTypes.AUTHORIZATION_CODE;
 
     /** RFC 7636, Section 4.2: BASE64URL(SHA-256(verifier)) is 43 characters; up to 128 are allowed. */
     private static final Pattern CODE_CHALLENGE = Pattern.compile("[A-Za-z0-9._~-]{43,128}");
