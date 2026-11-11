@@ -32,7 +32,8 @@ class ServerMetadataTest {
     void onlyImplementedFeaturesAreListed() {
         Map<String, Object> document = ServerMetadata.build("https://id.example.com");
 
-        assertThat(document.get("grant_types_supported")).isEqualTo(List.of("authorization_code"));
+        assertThat(document.get("grant_types_supported"))
+                .isEqualTo(List.of("authorization_code", "refresh_token", "client_credentials"));
         assertThat(document.get("response_types_supported")).isEqualTo(List.of("code"));
         assertThat(document.get("code_challenge_methods_supported")).isEqualTo(List.of("S256"));
         assertThat(document).doesNotContainKeys("revocation_endpoint", "introspection_endpoint",

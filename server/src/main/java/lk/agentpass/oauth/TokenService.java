@@ -18,6 +18,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 import java.util.UUID;
 import lk.agentpass.authn.User;
 import lk.agentpass.config.AgentPassProperties;
@@ -54,20 +55,31 @@ public class TokenService {
 
     /** An access token for what the user allowed with this code. */
     public AccessToken issueAccessToken(AuthorizationCode code) {
+        return issueAccessToken(code.userId().toString(), code.clientId(), code.scopes(), code.authTime());
+    }
+
+    /**
+     * An access token, for any grant.
+     *
+     * @param subject  the user id, or the client id when no person is involved (client credentials)
+     * @param authTime when the user logged in, or {@code null} when no person is involved
+     */
+    public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime) {
         Instant now = now();
-        String scope = String.join(" ", code.scopes());
-        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+        String scope = String.join(" ", scopes);
+        JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
                 .issuer(issuer)
-                .subject(code.userId().toString())
-                .audience(code.clientId())
-                .claim("client_id", code.clientId())
+                .subject(subject)
+                .audience(clientId)
+                .claim("client_id", clientId)
                 .claim("scope", scope)
                 .issueTime(Date.from(now))
                 .expirationTime(Date.from(now.plus(accessTokenTtl)))
-                .jwtID(UUID.randomUUID().toString())
-                .claim("auth_time", code.authTime().getEpochSecond())
-                .build();
-        return new AccessToken(sign(claims, ACCESS_TOKEN_TYPE), accessTokenTtl.toSeconds(), scope);
+                .jwtID(UUID.randomUUID().toString());
+        if (authTime != null) {
+            claims.claim("auth_time", authTime.getEpochSecond());
+        }
+        return new AccessToken(sign(claims.build(), ACCESS_TOKEN_TYPE), accessTokenTtl.toSeconds(), scope);
     }
 
     /**
