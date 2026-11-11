@@ -1,0 +1,138 @@
+package lk.agentpass.oauth;
+
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import lk.agentpass.authn.UserRepository;
+import lk.agentpass.config.AgentPassProperties;
+import lk.agentpass.oauth.RefreshResult.Reason;
+import lk.agentpass.oauth.RefreshResult.Rejected;
+import lk.agentpass.oauth.RefreshResult.Rotated;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Refresh tokens (FR-05): long-lived random strings, rotated on every use, with reuse detection.
+ *
+ * <ul>
+ *   <li>Only the SHA-256 hash is stored; the plain token exists only in the answer to the app.</li>
+ *   <li>Rotation: every use marks the old row as used and creates the next row of the same family.</li>
+ *   <li>Absolute lifetime: the new row inherits the old row's expiry, so a family dies
+ *       {@code refresh-token-ttl} after login no matter how often it is refreshed.</li>
+ *   <li>Reuse: a used token showing up again means two parties hold it, so the whole family is cancelled.</li>
+ * </ul>
+ */
+@Service
+public class RefreshTokenService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(RefreshTokenService.class);
+    private static final int TOKEN_BYTES = 32;
+
+    private final RefreshTokenRepository tokens;
+    private final UserRepository users;
+    private final Clock clock;
+    private final Duration ttl;
+    private final SecureRandom random = new SecureRandom();
+
+    public RefreshTokenService(RefreshTokenRepository tokens, UserRepository users, Clock clock,
+            AgentPassProperties properties) {
+        this.tokens = tokens;
+        this.users = users;
+        this.clock = clock;
+        this.ttl = properties.refreshTokenTtl();
+    }
+
+    /** The first refresh token of a new family, issued when a code is swapped for tokens. */
+    @Transactional
+    public IssuedRefreshToken issue(UUID userId, String clientId, List<String> scopes, Instant authTime) {
+        Instant now = clock.instant();
+        String plain = newToken();
+        RefreshToken row = tokens.save(RefreshToken.firstOfFamily(
+                ClientSecrets.hash(plain), userId, clientId, scopes, authTime, now, now.plus(ttl)));
+        return new IssuedRefreshToken(plain, row);
+    }
+
+    /**
+     * Uses up {@code plainToken} and issues the next token of its family.
+     *
+     * <p>Every refusal is returned as {@link Rejected}, never thrown: a thrown exception would roll back the
+     * transaction, and with it the family revocation that a detected reuse must keep.
+     *
+     * @param requestedScopes a subset of the token's scopes for the access token; empty means all of them
+     */
+    @Transactional
+    public RefreshResult rotate(String plainToken, Client client, Set<String> requestedScopes) {
+        Instant now = clock.instant();
+        // The row lock makes a second request with the same token wait here until this one has committed.
+        Optional<RefreshToken> found = tokens.findByTokenHash(ClientSecrets.hash(plainToken));
+        if (found.isEmpty()) {
+            return new Rejected(Reason.UNKNOWN);
+        }
+        RefreshToken old = found.get();
+        if (!old.getClientId().equals(client.getId())) {
+            return new Rejected(Reason.WRONG_CLIENT);
+        }
+        if (old.getRevokedAt() != null) {
+            return new Rejected(Reason.REVOKED);
+        }
+        if (!old.getExpiresAt().isAfter(now)) {
+            return new Rejected(Reason.EXPIRED);
+        }
+        if (old.getUsedAt() != null) {
+            // Two parties hold this token: one of them is a thief, and we cannot tell which. Cancel them all.
+            int revoked = tokens.revokeFamily(old.getFamilyId(), now);
+            LOG.warn("Refresh token reuse detected, family {} of client {} revoked ({} tokens)",
+                    old.getFamilyId(), old.getClientId(), revoked);
+            // TODO(audit, week 5): record token.reuse_detected
+            return new Rejected(Reason.REUSED);
+        }
+        if (!users.existsById(old.getUserId())) {
+            return new Rejected(Reason.USER_GONE);
+        }
+        List<String> accessTokenScopes = old.getScopes();
+        if (!requestedScopes.isEmpty()) {
+            if (!old.getScopes().containsAll(requestedScopes)) {
+                return new Rejected(Reason.SCOPE_EXCEEDED);
+            }
+            accessTokenScopes = keepOrder(old.getScopes(), requestedScopes);
+        }
+
+        old.markUsed(now);
+        String plain = newToken();
+        RefreshToken next = tokens.save(old.next(ClientSecrets.hash(plain), now));
+        return new Rotated(plain, next, accessTokenScopes);
+    }
+
+    private String newToken() {
+        byte[] bytes = new byte[TOKEN_BYTES];
+        random.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static List<String> keepOrder(List<String> original, Collection<String> wanted) {
+        return original.stream().filter(wanted::contains).toList();
+    }
+
+    /**
+     * A freshly issued refresh token.
+     *
+     * @param token the plain token for the app; never log it
+     * @param row   what was stored
+     */
+    public record IssuedRefreshToken(String token, RefreshToken row) {
+
+        @Override
+        public String toString() {
+            return "IssuedRefreshToken[" + row + "]";
+        }
+    }
+}

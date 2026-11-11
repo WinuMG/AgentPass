@@ -1,0 +1,32 @@
+package lk.agentpass.oauth;
+
+import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+/**
+ * Reads and writes {@link RefreshToken} rows.
+ */
+public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID> {
+
+    /**
+     * Finds a token by hash and locks its row until the transaction ends, so two requests with the same token are
+     * handled one after the other: the second one sees what the first one did.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<RefreshToken> findByTokenHash(String tokenHash);
+
+    /** Cancels every token of a family in one statement; returns how many rows changed. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update RefreshToken r set r.revokedAt = :now where r.familyId = :familyId and r.revokedAt is null")
+    int revokeFamily(@Param("familyId") UUID familyId, @Param("now") Instant now);
+
+    List<RefreshToken> findByFamilyIdOrderByCreatedAt(UUID familyId);
+}
