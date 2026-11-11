@@ -87,6 +87,10 @@ they are stored. It must be Base64 of exactly 32 random bytes; the server refuse
 - A family has an **absolute lifetime** of 30 days from login (`agentpass.refresh-token-ttl`): refreshing does
   not extend it. A refresh may narrow the access token's scopes with `scope`; the refresh token keeps its
   original scopes.
+- **Revoke and introspect.** `POST /revoke` (RFC 7009) lets an app cancel its own token at logout: a refresh token
+  takes its whole family with it, an access token goes on a Redis deny-list until it would have expired. The answer
+  is always 200. `POST /introspect` (RFC 7662) tells an API whether a token is still active; only clients listed in
+  `agentpass.introspection-clients` (`AGENTPASS_INTROSPECTION_CLIENTS`, default `medibot-api`) may ask.
 - **Client credentials** (`grant_type=client_credentials`) are for programs, not people: only confidential
   clients that have the grant type, `sub` is the client id, there is no refresh or ID token. Without a `scope`
   parameter the token gets every scope the client is allowed, except the user scopes `openid`, `profile` and
