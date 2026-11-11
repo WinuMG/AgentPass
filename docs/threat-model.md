@@ -11,11 +11,13 @@
 
 ## Security test checklist
 
-- [ ] A login code cannot be used twice, or after 60 seconds
-- [x] Wrong `code_verifier` is rejected (`PkceTest`)
-- [ ] A `redirect_uri` that is not an exact match is rejected
-- [ ] A token with `alg: none` or a changed payload is rejected
-- [ ] A reused refresh token revokes the whole family
+- [x] A login code cannot be used twice, or after 60 seconds (`TokenEndpointTest`)
+- [x] Wrong `code_verifier` is rejected (`PkceTest`, `TokenEndpointTest`)
+- [x] A `redirect_uri` that is not an exact match is rejected (`AuthorizeRequestValidatorTest`)
+- [x] A token with `alg: none` or a changed payload is rejected (`AccessTokenVerifierTest`)
+- [x] A reused refresh token revokes the whole family (`RefreshTokenTest`)
 - [ ] An agent asking for scopes the user did not consent to is rejected
 - [ ] A token for one audience is rejected by a different resource server
-- [ ] Too many login attempts are rate limited
+- [x] Too many login attempts are rate limited (`LoginTest`)
+
+TODO Day 14: a revoked family should also stop its outstanding access tokens (introspection / deny list).
