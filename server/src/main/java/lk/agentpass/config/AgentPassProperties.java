@@ -5,7 +5,9 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 /**
@@ -19,6 +21,7 @@ import org.springframework.validation.annotation.Validated;
  * @param cibaRequestTtl    how long a CIBA approval request stays open (2 minutes)
  * @param loginRateLimit    how many failed logins are allowed before login is blocked
  * @param masterKey         encrypts private keys and other secrets at rest ({@code AGENTPASS_MASTER_KEY})
+ * @param introspectionClients ids of the clients (APIs) allowed to call {@code /introspect}
  */
 @Validated
 @ConfigurationProperties(prefix = "agentpass")
@@ -30,7 +33,8 @@ public record AgentPassProperties(
         @NotNull Duration authorizationCodeTtl,
         @NotNull Duration cibaRequestTtl,
         @NotNull @Valid LoginRateLimit loginRateLimit,
-        @NotNull MasterKey masterKey) {
+        @NotNull MasterKey masterKey,
+        @DefaultValue List<String> introspectionClients) {
 
     public AgentPassProperties {
         IssuerUrl.requireValid(issuer);

@@ -1,7 +1,9 @@
 package lk.agentpass.oauth;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -44,6 +46,7 @@ class AccessTokenVerifierTest {
     private static final String ISSUER = "https://id.example.com";
     private static final Instant NOW = Instant.parse("2026-11-16T10:00:00Z");
 
+    private final RevokedAccessTokens revoked = mock(RevokedAccessTokens.class);
     private ECKey signingKey;
     private KeyService keyService;
     private AccessTokenVerifier verifier;
@@ -67,6 +70,22 @@ class AccessTokenVerifierTest {
             assertThat(verified.token().jti()).isEqualTo("jti-1");
             assertThat(verified.token().expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(15)));
         });
+    }
+
+    @Test
+    void aRevokedTokenIsRefused() throws Exception {
+        String token = token(claims -> { });
+        when(revoked.isRevoked("jti-1")).thenReturn(true);
+
+        assertThat(verifier.verify(token)).isEqualTo(new Rejected("revoked"));
+    }
+
+    @Test
+    void theDenyListIsOnlyAskedForAGenuineToken() throws Exception {
+        verifier.verify(token(builder -> builder.issuer("https://evil.example")));
+        verifier.verify("not.a.jwt");
+
+        verify(revoked, never()).isRevoked(any());
     }
 
     @Test
@@ -116,8 +135,8 @@ class AccessTokenVerifierTest {
     @Test
     void unknownKidsReloadTheKeysAtMostOncePerInterval() throws Exception {
         MovableClock clock = new MovableClock(NOW);
-        AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), clock,
-                properties());
+        AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked,
+                clock, properties());
         String unknown = sign(header(JWSAlgorithm.ES256, "unknown-kid", "at+jwt"), claims(builder -> { }));
 
         for (int i = 0; i < 50; i++) {
@@ -136,8 +155,8 @@ class AccessTokenVerifierTest {
     @Test
     void aKeyAddedLaterIsFoundAfterTheInterval() throws Exception {
         MovableClock clock = new MovableClock(NOW);
-        AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), clock,
-                properties());
+        AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked,
+                clock, properties());
         movable.verify(token(claims -> { }));
         ECKey nextKey = new ECKeyGenerator(Curve.P_256).keyID("kid-2").generate();
         when(keyService.publicJwks()).thenReturn(new JWKSet(List.of(signingKey.toPublicJWK(), nextKey.toPublicJWK())));
@@ -244,7 +263,7 @@ class AccessTokenVerifierTest {
 
     private AccessTokenVerifier verifierAt(Instant now) {
         Clock clock = Clock.fixed(now, ZoneOffset.UTC);
-        return new AccessTokenVerifier(new PublicKeySource(keyService, clock), clock, properties());
+        return new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, clock, properties());
     }
 
     private void assertRejected(String token) {
@@ -287,6 +306,6 @@ class AccessTokenVerifierTest {
         return new AgentPassProperties(ISSUER, Duration.ofMinutes(15), Duration.ofMinutes(15), Duration.ofDays(30),
                 Duration.ofSeconds(60), Duration.ofMinutes(2),
                 new AgentPassProperties.LoginRateLimit(5, 20, Duration.ofMinutes(15)),
-                new MasterKey(Base64.getEncoder().encodeToString(new byte[32])));
+                new MasterKey(Base64.getEncoder().encodeToString(new byte[32])), List.of());
     }
 }

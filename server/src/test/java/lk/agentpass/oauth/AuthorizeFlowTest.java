@@ -111,7 +111,8 @@ class AuthorizeFlowTest {
                 .andExpect(status().isFound())
                 .andReturn().getResponse().getHeader("Location");
 
-        assertThat(location).startsWith(CALLBACK + "?error=unsupported_response_type&").endsWith("&state=xyz");
+        assertThat(location).startsWith(CALLBACK + "?error=unsupported_response_type&")
+                .endsWith("&state=xyz&iss=http%3A%2F%2Flocalhost%3A8080");
     }
 
     // Day 5: login
@@ -182,7 +183,8 @@ class AuthorizeFlowTest {
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(JsonPath.<String>read(redirect, "$.redirect")).isEqualTo(
-                CALLBACK + "?error=access_denied&error_description=The+user+denied+the+request&state=xyz");
+                CALLBACK + "?error=access_denied&error_description=The+user+denied+the+request&state=xyz"
+                        + "&iss=http%3A%2F%2Flocalhost%3A8080");
         assertThat(consents.grantedScopes(user.getId(), clientId)).isEmpty();
     }
 
@@ -194,7 +196,7 @@ class AuthorizeFlowTest {
         String redirect = JsonPath.read(decide(session, requestId, "allow").andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(), "$.redirect");
 
-        assertThat(redirect).startsWith(CALLBACK + "?code=").endsWith("&state=xyz");
+        assertThat(redirect).startsWith(CALLBACK + "?code=").endsWith("&state=xyz&iss=http%3A%2F%2Flocalhost%3A8080");
         String code = queryParam(redirect, "code");
         assertThat(code).matches("[A-Za-z0-9_-]{43}");
 
@@ -233,7 +235,7 @@ class AuthorizeFlowTest {
                 .andExpect(status().isFound())
                 .andReturn().getResponse().getHeader("Location");
 
-        assertThat(location).startsWith(CALLBACK + "?code=").endsWith("&state=xyz");
+        assertThat(location).startsWith(CALLBACK + "?code=").endsWith("&state=xyz&iss=http%3A%2F%2Flocalhost%3A8080");
     }
 
     @Test

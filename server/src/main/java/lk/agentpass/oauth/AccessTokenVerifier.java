@@ -15,6 +15,7 @@ import java.text.ParseException;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lk.agentpass.config.AgentPassProperties;
@@ -33,6 +34,7 @@ import org.springframework.stereotype.Component;
  *   <li>The key is found by {@code kid} among AgentPass's own public keys.</li>
  *   <li>Exact {@code iss}; {@code exp} in the future and {@code iat} not in the future (30 s clock skew);
  *       {@code sub}, {@code jti}, {@code client_id} and {@code scope} required.</li>
+ *   <li>Not on the deny-list of cancelled tokens ({@link RevokedAccessTokens}, filled by {@code /revoke}).</li>
  * </ul>
  */
 @Component
@@ -45,12 +47,15 @@ public class AccessTokenVerifier {
     private static final Set<String> REQUIRED_CLAIMS = Set.of("sub", "exp", "iat", "jti", "client_id", "scope");
 
     private final PublicKeySource keys;
+    private final RevokedAccessTokens revoked;
     private final Clock clock;
     private final String issuer;
     private final DefaultJWTProcessor<SecurityContext> anyAudience;
 
-    public AccessTokenVerifier(PublicKeySource keys, Clock clock, AgentPassProperties properties) {
+    public AccessTokenVerifier(PublicKeySource keys, RevokedAccessTokens revoked, Clock clock,
+            AgentPassProperties properties) {
         this.keys = keys;
+        this.revoked = revoked;
         this.clock = clock;
         this.issuer = properties.issuer();
         this.anyAudience = processor(null);
@@ -87,13 +92,19 @@ public class AccessTokenVerifier {
             }
             Set<String> scopes = Arrays.stream(claims.getStringClaim("scope").split(" "))
                     .filter(scope -> !scope.isEmpty())
-                    .collect(Collectors.toUnmodifiableSet());
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            // Last, after the signature: only a genuine token can cost a Redis round trip.
+            if (revoked.isRevoked(claims.getJWTID())) {
+                return new Rejected("revoked");
+            }
             return new Verified(new VerifiedAccessToken(
                     claims.getSubject(),
                     claims.getStringClaim("client_id"),
                     scopes,
                     claims.getJWTID(),
-                    claims.getExpirationTime().toInstant()));
+                    claims.getIssueTime().toInstant(),
+                    claims.getExpirationTime().toInstant(),
+                    claims.getAudience()));
         } catch (ParseException | BadJOSEException | JOSEException e) {
             return new Rejected(e.getClass().getSimpleName() + ": " + e.getMessage());
         }

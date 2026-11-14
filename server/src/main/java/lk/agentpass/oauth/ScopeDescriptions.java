@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The scopes AgentPass knows, with the plain-word text shown on the consent page. This is the single list: the
@@ -12,11 +13,15 @@ import java.util.Map;
 public final class ScopeDescriptions {
 
     public static final String OPENID = "openid";
+    public static final String PROFILE = "profile";
     public static final String EMAIL = "email";
+
+    /** Scopes that mean "a person logged in"; a machine (client credentials) can never have them. */
+    public static final Set<String> USER_ONLY = Set.of(OPENID, PROFILE, EMAIL);
 
     private static final Map<String, String> DESCRIPTIONS = ordered(
             OPENID, "Confirm who you are",
-            "profile", "See your name",
+            PROFILE, "See your name",
             EMAIL, "See your email address",
             "doctors:read", "See the list of doctors");
 

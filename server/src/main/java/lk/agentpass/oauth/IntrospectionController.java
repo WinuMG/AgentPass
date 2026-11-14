@@ -1,0 +1,91 @@
+package lk.agentpass.oauth;
+
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import lk.agentpass.config.AgentPassProperties;
+import lk.agentpass.oauth.AccessTokenVerification.Verified;
+import lk.agentpass.oauth.ClientAuthentication.Authenticated;
+import lk.agentpass.oauth.ClientAuthentication.Failed;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * {@code POST /introspect} (RFC 7662): an API asks "is this access token still good right now, and what is in it?".
+ * Unlike checking the signature locally, this also sees tokens cancelled through {@code /revoke}.
+ *
+ * <p>Only the APIs listed in {@code agentpass.introspection-clients} may ask, with their client secret: the answer
+ * reveals who a token belongs to. Everything that is not a live access token gets {@code {"active": false}}, with
+ * no further detail.
+ */
+@RestController
+public class IntrospectionController {
+
+    static final Map<String, Object> INACTIVE = Map.of("active", false);
+
+    private final ClientAuthenticator clientAuthenticator;
+    private final AccessTokenVerifier verifier;
+    private final Set<String> trustedClients;
+    private final String issuer;
+
+    public IntrospectionController(ClientAuthenticator clientAuthenticator, AccessTokenVerifier verifier,
+            AgentPassProperties properties) {
+        this.clientAuthenticator = clientAuthenticator;
+        this.verifier = verifier;
+        this.trustedClients = Set.copyOf(properties.introspectionClients());
+        this.issuer = properties.issuer();
+    }
+
+    @PostMapping(path = "/introspect", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
+    ResponseEntity<?> introspect(@RequestBody(required = false) MultiValueMap<String, String> body,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            HttpServletRequest request) {
+        MultiValueMap<String, String> form = OAuthResponses.formOrEmpty(body);
+        Optional<ResponseEntity<?>> malformed = OAuthResponses.malformed(request, form);
+        if (malformed.isPresent()) {
+            return malformed.get();
+        }
+        Client client;
+        switch (clientAuthenticator.authenticate(authorization, form)) {
+            case Failed failed -> {
+                return OAuthResponses.clientError(failed);
+            }
+            case Authenticated authenticated -> client = authenticated.client();
+        }
+        if (!client.isConfidential() || !trustedClients.contains(client.getId())) {
+            return OAuthResponses.error(HttpStatus.FORBIDDEN, "unauthorized_client",
+                    "This client may not introspect tokens");
+        }
+        String token = form.getFirst("token");
+        if (token == null || token.isEmpty()) {
+            return OAuthResponses.error(HttpStatus.BAD_REQUEST, "invalid_request", "token is required");
+        }
+        if (!(verifier.verify(token) instanceof Verified verified)) {
+            return OAuthResponses.ok(INACTIVE);
+        }
+        VerifiedAccessToken accessToken = verified.token();
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("active", true);
+        answer.put("token_type", "Bearer");
+        answer.put("scope", String.join(" ", accessToken.scopes()));
+        answer.put("client_id", accessToken.clientId());
+        answer.put("sub", accessToken.subject());
+        answer.put("aud", accessToken.audience().size() == 1 ? accessToken.audience().getFirst()
+                : accessToken.audience());
+        answer.put("iss", issuer);
+        answer.put("iat", accessToken.issuedAt().getEpochSecond());
+        answer.put("exp", accessToken.expiresAt().getEpochSecond());
+        answer.put("jti", accessToken.jti());
+        // TODO(week 4): add "act" for delegated agent tokens (RFC 8693).
+        return OAuthResponses.ok(answer);
+    }
+}

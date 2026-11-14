@@ -75,6 +75,27 @@ they are stored. It must be Base64 of exactly 32 random bytes; the server refuse
   server stops at startup. Losing the key means deleting the `signing_keys` rows, which invalidates issued tokens.
 - Tests use a fixed test-only key from `server/src/test/resources/application.properties`.
 
+### Tokens
+
+- **Access tokens** are ES256 JWTs (`typ: at+jwt`) that live 15 minutes (`agentpass.access-token-ttl`).
+- **Refresh tokens** are random strings, stored only as a SHA-256 hash, and **rotated on every use**: each
+  `grant_type=refresh_token` call answers with a new access token *and* a new refresh token, and the old one is
+  used up. Apps must never send the same refresh token twice. If the answer to a refresh is lost (network error),
+  the token is already used up and the user has to log in again.
+- A reused refresh token is treated as stolen: AgentPass cannot tell the thief from the real user, so it revokes
+  the **whole family** (every token that came from that login). The real user simply logs in again.
+- A family has an **absolute lifetime** of 30 days from login (`agentpass.refresh-token-ttl`): refreshing does
+  not extend it. A refresh may narrow the access token's scopes with `scope`; the refresh token keeps its
+  original scopes.
+- **Revoke and introspect.** `POST /revoke` (RFC 7009) lets an app cancel its own token at logout: a refresh token
+  takes its whole family with it, an access token goes on a Redis deny-list until it would have expired. The answer
+  is always 200. `POST /introspect` (RFC 7662) tells an API whether a token is still active; only clients listed in
+  `agentpass.introspection-clients` (`AGENTPASS_INTROSPECTION_CLIENTS`, default `medibot-api`) may ask.
+- **Client credentials** (`grant_type=client_credentials`) are for programs, not people: only confidential
+  clients that have the grant type, `sub` is the client id, there is no refresh or ID token. Without a `scope`
+  parameter the token gets every scope the client is allowed, except the user scopes `openid`, `profile` and
+  `email`, which a machine can never hold.
+
 ## Build and test
 
 ```bash

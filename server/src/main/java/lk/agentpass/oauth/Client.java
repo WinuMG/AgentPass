@@ -6,7 +6,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -80,6 +82,30 @@ public class Client {
     @PrePersist
     void onCreate() {
         createdAt = Instant.now();
+    }
+
+    /**
+     * Copies name, type, secret, redirect URIs, scopes and grant types from {@code wanted}.
+     *
+     * @return whether anything changed
+     */
+    public boolean updateFrom(Client wanted) {
+        boolean same = name.equals(wanted.name)
+                && type.equals(wanted.type)
+                && Objects.equals(secretHash, wanted.secretHash)
+                && Arrays.equals(redirectUris, wanted.redirectUris)
+                && Arrays.equals(allowedScopes, wanted.allowedScopes)
+                && Arrays.equals(grantTypes, wanted.grantTypes);
+        if (same) {
+            return false;
+        }
+        name = wanted.name;
+        type = wanted.type;
+        secretHash = wanted.secretHash;
+        redirectUris = wanted.redirectUris.clone();
+        allowedScopes = wanted.allowedScopes.clone();
+        grantTypes = wanted.grantTypes.clone();
+        return true;
     }
 
     public String getId() {

@@ -1,7 +1,22 @@
 # Demo client
 
-A tiny "customer" web app that logs in through AgentPass exactly like a real website would, then checks every
-token itself. Only the issuer is configured: all endpoints come from `/.well-known/openid-configuration`.
+Two small "customer" web apps that log in through AgentPass exactly like a real website would. Both run on port
+3000 (test-app's registered redirect URI), so run one at a time.
+
+- **`authlib_app.py`: the standards test.** A standard OpenID Connect library ([Authlib](https://authlib.org))
+  configured with nothing but the discovery URL, client id and secret. It has no AgentPass-specific code (a test
+  checks that no endpoint path appears in it). If it logs in, AgentPass follows the standard: Authlib checks the
+  state, the RFC 9207 `iss` of the answer, and the ID token's signature, `iss`, `aud`, `exp`, `nonce` and `at_hash`.
+  Note that Authlib keeps the PKCE verifier and nonce in Flask's signed (not encrypted) session cookie.
+- **`app.py`: every check written out by hand**, as described below, with a test for each rule.
+
+```bash
+uv run authlib_app.py    # http://localhost:3000
+```
+
+## app.py
+
+Only the issuer is configured: all endpoints come from `/.well-known/openid-configuration`.
 
 1. `/` reads the discovery document (its `issuer` must equal the configured one), makes a PKCE `code_verifier` +
    S256 challenge, a random `state` and `nonce`, and redirects to the discovered `authorization_endpoint`.
