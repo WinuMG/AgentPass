@@ -22,6 +22,7 @@ import org.springframework.validation.annotation.Validated;
  * @param loginRateLimit    how many failed logins are allowed before login is blocked
  * @param masterKey         encrypts private keys and other secrets at rest ({@code AGENTPASS_MASTER_KEY})
  * @param introspectionClients ids of the clients (APIs) allowed to call {@code /introspect}
+ * @param webauthn          passkey settings
  */
 @Validated
 @ConfigurationProperties(prefix = "agentpass")
@@ -34,7 +35,8 @@ public record AgentPassProperties(
         @NotNull Duration cibaRequestTtl,
         @NotNull @Valid LoginRateLimit loginRateLimit,
         @NotNull MasterKey masterKey,
-        @DefaultValue List<String> introspectionClients) {
+        @DefaultValue List<String> introspectionClients,
+        @NotNull @Valid WebAuthnSettings webauthn) {
 
     public AgentPassProperties {
         IssuerUrl.requireValid(issuer);

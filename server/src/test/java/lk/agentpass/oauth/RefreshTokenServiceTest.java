@@ -20,6 +20,7 @@ import java.util.UUID;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.config.MasterKey;
+import lk.agentpass.config.WebAuthnSettings;
 import lk.agentpass.oauth.RefreshResult.Reason;
 import lk.agentpass.oauth.RefreshResult.Rejected;
 import lk.agentpass.oauth.RefreshResult.Rotated;
@@ -175,6 +176,8 @@ class RefreshTokenServiceTest {
         return new AgentPassProperties("https://id.example.com", Duration.ofMinutes(15), Duration.ofMinutes(15),
                 Duration.ofDays(30), Duration.ofSeconds(60), Duration.ofMinutes(2),
                 new AgentPassProperties.LoginRateLimit(5, 20, Duration.ofMinutes(15)),
-                new MasterKey(Base64.getEncoder().encodeToString(new byte[32])), List.of());
+                new MasterKey(Base64.getEncoder().encodeToString(new byte[32])), List.of(),
+                new WebAuthnSettings("localhost", "AgentPass", List.of("http://localhost:8080"), Duration.ofMinutes(10),
+                        10, Duration.ofMinutes(5)));
     }
 }

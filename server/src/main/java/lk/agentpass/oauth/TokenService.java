@@ -104,6 +104,7 @@ public class TokenService {
         if (code.nonce() != null) {
             claims.claim("nonce", code.nonce());
         }
+        // TODO(later): an "amr" claim from the session's login method (password / passkey / TOTP), RFC 8176.
         if (code.scopes().contains(ScopeDescriptions.EMAIL)) {
             claims.claim("email", user.getEmail()).claim("email_verified", user.isEmailVerified());
         }

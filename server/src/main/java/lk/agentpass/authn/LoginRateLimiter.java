@@ -53,6 +53,16 @@ public class LoginRateLimiter {
         increment(ipKey(clientIp));
     }
 
+    /** True when this IP address has too many recent failures (for logins without an email, such as passkeys). */
+    public boolean isIpBlocked(String clientIp) {
+        return count(ipKey(clientIp)) >= limits.maxFailuresPerIp();
+    }
+
+    /** Records one failed login for the IP address only. */
+    public void recordIpFailure(String clientIp) {
+        increment(ipKey(clientIp));
+    }
+
     /**
      * Clears the email's counter after a successful login. The IP counter is kept on purpose: otherwise an
      * attacker could reset it by logging in to their own account between guesses at other accounts.

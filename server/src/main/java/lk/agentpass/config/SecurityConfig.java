@@ -40,7 +40,7 @@ public class SecurityConfig {
                         .requestMatchers(SpaPages.ROUTES.toArray(String[]::new)).permitAll()
                         .requestMatchers("/index.html", "/assets/**", "/favicon.svg").permitAll()
                         // JSON API behind the pages; the controllers check the AgentPass session themselves.
-                        .requestMatchers("/api/auth/**", "/api/account", "/api/consent").permitAll()
+                        .requestMatchers("/api/auth/**", "/api/account", "/api/account/**", "/api/consent").permitAll()
                         // OAuth endpoints check the request, the session, the client or the bearer token themselves.
                         .requestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect").permitAll()
                         // Locked down until each feature adds its own rules.
