@@ -1,0 +1,121 @@
+package lk.agentpass.oauth;
+
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JOSEObjectType;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.proc.BadJOSEException;
+import com.nimbusds.jose.proc.DefaultJOSEObjectTypeVerifier;
+import com.nimbusds.jose.proc.JWSVerificationKeySelector;
+import com.nimbusds.jose.proc.SecurityContext;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
+import com.nimbusds.jwt.proc.DefaultJWTProcessor;
+import java.text.ParseException;
+import java.time.Clock;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.Set;
+import java.util.stream.Collectors;
+import lk.agentpass.config.AgentPassProperties;
+import lk.agentpass.keys.PublicKeySource;
+import lk.agentpass.oauth.AccessTokenVerification.Rejected;
+import lk.agentpass.oauth.AccessTokenVerification.Verified;
+import org.springframework.stereotype.Component;
+
+/**
+ * The one place that checks AgentPass access tokens (RFC 9068), for {@code /userinfo} and every later endpoint.
+ *
+ * <ul>
+ *   <li>Only ES256 is accepted: {@code alg: none}, HS256 signed with the public key ("key confusion") and every
+ *       other algorithm are refused.</li>
+ *   <li>Only {@code typ: at+jwt}: an ID token ({@code typ: JWT}) cannot be used as an access token.</li>
+ *   <li>The key is found by {@code kid} among AgentPass's own public keys.</li>
+ *   <li>Exact {@code iss}; {@code exp} in the future and {@code iat} not in the future (30 s clock skew);
+ *       {@code sub}, {@code jti}, {@code client_id} and {@code scope} required.</li>
+ * </ul>
+ */
+@Component
+public class AccessTokenVerifier {
+
+    /** Real tokens are about 700 bytes; refusing big inputs early keeps parsing cheap. */
+    static final int MAX_TOKEN_LENGTH = 8 * 1024;
+    static final int MAX_CLOCK_SKEW_SECONDS = 30;
+
+    private static final Set<String> REQUIRED_CLAIMS = Set.of("sub", "exp", "iat", "jti", "client_id", "scope");
+
+    private final PublicKeySource keys;
+    private final Clock clock;
+    private final String issuer;
+    private final DefaultJWTProcessor<SecurityContext> anyAudience;
+
+    public AccessTokenVerifier(PublicKeySource keys, Clock clock, AgentPassProperties properties) {
+        this.keys = keys;
+        this.clock = clock;
+        this.issuer = properties.issuer();
+        this.anyAudience = processor(null);
+    }
+
+    /** Checks a token without an audience rule (AgentPass's own endpoints such as {@code /userinfo}). */
+    public AccessTokenVerification verify(String token) {
+        return verify(token, anyAudience);
+    }
+
+    /** Checks a token that must be meant for {@code expectedAudience} (a resource server). */
+    public AccessTokenVerification verify(String token, String expectedAudience) {
+        return verify(token, processor(Set.of(expectedAudience)));
+    }
+
+    private AccessTokenVerification verify(String token, DefaultJWTProcessor<SecurityContext> processor) {
+        if (token == null || token.isEmpty()) {
+            return new Rejected("no token");
+        }
+        if (token.length() > MAX_TOKEN_LENGTH) {
+            return new Rejected("token too long");
+        }
+        try {
+            SignedJWT jwt = SignedJWT.parse(token);
+            // Without a kid the key selector would try every key; AgentPass always sets one.
+            if (jwt.getHeader().getKeyID() == null) {
+                return new Rejected("no kid");
+            }
+            JWTClaimsSet claims = processor.process(jwt, null);
+            // Nimbus checks exp and nbf but not iat.
+            if (claims.getIssueTime().toInstant()
+                    .isAfter(clock.instant().plusSeconds(MAX_CLOCK_SKEW_SECONDS))) {
+                return new Rejected("issued in the future");
+            }
+            Set<String> scopes = Arrays.stream(claims.getStringClaim("scope").split(" "))
+                    .filter(scope -> !scope.isEmpty())
+                    .collect(Collectors.toUnmodifiableSet());
+            return new Verified(new VerifiedAccessToken(
+                    claims.getSubject(),
+                    claims.getStringClaim("client_id"),
+                    scopes,
+                    claims.getJWTID(),
+                    claims.getExpirationTime().toInstant()));
+        } catch (ParseException | BadJOSEException | JOSEException e) {
+            return new Rejected(e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    private DefaultJWTProcessor<SecurityContext> processor(Set<String> acceptedAudience) {
+        DefaultJWTProcessor<SecurityContext> processor = new DefaultJWTProcessor<>();
+        processor.setJWSTypeVerifier(new DefaultJOSEObjectTypeVerifier<>(
+                new JOSEObjectType("at+jwt"), new JOSEObjectType("application/at+jwt")));
+        processor.setJWSKeySelector(new JWSVerificationKeySelector<>(JWSAlgorithm.ES256, keys));
+        DefaultJWTClaimsVerifier<SecurityContext> claimsVerifier = new DefaultJWTClaimsVerifier<>(
+                acceptedAudience,
+                new JWTClaimsSet.Builder().issuer(issuer).build(),
+                REQUIRED_CLAIMS,
+                null) {
+            @Override
+            protected Date currentTime() {
+                return Date.from(clock.instant());
+            }
+        };
+        claimsVerifier.setMaxClockSkew(MAX_CLOCK_SKEW_SECONDS);
+        processor.setJWTClaimsSetVerifier(claimsVerifier);
+        return processor;
+    }
+}

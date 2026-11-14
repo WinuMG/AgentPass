@@ -1,0 +1,56 @@
+package lk.agentpass.oidc;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import lk.agentpass.config.AgentPassProperties;
+import lk.agentpass.config.IssuerUrl;
+import lk.agentpass.oauth.ScopeDescriptions;
+import org.springframework.stereotype.Component;
+
+/**
+ * The one description of this server, published as OIDC Discovery and RFC 8414 metadata (FR-04).
+ *
+ * <p>Every URL is the configured issuer plus a path, never the request's Host header, which a client controls.
+ * Only what is implemented today is listed: libraries trust this document. Every new endpoint (revoke, introspect,
+ * register, CIBA) and grant type (refresh_token, token exchange) is added here on the day it is built.
+ */
+@Component
+public class ServerMetadata {
+
+    static final List<String> CLAIMS_SUPPORTED = List.of(
+            "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "at_hash", "email", "email_verified");
+
+    private final Map<String, Object> document;
+
+    public ServerMetadata(AgentPassProperties properties) {
+        this.document = build(properties.issuer());
+    }
+
+    /** The metadata document (unmodifiable, stable key order). */
+    public Map<String, Object> document() {
+        return document;
+    }
+
+    static Map<String, Object> build(String issuer) {
+        IssuerUrl.requireValid(issuer);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("issuer", issuer);
+        metadata.put("authorization_endpoint", issuer + "/authorize");
+        metadata.put("token_endpoint", issuer + "/token");
+        metadata.put("userinfo_endpoint", issuer + "/userinfo");
+        metadata.put("jwks_uri", issuer + "/jwks.json");
+        metadata.put("scopes_supported", ScopeDescriptions.supported());
+        metadata.put("response_types_supported", List.of("code"));
+        metadata.put("response_modes_supported", List.of("query"));
+        metadata.put("grant_types_supported", List.of("authorization_code"));
+        metadata.put("subject_types_supported", List.of("public"));
+        metadata.put("id_token_signing_alg_values_supported", List.of("ES256"));
+        metadata.put("token_endpoint_auth_methods_supported",
+                List.of("client_secret_basic", "client_secret_post", "none"));
+        metadata.put("code_challenge_methods_supported", List.of("S256"));
+        metadata.put("claims_supported", CLAIMS_SUPPORTED);
+        return Collections.unmodifiableMap(metadata);
+    }
+}

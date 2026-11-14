@@ -1,8 +1,11 @@
 package lk.agentpass.config;
 
+import java.time.Duration;
+import java.util.List;
 import lk.agentpass.web.SpaPages;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -10,6 +13,9 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 /**
  * Spring Security is used only for plumbing: CSRF protection, security headers and password hashing.
@@ -35,16 +41,18 @@ public class SecurityConfig {
                         .requestMatchers("/index.html", "/assets/**", "/favicon.svg").permitAll()
                         // JSON API behind the pages; the controllers check the AgentPass session themselves.
                         .requestMatchers("/api/auth/**", "/api/account", "/api/consent").permitAll()
-                        // OAuth endpoints check the request, the session or the client themselves.
-                        .requestMatchers("/authorize", "/token").permitAll()
+                        // OAuth endpoints check the request, the session, the client or the bearer token themselves.
+                        .requestMatchers("/authorize", "/token", "/userinfo").permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll())
                 // Single-page app CSRF: the token is in the XSRF-TOKEN cookie, and the React app sends it back in
                 // the X-XSRF-TOKEN header on every POST. A page on another site can neither read the cookie nor
                 // set the header.
-                // /token is called by app servers with client credentials, not by a browser with our cookies, so
-                // CSRF does not apply there (and only there).
-                .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository).ignoringRequestMatchers("/token"))
+                // /token (client credentials) and /userinfo (bearer token) never use our cookies, so CSRF does
+                // not apply there, and only there.
+                .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository)
+                        .ignoringRequestMatchers("/token", "/userinfo"))
+                .cors(cors -> cors.configurationSource(publicEndpointsCors()))
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; frame-ancestors 'none'; form-action 'self'"))
@@ -54,6 +62,33 @@ public class SecurityConfig {
                 // authn.LoginController owns logout (POST /api/auth/logout).
                 .logout(logout -> logout.disable());
         return http.build();
+    }
+
+    /**
+     * Browser apps on other sites may read the public metadata and call {@code /userinfo} with a bearer token.
+     * Credentials (cookies) are never allowed cross-origin, so this cannot be used to act as a logged-in user.
+     * Every other path, including the page API, gets no CORS headers at all.
+     */
+    static CorsConfigurationSource publicEndpointsCors() {
+        CorsConfiguration metadata = new CorsConfiguration();
+        metadata.addAllowedOrigin("*");
+        metadata.setAllowCredentials(false);
+        metadata.setAllowedMethods(List.of("GET", "HEAD", "OPTIONS"));
+        metadata.setMaxAge(Duration.ofHours(1));
+
+        CorsConfiguration userInfo = new CorsConfiguration();
+        userInfo.addAllowedOrigin("*");
+        userInfo.setAllowCredentials(false);
+        userInfo.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
+        userInfo.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE));
+        userInfo.setExposedHeaders(List.of(HttpHeaders.WWW_AUTHENTICATE));
+        userInfo.setMaxAge(Duration.ofHours(1));
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/.well-known/**", metadata);
+        source.registerCorsConfiguration("/jwks.json", metadata);
+        source.registerCorsConfiguration("/userinfo", userInfo);
+        return source;
     }
 
     /**

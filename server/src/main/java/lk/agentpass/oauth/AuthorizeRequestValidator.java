@@ -29,6 +29,8 @@ public class AuthorizeRequestValidator {
 
     private static final int MAX_CLIENT_ID_LENGTH = 100;
 
+    static final int MAX_STATE_OR_NONCE_LENGTH = 512;
+
     private static final List<String> SINGLE_VALUE_PARAMETERS = List.of(
             "response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce");
 
@@ -63,6 +65,14 @@ public class AuthorizeRequestValidator {
                 return new RedirectError(uri, "invalid_request", name + " must not be repeated", state);
             }
         }
+        // Both end up in the session and in Redis. An oversized state is not echoed back.
+        if (state != null && state.length() > MAX_STATE_OR_NONCE_LENGTH) {
+            return new RedirectError(uri, "invalid_request", "state is too long", null);
+        }
+        String nonce = params.getFirst("nonce");
+        if (nonce != null && nonce.length() > MAX_STATE_OR_NONCE_LENGTH) {
+            return new RedirectError(uri, "invalid_request", "nonce is too long", state);
+        }
 
         // c) only the authorization code flow exists in OAuth 2.1
         if (!"code".equals(params.getFirst("response_type"))) {
@@ -89,7 +99,7 @@ public class AuthorizeRequestValidator {
         }
 
         return new Valid(new AuthorizationRequest(
-                client.get().getId(), uri, List.copyOf(scopes), state, codeChallenge, params.getFirst("nonce")));
+                client.get().getId(), uri, List.copyOf(scopes), state, codeChallenge, nonce));
     }
 
     /** The value of a parameter given exactly once; a missing or repeated parameter gives empty. */
