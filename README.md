@@ -75,6 +75,21 @@ they are stored. It must be Base64 of exactly 32 random bytes; the server refuse
   server stops at startup. Losing the key means deleting the `signing_keys` rows, which invalidates issued tokens.
 - Tests use a fixed test-only key from `server/src/test/resources/application.properties`.
 
+### Passkeys
+
+Users can add passkeys (fingerprint, face or PIN) on the account page and log in with them without typing an
+email. Passkeys only work for one site, set by:
+
+- `AGENTPASS_WEBAUTHN_RP_ID`: the domain (default `localhost`). Never an IP address, so open
+  `http://localhost:8080`, not `http://127.0.0.1:8080`.
+- `AGENTPASS_WEBAUTHN_ORIGINS`: the exact page origins, comma-separated (default
+  `http://localhost:8080,http://localhost:5174`; `:5174` is the Vite dev server). In production: your `https://`
+  origin. The server refuses to start when an origin does not belong to the rp id.
+
+Adding a passkey needs a login from the last 10 minutes, so a stolen session cannot plant a permanent way back in.
+To try it without a fingerprint reader: Chrome DevTools → ⋮ → More tools → WebAuthn → "Enable virtual authenticator
+environment" → add an authenticator (ctap2, internal, resident keys and user verification on).
+
 ### Tokens
 
 - **Access tokens** are ES256 JWTs (`typ: at+jwt`) that live 15 minutes (`agentpass.access-token-ttl`).

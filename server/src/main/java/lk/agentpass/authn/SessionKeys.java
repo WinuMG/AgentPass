@@ -21,6 +21,12 @@ public final class SessionKeys {
     /** The checked {@code /authorize} request waiting for the user's consent. */
     public static final String PENDING_AUTHORIZATION = "agentpass.pendingAuthorization";
 
+    /** Id of the passkey registration in progress ({@link String}); the ceremony itself is in Redis. */
+    public static final String PASSKEY_REGISTRATION = "agentpass.passkeyRegistration";
+
+    /** Id of the passkey login in progress ({@link String}); the ceremony itself is in Redis. */
+    public static final String PASSKEY_LOGIN = "agentpass.passkeyLogin";
+
     private SessionKeys() {
     }
 }
