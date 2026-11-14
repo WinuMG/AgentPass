@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { login } from '../api/auth.ts'
 import { messageOf } from '../api/client.ts'
 import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
 import { TextField } from '../components/TextField.tsx'
+import { PasskeyError, isAutofillSupported, isPasskeySupported, signInWithPasskey } from '../lib/passkey.ts'
 import { goToServerPage } from '../navigation.ts'
 import { ROUTES, isAppRoute, isSafeNext } from '../routes.ts'
 
@@ -15,12 +16,49 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
+  const [passkeyBusy, setPasskeyBusy] = useState(false)
+  // The waiting autofill request; a passkey prompt can only run when it is stopped.
+  const autofill = useRef<AbortController | undefined>(undefined)
 
   const info = params.has('registered')
     ? 'Account created, please log in'
     : params.has('logout')
       ? 'You have been logged out'
-      : undefined
+      : params.has('reauth')
+        ? 'Please log in again to continue'
+        : undefined
+
+  /** Same for every login method: an app page in the router, or a server page (back to /authorize). */
+  const goNext = useCallback(
+    (next: string) => {
+      const destination = isSafeNext(next) ? next : ROUTES.account
+      if (isAppRoute(destination)) {
+        navigate(destination, { replace: true })
+      } else {
+        goToServerPage(destination)
+      }
+    },
+    [navigate],
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    autofill.current = controller
+    void isAutofillSupported().then((supported) => {
+      if (!supported || controller.signal.aborted) {
+        return
+      }
+      signInWithPasskey({ conditional: true, signal: controller.signal })
+        .then(({ next }) => goNext(next))
+        .catch((err: unknown) => {
+          // A stopped or dismissed autofill request is not an error the user caused.
+          if (!controller.signal.aborted && !(err instanceof PasskeyError && err.cancelled)) {
+            setError(err instanceof PasskeyError ? err.message : messageOf(err))
+          }
+        })
+    })
+    return () => controller.abort()
+  }, [goNext])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -28,18 +66,27 @@ export default function LoginPage() {
     setSubmitting(true)
     try {
       const { next } = await login({ email, password })
-      const destination = isSafeNext(next) ? next : ROUTES.account
-      if (isAppRoute(destination)) {
-        navigate(destination, { replace: true })
-      } else {
-        // A server page (back to /authorize), so load it from the server.
-        goToServerPage(destination)
-      }
+      goNext(next)
     } catch (err) {
       // The server sends one message for "wrong password" and "unknown email" on purpose.
       setError(messageOf(err))
       setPassword('')
       setSubmitting(false)
+    }
+  }
+
+  async function handlePasskey() {
+    autofill.current?.abort()
+    setError(undefined)
+    setPasskeyBusy(true)
+    try {
+      const { next } = await signInWithPasskey()
+      goNext(next)
+    } catch (err) {
+      if (!(err instanceof PasskeyError && err.cancelled)) {
+        setError(err instanceof PasskeyError ? err.message : messageOf(err))
+      }
+      setPasskeyBusy(false)
     }
   }
 
@@ -53,7 +100,7 @@ export default function LoginPage() {
           id="email"
           label="Email"
           type="email"
-          autoComplete="email"
+          autoComplete="username webauthn"
           required
           maxLength={320}
           value={email}
@@ -69,10 +116,19 @@ export default function LoginPage() {
           value={password}
           onChange={setPassword}
         />
-        <button type="submit" disabled={submitting}>
+        <button type="submit" disabled={submitting || passkeyBusy}>
           {submitting ? 'Logging in…' : 'Log in'}
         </button>
       </form>
+
+      {isPasskeySupported() && (
+        <>
+          <p className="divider">or</p>
+          <button type="button" className="secondary" onClick={handlePasskey} disabled={submitting || passkeyBusy}>
+            {passkeyBusy ? 'Waiting for your passkey…' : 'Sign in with a passkey'}
+          </button>
+        </>
+      )}
 
       <p className="alt">
         New to AgentPass? <Link to={ROUTES.signup}>Create an account</Link>

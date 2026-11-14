@@ -103,21 +103,43 @@ export async function apiGet<T>(path: string): Promise<T> {
   return parse<T>(await send(path, { method: 'GET' }))
 }
 
-export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
-  const post = async (token: string) =>
+/** A state-changing request: carries the CSRF token. */
+async function apiChange<T>(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  const attempt = async (token: string) =>
     send(path, {
-      method: 'POST',
+      method,
       headers: { 'Content-Type': 'application/json', [CSRF_HEADER]: token },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
 
-  let response = await post(await csrfToken())
-  if (response.status === 403) {
+  let response = await attempt(await csrfToken())
+  if (response.status === 403 && !(await isApiProblem(response))) {
     // The CSRF token was replaced meanwhile (for example by a login or logout in another tab): fetch a fresh one
-    // and try exactly once more.
-    response = await post(await refreshCsrfToken())
+    // and try exactly once more. A 403 from our own API (it has a "code", such as reauth_required) is a real answer.
+    response = await attempt(await refreshCsrfToken())
   }
   return parse<T>(response)
+}
+
+/** True for an RFC 9457 answer with a stable code; Spring Security's CSRF refusal has none. */
+async function isApiProblem(response: Response): Promise<boolean> {
+  if (!(response.headers.get('content-type')?.includes('json') ?? false)) {
+    return false
+  }
+  try {
+    const body = (await response.clone().json()) as Partial<Problem>
+    return typeof body.code === 'string'
+  } catch {
+    return false
+  }
+}
+
+export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
+  return apiChange<T>('POST', path, body)
+}
+
+export async function apiDelete<T = void>(path: string): Promise<T> {
+  return apiChange<T>('DELETE', path)
 }
 
 /** A message that is always safe to show, whatever was thrown. */

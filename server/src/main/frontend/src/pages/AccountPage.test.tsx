@@ -24,7 +24,7 @@ describe('AccountPage', () => {
 
   it('logs out and says so on the login page', async () => {
     giveCsrfCookie()
-    const fetchMock = mockFetch(jsonResponse(200, ACCOUNT), jsonResponse(204))
+    const fetchMock = mockFetch(jsonResponse(200, ACCOUNT), jsonResponse(200, []), jsonResponse(204))
     const { user } = renderApp('/account')
     await screen.findByText('kasun@example.com')
 
@@ -32,6 +32,6 @@ describe('AccountPage', () => {
 
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/login?logout'))
     expect(screen.getByRole('status')).toHaveTextContent('You have been logged out')
-    expect(fetchMock.mock.calls[1]![0]).toBe('/api/auth/logout')
+    expect(fetchMock.mock.calls[2]![0]).toBe('/api/auth/logout')
   })
 })

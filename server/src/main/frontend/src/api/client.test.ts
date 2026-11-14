@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { giveCsrfCookie, jsonResponse, mockFetch } from '../test/helpers.tsx'
-import { ApiError, apiGet, apiPost, messageOf } from './client.ts'
+import { ApiError, apiDelete, apiGet, apiPost, messageOf } from './client.ts'
 
 describe('apiPost', () => {
   it('sends JSON with the CSRF token from the cookie in the X-XSRF-TOKEN header', async () => {
@@ -45,6 +45,30 @@ describe('apiPost', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(fetchMock.mock.calls[2]![1]?.headers).toMatchObject({ 'X-XSRF-TOKEN': 'new' })
+  })
+
+  it('does not retry a 403 that is a real answer of the API', async () => {
+    giveCsrfCookie('abc')
+    const fetchMock = mockFetch(
+      jsonResponse(403, { status: 403, code: 'reauth_required', detail: 'Please log in again' }),
+    )
+
+    const error = await apiPost('/api/auth/passkey/register/start').catch((err: unknown) => err)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect((error as ApiError).code).toBe('reauth_required')
+  })
+})
+
+describe('apiDelete', () => {
+  it('sends DELETE with the CSRF token', async () => {
+    giveCsrfCookie('abc')
+    const fetchMock = mockFetch(jsonResponse(204))
+
+    await apiDelete('/api/account/passkeys/p1')
+
+    expect(fetchMock.mock.calls[0]![1]?.method).toBe('DELETE')
+    expect(fetchMock.mock.calls[0]![1]?.headers).toMatchObject({ 'X-XSRF-TOKEN': 'abc' })
   })
 })
 
