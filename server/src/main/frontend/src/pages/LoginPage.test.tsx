@@ -63,6 +63,18 @@ describe('LoginPage', () => {
     expect(screen.getByLabelText('Email')).toHaveValue('kasun@example.com')
   })
 
+  it('shows and hides the password', async () => {
+    const { user } = renderApp('/login')
+    const password = screen.getByLabelText('Password')
+    expect(password).toHaveAttribute('type', 'password')
+
+    await user.click(screen.getByRole('button', { name: 'Show password' }))
+    expect(password).toHaveAttribute('type', 'text')
+
+    await user.click(screen.getByRole('button', { name: 'Hide password' }))
+    expect(password).toHaveAttribute('type', 'password')
+  })
+
   it('shows the rate-limit message', async () => {
     giveCsrfCookie()
     mockFetch(jsonResponse(429, { status: 429, code: 'too_many_attempts', detail: 'Too many attempts, try again later' }))

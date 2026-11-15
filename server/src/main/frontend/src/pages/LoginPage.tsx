@@ -5,6 +5,7 @@ import { messageOf } from '../api/client.ts'
 import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
 import { TextField } from '../components/TextField.tsx'
+import { FingerprintIcon, LockIcon, MailIcon, Spinner } from '../components/icons.tsx'
 import { PasskeyError, isAutofillSupported, isPasskeySupported, signInWithPasskey } from '../lib/passkey.ts'
 import { goToServerPage } from '../navigation.ts'
 import { ROUTES, isAppRoute, isSafeNext } from '../routes.ts'
@@ -91,7 +92,7 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthLayout title="Log in">
+    <AuthLayout title="Welcome back" tabTitle="Log in" subtitle="Log in to your AgentPass account to continue.">
       {info !== undefined && error === undefined && <Alert tone="success">{info}</Alert>}
       {error !== undefined && <Alert tone="error">{error}</Alert>}
 
@@ -101,30 +102,38 @@ export default function LoginPage() {
           label="Email"
           type="email"
           autoComplete="username webauthn"
+          placeholder="you@example.com"
           required
           maxLength={320}
           value={email}
           onChange={setEmail}
+          icon={<MailIcon />}
         />
         <TextField
           id="password"
           label="Password"
           type="password"
           autoComplete="current-password"
+          placeholder="Enter your password"
           required
           maxLength={128}
           value={password}
           onChange={setPassword}
+          icon={<LockIcon />}
         />
         <button type="submit" disabled={submitting || passkeyBusy}>
+          {submitting && <Spinner />}
           {submitting ? 'Logging in…' : 'Log in'}
         </button>
       </form>
 
       {isPasskeySupported() && (
         <>
-          <p className="divider">or</p>
+          <p className="divider">
+            <span>or</span>
+          </p>
           <button type="button" className="secondary" onClick={handlePasskey} disabled={submitting || passkeyBusy}>
+            {passkeyBusy ? <Spinner /> : <FingerprintIcon />}
             {passkeyBusy ? 'Waiting for your passkey…' : 'Sign in with a passkey'}
           </button>
         </>
