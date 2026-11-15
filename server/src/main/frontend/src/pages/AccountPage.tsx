@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { getAccount, logout, type Account } from '../api/auth.ts'
 import { ApiError, messageOf } from '../api/client.ts'
 import { deletePasskey, listPasskeys, type PasskeyInfo } from '../api/passkeys.ts'
+import { cleanCode, disableTotp } from '../api/totp.ts'
 import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
 import { TextField } from '../components/TextField.tsx'
@@ -16,6 +17,7 @@ const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeS
 
 export default function AccountPage() {
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const [state, setState] = useState<State>({ kind: 'loading' })
   const [loggingOut, setLoggingOut] = useState(false)
   const [passkeys, setPasskeys] = useState<PasskeyInfo[]>([])
@@ -122,6 +124,12 @@ export default function AccountPage() {
             {state.account.loginMethod === 'passkey' && ' with a passkey'}
           </p>
 
+          <TwoStepSection
+            enabled={state.account.totpEnabled}
+            justTurnedOn={params.get('totp') === 'on'}
+            onChange={(totpEnabled) => setState({ kind: 'ready', account: { ...state.account, totpEnabled } })}
+          />
+
           <h2>Passkeys</h2>
           {notice !== undefined && (
             <Alert tone={notice.tone}>
@@ -178,5 +186,82 @@ export default function AccountPage() {
         {loggingOut ? 'Logging out…' : 'Log out'}
       </button>
     </AuthLayout>
+  )
+}
+
+interface TwoStepSectionProps {
+  enabled: boolean
+  /** Coming back from the setup page. */
+  justTurnedOn: boolean
+  onChange: (enabled: boolean) => void
+}
+
+/** 2-step verification: on/off, and turning it off with a current code. */
+function TwoStepSection({ enabled, justTurnedOn, onChange }: TwoStepSectionProps) {
+  const [turningOff, setTurningOff] = useState(false)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<Notice | undefined>(
+    justTurnedOn && enabled ? { tone: 'success', text: '2-step verification is on' } : undefined,
+  )
+
+  async function handleTurnOff(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const digits = cleanCode(code)
+    if (!/^\d{6}$/.test(digits)) {
+      setNotice({ tone: 'error', text: 'Enter the 6-digit code from your authenticator app.' })
+      return
+    }
+    setBusy(true)
+    try {
+      await disableTotp(digits)
+      setTurningOff(false)
+      setNotice({ tone: 'success', text: '2-step verification is off' })
+      onChange(false)
+    } catch (err) {
+      setNotice({ tone: 'error', text: messageOf(err) })
+    } finally {
+      setCode('')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-labelledby="two-step-heading">
+      <h2 id="two-step-heading">2-step verification</h2>
+      {notice !== undefined && <Alert tone={notice.tone}>{notice.text}</Alert>}
+      {enabled ? (
+        <>
+          <p>
+            <strong>On.</strong> After your password, you also enter a code from your authenticator app.
+          </p>
+          {turningOff ? (
+            <form method="post" onSubmit={handleTurnOff} noValidate>
+              <TextField
+                id="disable-code"
+                label="Current code from your app"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={7}
+                required
+                value={code}
+                onChange={setCode}
+              />
+              <button type="submit" className="secondary" disabled={busy}>
+                {busy ? 'Turning off…' : 'Turn off 2-step verification'}
+              </button>
+            </form>
+          ) : (
+            <button type="button" className="secondary" onClick={() => setTurningOff(true)}>
+              Turn off
+            </button>
+          )}
+        </>
+      ) : (
+        <p className="muted">
+          Off. Add a code from your phone to your password login. <Link to={ROUTES.totpSetup}>Turn on</Link>
+        </p>
+      )}
+    </section>
   )
 }

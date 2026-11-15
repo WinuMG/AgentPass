@@ -27,6 +27,12 @@ public final class SessionKeys {
     /** Id of the passkey login in progress ({@link String}); the ceremony itself is in Redis. */
     public static final String PASSKEY_LOGIN = "agentpass.passkeyLogin";
 
+    /** A login waiting for its TOTP code ({@link MfaPending}); the session is not logged in meanwhile. */
+    public static final String MFA_PENDING = "agentpass.mfaPending";
+
+    /** A two-step setup waiting for its first code ({@code totp.PendingTotpSetup}), holding the new secret. */
+    public static final String TOTP_PENDING = "agentpass.totpPending";
+
     private SessionKeys() {
     }
 }

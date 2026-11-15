@@ -630,6 +630,26 @@ h2 {
   border-bottom: 1px solid var(--line);
 }
 
+.steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.qr {
+  display: block;
+  margin: 8px auto 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  image-rendering: pixelated;
+}
+
+code.secret {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.04em;
+  word-break: break-all;
+}
+
 .alt {
   margin: 24px 0 0;
   color: var(--muted);

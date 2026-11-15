@@ -44,6 +44,9 @@ public class LoginController {
         return switch (result) {
             case LoginResult.Success success -> ResponseEntity.ok(new LoginResponse(
                     sessionLogin.login(request, response, success.userId(), SessionLogin.PASSWORD)));
+            case LoginResult.SecondStepRequired secondStep -> ResponseEntity.ok(new LoginResponse(
+                    sessionLogin.beginSecondStep(request, response, secondStep.userId(),
+                            secondStep.normalizedEmail())));
             case LoginResult.InvalidCredentials invalid ->
                     ApiProblems.problem(HttpStatus.UNAUTHORIZED, "invalid_credentials", INVALID_CREDENTIALS);
             case LoginResult.Blocked blocked ->
