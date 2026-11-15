@@ -239,7 +239,7 @@ public class PasskeyService {
             return new Login.Failed("assertion not successful");
         }
         Optional<UUID> userId = UserHandles.userId(result.getCredential().getUserHandle())
-                .filter(users::existsById);
+                .filter(users::existsByIdAndDisabledFalse);
         Optional<Passkey> passkey = passkeys.findByCredentialId(result.getCredentialId().getBytes());
         if (userId.isEmpty() || passkey.isEmpty() || !passkey.get().getUserId().equals(userId.get())) {
             return new Login.Failed("unknown user or passkey");

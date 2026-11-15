@@ -20,6 +20,7 @@ import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.SignupService;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
+import lk.agentpass.authn.totp.TotpService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -67,6 +68,9 @@ class PasskeyFlowTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private TotpService totp;
 
     private User user;
 
@@ -387,6 +391,26 @@ class PasskeyFlowTest {
         assertThat(passkey.getSignCount()).isEqualTo(5);
         assertThat(output).contains("Passkey " + passkey.getId() + " of user " + user.getId()
                 + " sent a signature counter that did not increase");
+    }
+
+    @Test
+    void aDisabledUserCannotLogInWithAPasskey() throws Exception {
+        SoftwareAuthenticator device = registeredDevice();
+        jdbc.update("update users set disabled = true where id = ?", user.getId());
+
+        refusedLogin(device);
+    }
+
+    @Test
+    void aPasskeyLoginSkipsTheTotpStep() throws Exception {
+        SoftwareAuthenticator device = registeredDevice();
+        totp.enable(user.getId(), totp.newSecret(), 0);
+        MockHttpSession browser = new MockHttpSession();
+
+        finishLogin(browser, device.login(startLogin(browser)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.next").value("/account"));
+        assertThat(browser.getAttribute(SessionKeys.LOGIN_METHOD)).isEqualTo("passkey");
     }
 
     @Test

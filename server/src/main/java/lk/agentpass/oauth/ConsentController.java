@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.util.List;
 import java.util.Optional;
+import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.http.HttpStatus;
@@ -38,9 +39,11 @@ public class ConsentController {
     private final AppConsentStore consents;
     private final AuthorizationCodeStore codes;
     private final AuthorizeRedirects redirects;
+    private final AccountStatus accounts;
 
     public ConsentController(ClientRepository clients, AppConsentStore consents, AuthorizationCodeStore codes,
-            AuthorizeRedirects redirects) {
+            AuthorizeRedirects redirects, AccountStatus accounts) {
+        this.accounts = accounts;
         this.clients = clients;
         this.consents = consents;
         this.codes = codes;
@@ -50,7 +53,7 @@ public class ConsentController {
     @GetMapping("/api/consent")
     ResponseEntity<?> show(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
-        if (SignedInUser.from(session).isEmpty()) {
+        if (signedIn(session).isEmpty()) {
             return notLoggedIn();
         }
         if (!(session.getAttribute(SessionKeys.PENDING_AUTHORIZATION) instanceof PendingAuthorization pending)) {
@@ -69,7 +72,7 @@ public class ConsentController {
     @PostMapping("/api/consent")
     ResponseEntity<?> decide(@RequestBody ConsentDecision body, HttpServletRequest request) {
         HttpSession session = request.getSession(false);
-        Optional<SignedInUser> user = SignedInUser.from(session);
+        Optional<SignedInUser> user = signedIn(session);
         if (user.isEmpty()) {
             return notLoggedIn();
         }
@@ -99,6 +102,11 @@ public class ConsentController {
         consents.grant(signedIn.userId(), authorization.clientId(), authorization.scopes());
         String code = codes.issue(AuthorizationCode.of(authorization, signedIn.userId(), signedIn.authTime()));
         return ResponseEntity.ok(new ConsentResult(redirects.code(authorization, code)));
+    }
+
+    /** The session's user, only while the account may still be used (not deleted, not disabled). */
+    private Optional<SignedInUser> signedIn(HttpSession session) {
+        return SignedInUser.from(session).filter(user -> accounts.isActive(user.userId()));
     }
 
     private static ResponseEntity<?> notLoggedIn() {

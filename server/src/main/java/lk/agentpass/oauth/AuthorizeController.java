@@ -60,7 +60,7 @@ public class AuthorizeController {
 
     private ResponseEntity<Void> continueValid(AuthorizationRequest authorization, HttpServletRequest request) {
         Optional<SignedInUser> user = SignedInUser.from(request.getSession(false))
-                .filter(signedIn -> users.existsById(signedIn.userId()));
+                .filter(signedIn -> users.existsByIdAndDisabledFalse(signedIn.userId()));
         if (user.isEmpty()) {
             // Only this server writes CONTINUE, and only with our own /authorize path.
             request.getSession(true).setAttribute(SessionKeys.CONTINUE, "/authorize?" + request.getQueryString());

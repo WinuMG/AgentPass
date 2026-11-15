@@ -125,8 +125,8 @@ public class TokenController {
         }
         AuthorizationCode grant = saved.get();
 
-        // The user may have been deleted in the seconds since the code was issued.
-        Optional<User> user = users.findById(grant.userId());
+        // The user may have been deleted or disabled in the seconds since the code was issued.
+        Optional<User> user = users.findById(grant.userId()).filter(found -> !found.isDisabled());
         if (user.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
         }

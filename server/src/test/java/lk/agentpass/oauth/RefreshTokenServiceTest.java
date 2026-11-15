@@ -46,7 +46,7 @@ class RefreshTokenServiceTest {
     @BeforeEach
     void setUp() {
         when(rows.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        when(users.existsById(USER)).thenReturn(true);
+        when(users.existsByIdAndDisabledFalse(USER)).thenReturn(true);
         service = new RefreshTokenService(rows, users, Clock.fixed(NOW, ZoneOffset.UTC), properties());
     }
 
@@ -148,7 +148,7 @@ class RefreshTokenServiceTest {
     @Test
     void tokenOfADeletedUserIsRefused() {
         stored("tok", NOW.plus(Duration.ofDays(3)));
-        when(users.existsById(USER)).thenReturn(false);
+        when(users.existsByIdAndDisabledFalse(USER)).thenReturn(false);
 
         assertThat(service.rotate("tok", app, Set.of())).isEqualTo(new Rejected(Reason.USER_GONE));
     }
