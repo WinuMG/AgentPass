@@ -1,0 +1,138 @@
+package lk.agentpass.admin;
+
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+import java.util.Optional;
+import lk.agentpass.authn.User;
+import lk.agentpass.oauth.Client;
+import lk.agentpass.oauth.ClientRepository;
+import lk.agentpass.oauth.ClientSecrets;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * App registrations in the admin console (FR-09). A confidential app's secret is made here, shown to the admin
+ * once, and only its SHA-256 hash is stored.
+ */
+@Service
+public class AdminClientService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AdminClientService.class);
+    private static final int SECRET_BYTES = 32;
+
+    private final ClientRepository clients;
+    private final SecureRandom random = new SecureRandom();
+
+    public AdminClientService(ClientRepository clients) {
+        this.clients = clients;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ClientView> list() {
+        return clients.findAll(Sort.by("id")).stream().map(ClientView::of).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<ClientView> get(String id) {
+        return clients.findById(id).map(ClientView::of);
+    }
+
+    /** Saves a checked registration; the answer carries the secret, the only time anyone sees it. */
+    @Transactional
+    public Created create(User admin, String id, String name, String type, List<String> redirectUris,
+            List<String> scopes, List<String> grantTypes) {
+        String secret = null;
+        Client client;
+        if (Client.TYPE_CONFIDENTIAL.equals(type)) {
+            secret = newSecret();
+            client = Client.confidential(id, name.strip(), ClientSecrets.hash(secret), redirectUris, scopes,
+                    grantTypes);
+        } else {
+            client = Client.publicClient(id, name.strip(), redirectUris, scopes, grantTypes);
+        }
+        Client saved = clients.saveAndFlush(client);
+        LOG.info("Admin {} created client {}", admin.getId(), id);
+        // TODO(audit, week 5): admin.client_created
+        return new Created(ClientView.of(saved), secret);
+    }
+
+    @Transactional
+    public Optional<ClientView> update(User admin, String id, String name, List<String> redirectUris,
+            List<String> scopes, List<String> grantTypes) {
+        Optional<Client> client = clients.findById(id);
+        client.ifPresent(found -> {
+            found.update(name.strip(), redirectUris, scopes, grantTypes);
+            LOG.info("Admin {} updated client {}", admin.getId(), id);
+            // TODO(audit, week 5): admin.client_updated
+        });
+        return client.map(ClientView::of);
+    }
+
+    /** A new secret; the old one stops working at once. Empty for an unknown client. */
+    @Transactional
+    public Optional<Created> rotateSecret(User admin, String id) {
+        return clients.findById(id).map(client -> {
+            String secret = newSecret();
+            client.replaceSecretHash(ClientSecrets.hash(secret));
+            LOG.info("Admin {} rotated the secret of client {}", admin.getId(), id);
+            // TODO(audit, week 5): admin.client_secret_rotated
+            return new Created(ClientView.of(client), secret);
+        });
+    }
+
+    /** Deletes the app; its refresh tokens and consents go with it (database cascade), so it stops working. */
+    @Transactional
+    public boolean delete(User admin, String id) {
+        if (!clients.existsById(id)) {
+            return false;
+        }
+        clients.deleteById(id);
+        LOG.info("Admin {} deleted client {}", admin.getId(), id);
+        // TODO(audit, week 5): admin.client_deleted
+        return true;
+    }
+
+    public boolean exists(String id) {
+        return clients.existsById(id);
+    }
+
+    private String newSecret() {
+        byte[] bytes = new byte[SECRET_BYTES];
+        random.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /**
+     * An app as the console shows it. Never the secret or its hash.
+     *
+     * @param type {@code confidential} or {@code public}
+     */
+    public record ClientView(String id, String name, String type, List<String> redirectUris,
+            List<String> allowedScopes, List<String> grantTypes, Instant createdAt) {
+
+        static ClientView of(Client client) {
+            return new ClientView(client.getId(), client.getName(),
+                    client.isConfidential() ? Client.TYPE_CONFIDENTIAL : Client.TYPE_PUBLIC,
+                    client.getRedirectUris(), client.getAllowedScopes(), client.getGrantTypes(),
+                    client.getCreatedAt());
+        }
+    }
+
+    /**
+     * The answer to creating an app or rotating its secret.
+     *
+     * @param clientSecret shown once; {@code null} for a public app
+     */
+    public record Created(ClientView client, String clientSecret) {
+
+        @Override
+        public String toString() {
+            return "Created[" + client.id() + "]";
+        }
+    }
+}

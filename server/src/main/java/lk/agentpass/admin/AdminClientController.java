@@ -1,0 +1,153 @@
+package lk.agentpass.admin;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import java.util.Map;
+import lk.agentpass.admin.AdminClientService.ClientView;
+import lk.agentpass.admin.AdminClientService.Created;
+import lk.agentpass.oauth.Client;
+import lk.agentpass.web.ApiProblems;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Apps (OAuth clients) in the admin console (FR-09). {@link AdminGuard} has already checked the caller.
+ *
+ * <ul>
+ *   <li>{@code GET /admin/api/clients}, {@code GET /admin/api/clients/{id}}: never a secret or its hash.</li>
+ *   <li>{@code POST /admin/api/clients}: 201 {@code {client, clientSecret}}; the secret is shown only here.</li>
+ *   <li>{@code PUT /admin/api/clients/{id}}: name, redirect URIs, scopes and grant types (not id or type).</li>
+ *   <li>{@code POST /admin/api/clients/{id}/secret}: a new secret; the old one stops working.</li>
+ *   <li>{@code DELETE /admin/api/clients/{id}}: the app stops working; its refresh tokens and consents go too.</li>
+ * </ul>
+ */
+@RestController
+public class AdminClientController {
+
+    private final AdminClientService service;
+
+    public AdminClientController(AdminClientService service) {
+        this.service = service;
+    }
+
+    @GetMapping("/admin/api/clients")
+    List<ClientView> list() {
+        return service.list();
+    }
+
+    @GetMapping("/admin/api/clients/{id}")
+    ResponseEntity<?> get(@PathVariable String id) {
+        return service.get(id).<ResponseEntity<?>>map(ResponseEntity::ok).orElseGet(AdminClientController::notFound);
+    }
+
+    @PostMapping("/admin/api/clients")
+    ResponseEntity<?> create(@RequestBody ClientRequest body, HttpServletRequest request) {
+        Map<String, String> errors = ClientRules.check(body.name(), body.type(), body.uris(), body.scopes(),
+                body.grants());
+        if (body.id() == null || !ClientRules.CLIENT_ID.matcher(body.id()).matches()) {
+            errors.put("id", "3 to 100 characters: lower-case letters, digits and '-', not starting with '-'");
+        }
+        if (!errors.isEmpty()) {
+            return ApiProblems.validation(errors);
+        }
+        if (service.exists(body.id())) {
+            return exists();
+        }
+        try {
+            Created created = service.create(AdminGuard.currentAdmin(request), body.id(), body.name(), body.type(),
+                    body.uris(), body.scopes(), body.grants());
+            return ResponseEntity.status(HttpStatus.CREATED).body(CreatedView.of(created));
+        } catch (DataIntegrityViolationException e) {
+            return exists();
+        }
+    }
+
+    @PutMapping("/admin/api/clients/{id}")
+    ResponseEntity<?> update(@PathVariable String id, @RequestBody ClientRequest body, HttpServletRequest request) {
+        ClientView current = service.get(id).orElse(null);
+        if (current == null) {
+            return notFound();
+        }
+        if (body.type() != null && !body.type().equals(current.type())) {
+            return ApiProblems.validation(Map.of("type", "The type of an app cannot change; create a new app"));
+        }
+        Map<String, String> errors = ClientRules.check(body.name(), current.type(), body.uris(), body.scopes(),
+                body.grants());
+        if (!errors.isEmpty()) {
+            return ApiProblems.validation(errors);
+        }
+        return service.update(AdminGuard.currentAdmin(request), id, body.name(), body.uris(), body.scopes(),
+                body.grants()).<ResponseEntity<?>>map(ResponseEntity::ok).orElseGet(AdminClientController::notFound);
+    }
+
+    @PostMapping("/admin/api/clients/{id}/secret")
+    ResponseEntity<?> rotateSecret(@PathVariable String id, HttpServletRequest request) {
+        ClientView current = service.get(id).orElse(null);
+        if (current == null) {
+            return notFound();
+        }
+        if (!Client.TYPE_CONFIDENTIAL.equals(current.type())) {
+            return ApiProblems.problem(HttpStatus.CONFLICT, "public_client", "A public app has no secret");
+        }
+        return service.rotateSecret(AdminGuard.currentAdmin(request), id)
+                .<ResponseEntity<?>>map(created -> ResponseEntity.ok(CreatedView.of(created)))
+                .orElseGet(AdminClientController::notFound);
+    }
+
+    @DeleteMapping("/admin/api/clients/{id}")
+    ResponseEntity<?> delete(@PathVariable String id, HttpServletRequest request) {
+        return service.delete(AdminGuard.currentAdmin(request), id)
+                ? ResponseEntity.noContent().build()
+                : notFound();
+    }
+
+    private static ResponseEntity<?> notFound() {
+        return ApiProblems.problem(HttpStatus.NOT_FOUND, "not_found", "No such app");
+    }
+
+    private static ResponseEntity<?> exists() {
+        return ApiProblems.problem(HttpStatus.CONFLICT, "client_exists", "An app with this id already exists");
+    }
+
+    /**
+     * An app registration from the console. Lists may be left out (empty).
+     */
+    record ClientRequest(String id, String name, String type, List<String> redirectUris, List<String> allowedScopes,
+            List<String> grantTypes) {
+
+        List<String> uris() {
+            return redirectUris == null ? List.of() : List.copyOf(redirectUris);
+        }
+
+        List<String> scopes() {
+            return allowedScopes == null ? List.of() : List.copyOf(allowedScopes);
+        }
+
+        List<String> grants() {
+            return grantTypes == null ? List.of() : List.copyOf(grantTypes);
+        }
+    }
+
+    /** The answer to create / rotate: the secret appears only for a confidential app. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record CreatedView(ClientView client, String clientSecret) {
+
+        static CreatedView of(Created created) {
+            return new CreatedView(created.client(), created.clientSecret());
+        }
+
+        @Override
+        public String toString() {
+            return "CreatedView[" + client.id() + "]";
+        }
+    }
+}

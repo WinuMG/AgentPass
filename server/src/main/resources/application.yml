@@ -30,6 +30,8 @@ server:
   servlet:
     session:
       cookie:
+        # Not the default JSESSIONID: cookies ignore the port, so another Spring app on localhost would overwrite it.
+        name: AGENTPASS_SESSION
         http-only: true
         secure: ${COOKIE_SECURE:false} # set true behind HTTPS
         same-site: lax

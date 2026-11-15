@@ -41,6 +41,8 @@ public class SecurityConfig {
                         .requestMatchers("/index.html", "/assets/**", "/favicon.svg").permitAll()
                         // JSON API behind the pages; the controllers check the AgentPass session themselves.
                         .requestMatchers("/api/auth/**", "/api/account", "/api/account/**", "/api/consent").permitAll()
+                        // Admin API: admin.AdminGuard checks the session, the admin flag and a strong login.
+                        .requestMatchers("/admin/api/**").permitAll()
                         // OAuth endpoints check the request, the session, the client or the bearer token themselves.
                         .requestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect").permitAll()
                         // Locked down until each feature adds its own rules.
