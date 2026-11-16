@@ -54,7 +54,7 @@ class AgentPassApplicationTests {
 
     @Test
     void unknownEndpointsAreDeniedByDefault() throws Exception {
-        mvc.perform(MockMvcRequestBuilders.get("/admin/api/users"))
+        mvc.perform(MockMvcRequestBuilders.get("/internal/not-an-endpoint"))
                 .andExpect(MockMvcResultMatchers.status().isForbidden());
     }
 }

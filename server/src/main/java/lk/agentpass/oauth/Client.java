@@ -84,6 +84,23 @@ public class Client {
         createdAt = Instant.now();
     }
 
+    /** Changes what an admin may change: everything except the id and the type. */
+    public void update(String newName, List<String> newRedirectUris, List<String> newScopes,
+            List<String> newGrantTypes) {
+        name = newName;
+        redirectUris = newRedirectUris.toArray(String[]::new);
+        allowedScopes = newScopes.toArray(String[]::new);
+        grantTypes = newGrantTypes.toArray(String[]::new);
+    }
+
+    /** A new secret for a confidential client; the old one stops working at once. */
+    public void replaceSecretHash(String newSecretHash) {
+        if (!isConfidential()) {
+            throw new IllegalStateException("A public client has no secret");
+        }
+        secretHash = newSecretHash;
+    }
+
     /**
      * Copies name, type, secret, redirect URIs, scopes and grant types from {@code wanted}.
      *

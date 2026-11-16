@@ -16,8 +16,10 @@ export interface Account {
   email: string
   /** ISO-8601 time of this session's login. */
   authTime: string
-  /** "password" today; "passkey" once passkeys exist. */
+  /** "password", "password+totp" or "passkey". */
   loginMethod: string
+  /** Two-step verification (an authenticator app code after the password) is on. */
+  totpEnabled: boolean
 }
 
 /** 201 on success; 400 validation_failed (with errors per field); 409 email_taken. */

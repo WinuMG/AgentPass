@@ -95,7 +95,7 @@ public class RefreshTokenService {
             // TODO(audit, week 5): record token.reuse_detected
             return new Rejected(Reason.REUSED);
         }
-        if (!users.existsById(old.getUserId())) {
+        if (!users.existsByIdAndDisabledFalse(old.getUserId())) {
             return new Rejected(Reason.USER_GONE);
         }
         List<String> accessTokenScopes = old.getScopes();

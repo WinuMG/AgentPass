@@ -48,7 +48,7 @@ cd server/src/main/frontend
 npm install
 npm run dev
 
-# 5. Admin console on http://localhost:5173 (proxies /admin/api to the server)
+# 5. Admin console on http://localhost:5173 (proxies /admin/api and /api to the server; see "Admin console")
 cd console
 npm install
 npm run dev
@@ -111,13 +111,42 @@ environment" → add an authenticator (ctap2, internal, resident keys and user v
   parameter the token gets every scope the client is allowed, except the user scopes `openid`, `profile` and
   `email`, which a machine can never hold.
 
+### Two-step verification (TOTP)
+
+Users turn it on at `/account/totp` (needs a login from the last 10 minutes): scan the QR code with Google
+Authenticator, Microsoft Authenticator or similar, and type one code to confirm. From then on a password login asks
+for a 6-digit code at `/mfa`; a passkey login does not (a passkey is already two factors). Each code works once.
+Five wrong codes end the attempt, and the same limit per account stops guessing across many sessions. The secret is
+stored encrypted with the master key.
+
+There are no recovery codes yet. A user who loses their phone asks an admin, who checks who is asking and then uses
+**Reset 2-step** in the console (`DELETE /admin/api/users/{id}/totp`).
+
+### Admin console
+
+The console (`console/`) uses the Admin API at `/admin/api/*`. It has no login form of its own: an admin logs in on
+the AgentPass login page, with a **passkey or password + 2-step verification**. A password-only login gets
+`403 strong_login_required`. There is no sign-up for admins; make the first one in the database:
+
+```sql
+UPDATE users SET is_admin = TRUE WHERE email = 'you@example.com';
+```
+
+The console relies on the session cookie (`SameSite=Lax`, HttpOnly), and the Admin API never allows CORS with
+cookies. In development Vite proxies `/admin/api` and `/api` to `:8080`. **In production the console must be served
+from the same site as AgentPass** (for example behind the same reverse proxy under `/console`). Set
+`VITE_AGENTPASS_LOGIN_URL` at build time to the production login page.
+
+Disabling an account takes effect at once everywhere: it cannot log in, its sessions stop working, its refresh
+tokens are revoked, and `/userinfo` and `/introspect` treat its access tokens as inactive.
+
 ## Build and test
 
 ```bash
 cd server && ./mvnw verify          # builds the user pages, then checkstyle, tests, JaCoCo, SpotBugs
 cd server && ./mvnw verify -Dskip.installnodenpm -Dskip.npm   # same, without rebuilding the user pages
 cd server/src/main/frontend && npm run lint && npm test && npm run build
-cd console && npm run lint && npm run build
+cd console && npm run lint && npm test && npm run build
 cd medibot/mcp-server && uv run ruff check . && uv run pytest
 cd medibot/agent && uv run ruff check . && uv run pytest
 k6 run tests/k6/token.js            # once /token supports client_credentials (week 6)

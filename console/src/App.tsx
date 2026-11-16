@@ -1,8 +1,10 @@
 import { NavLink, Navigate, Route, Routes } from 'react-router'
+import { AdminGate } from './components/AdminGate.tsx'
 import Placeholder from './pages/Placeholder.tsx'
+import Users from './pages/Users.tsx'
 
 const pages = [
-  { path: 'users', title: 'Users', description: 'People who can log in to AgentPass.', week: 8 },
+  { path: 'users', title: 'Users' },
   { path: 'apps', title: 'Apps', description: 'OAuth clients allowed to request tokens.', week: 8 },
   { path: 'agents', title: 'Agents', description: 'AI agents with an owner, allowed scopes and expiry.', week: 9 },
   { path: 'consents', title: 'Consents', description: 'What each user allowed each agent to do.', week: 11 },
@@ -21,16 +23,25 @@ export default function App() {
         ))}
       </nav>
       <main className="content">
-        <Routes>
-          <Route index element={<Navigate to="/users" replace />} />
-          {pages.map((p) => (
-            <Route
-              key={p.path}
-              path={p.path}
-              element={<Placeholder title={p.title} description={p.description} week={p.week} />}
-            />
-          ))}
-        </Routes>
+        <AdminGate>
+          {(me) => (
+            <Routes>
+              <Route index element={<Navigate to="/users" replace />} />
+              <Route path="users" element={<Users me={me} />} />
+              {pages.map(
+                (p) =>
+                  p.description && (
+                    <Route
+                      key={p.path}
+                      path={p.path}
+                      element={<Placeholder title={p.title} description={p.description} week={p.week} />}
+                    />
+                  ),
+              )}
+              <Route path="*" element={<Navigate to="/users" replace />} />
+            </Routes>
+          )}
+        </AdminGate>
       </main>
     </div>
   )

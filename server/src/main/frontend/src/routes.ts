@@ -4,6 +4,8 @@ export const ROUTES = {
   login: '/login',
   signup: '/signup',
   account: '/account',
+  totpSetup: '/account/totp',
+  mfa: '/mfa',
   consent: '/consent',
   oauthError: '/oauth/error',
 } as const

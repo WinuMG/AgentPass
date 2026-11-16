@@ -2,6 +2,8 @@ package lk.agentpass.authn;
 
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -19,4 +21,17 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      */
     @Query("select u from User u where lower(u.email) = lower(:email)")
     Optional<User> findByEmailIgnoreCase(@Param("email") String email);
+
+    /** True when the account exists and is not disabled. */
+    boolean existsByIdAndDisabledFalse(UUID id);
+
+    /**
+     * Accounts whose email contains the text, for the admin console.
+     *
+     * @param pattern a LIKE pattern, already lower-case, with {@code %}, {@code _} and {@code \} escaped by {@code \}
+     */
+    @Query("select u from User u where lower(u.email) like :pattern escape '\\'")
+    Page<User> searchByEmail(@Param("pattern") String pattern, Pageable pageable);
+
+    long countByAdminTrueAndDisabledFalse();
 }

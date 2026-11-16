@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { login } from '../api/auth.ts'
 import { messageOf } from '../api/client.ts'
 import { Alert } from '../components/Alert.tsx'
@@ -7,11 +7,10 @@ import { AuthLayout } from '../components/AuthLayout.tsx'
 import { TextField } from '../components/TextField.tsx'
 import { FingerprintIcon, LockIcon, MailIcon, Spinner } from '../components/icons.tsx'
 import { PasskeyError, isAutofillSupported, isPasskeySupported, signInWithPasskey } from '../lib/passkey.ts'
-import { goToServerPage } from '../navigation.ts'
-import { ROUTES, isAppRoute, isSafeNext } from '../routes.ts'
+import { ROUTES } from '../routes.ts'
+import { useGoNext } from '../useGoNext.ts'
 
 export default function LoginPage() {
-  const navigate = useNavigate()
   const [params] = useSearchParams()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -27,20 +26,13 @@ export default function LoginPage() {
       ? 'You have been logged out'
       : params.has('reauth')
         ? 'Please log in again to continue'
-        : undefined
+        : params.get('mfa') === 'restart'
+          ? 'Too many wrong codes. Please log in again.'
+          : params.get('mfa') === 'expired'
+            ? 'Your sign-in expired. Please log in again.'
+            : undefined
 
-  /** Same for every login method: an app page in the router, or a server page (back to /authorize). */
-  const goNext = useCallback(
-    (next: string) => {
-      const destination = isSafeNext(next) ? next : ROUTES.account
-      if (isAppRoute(destination)) {
-        navigate(destination, { replace: true })
-      } else {
-        goToServerPage(destination)
-      }
-    },
-    [navigate],
-  )
+  const goNext = useGoNext()
 
   useEffect(() => {
     const controller = new AbortController()

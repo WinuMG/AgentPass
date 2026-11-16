@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.UUID;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.config.AgentPassProperties.LoginRateLimit;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -51,6 +52,26 @@ public class LoginRateLimiter {
     public void recordFailure(String normalizedEmail, String clientIp) {
         increment(emailKey(normalizedEmail));
         increment(ipKey(clientIp));
+    }
+
+    /**
+     * True when this account has too many recent wrong TOTP codes. Counted per user, not per session: otherwise
+     * someone who knows the password could start new logins forever and try all 1,000,000 codes.
+     */
+    public boolean isTotpBlocked(UUID userId) {
+        return count(totpKey(userId)) >= limits.maxFailuresPerEmail();
+    }
+
+    public void recordTotpFailure(UUID userId) {
+        increment(totpKey(userId));
+    }
+
+    public void clearTotp(UUID userId) {
+        redis.delete(totpKey(userId));
+    }
+
+    private static String totpKey(UUID userId) {
+        return "totp-fail:" + userId;
     }
 
     /** True when this IP address has too many recent failures (for logins without an email, such as passkeys). */

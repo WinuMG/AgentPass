@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 import lk.agentpass.authn.SessionUser;
 import lk.agentpass.authn.User;
-import lk.agentpass.authn.UserRepository;
+import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.passkey.PasskeyService.Registration;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.web.ApiProblems;
@@ -42,16 +42,16 @@ public class PasskeyRegistrationController {
 
     private final PasskeyService service;
     private final PasskeyRepository passkeys;
-    private final UserRepository users;
+    private final AccountStatus accounts;
     private final Clock clock;
     private final Duration reauthWindow;
     private final int maxPasskeys;
 
-    public PasskeyRegistrationController(PasskeyService service, PasskeyRepository passkeys, UserRepository users,
+    public PasskeyRegistrationController(PasskeyService service, PasskeyRepository passkeys, AccountStatus accounts,
             Clock clock, AgentPassProperties properties) {
         this.service = service;
         this.passkeys = passkeys;
-        this.users = users;
+        this.accounts = accounts;
         this.clock = clock;
         this.reauthWindow = properties.webauthn().reauthWindow();
         this.maxPasskeys = properties.webauthn().maxPasskeysPerUser();
@@ -60,7 +60,7 @@ public class PasskeyRegistrationController {
     @PostMapping("/api/auth/passkey/register/start")
     ResponseEntity<?> start(HttpServletRequest request) {
         Optional<SessionUser> signedIn = SessionUser.of(request);
-        Optional<User> user = signedIn.flatMap(s -> users.findById(s.userId()));
+        Optional<User> user = signedIn.flatMap(s -> accounts.signedIn(request));
         if (user.isEmpty()) {
             return notLoggedIn();
         }
@@ -77,7 +77,7 @@ public class PasskeyRegistrationController {
     @PostMapping("/api/auth/passkey/register/finish")
     ResponseEntity<?> finish(@RequestBody FinishRequest body, HttpServletRequest request) {
         Optional<SessionUser> signedIn = SessionUser.of(request);
-        if (signedIn.isEmpty()) {
+        if (signedIn.isEmpty() || accounts.signedIn(request).isEmpty()) {
             return notLoggedIn();
         }
         String name = body.name() == null ? null : body.name().replaceAll("\\p{Cntrl}", "").strip();
@@ -102,7 +102,7 @@ public class PasskeyRegistrationController {
     @GetMapping("/api/account/passkeys")
     ResponseEntity<?> list(HttpServletRequest request) {
         Optional<SessionUser> signedIn = SessionUser.of(request);
-        if (signedIn.isEmpty()) {
+        if (signedIn.isEmpty() || accounts.signedIn(request).isEmpty()) {
             return notLoggedIn();
         }
         List<PasskeyView> views = passkeys.findByUserIdOrderByCreatedAt(signedIn.get().userId()).stream()
@@ -113,7 +113,7 @@ public class PasskeyRegistrationController {
     @DeleteMapping("/api/account/passkeys/{id}")
     ResponseEntity<?> delete(@PathVariable UUID id, HttpServletRequest request) {
         Optional<SessionUser> signedIn = SessionUser.of(request);
-        Optional<User> user = signedIn.flatMap(s -> users.findById(s.userId()));
+        Optional<User> user = signedIn.flatMap(s -> accounts.signedIn(request));
         if (user.isEmpty()) {
             return notLoggedIn();
         }

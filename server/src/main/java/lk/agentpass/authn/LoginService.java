@@ -2,6 +2,7 @@ package lk.agentpass.authn;
 
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.authn.totp.TotpService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -20,12 +21,15 @@ public class LoginService {
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final LoginRateLimiter rateLimiter;
+    private final TotpService totp;
     private final String dummyHash;
 
-    public LoginService(UserRepository users, PasswordEncoder passwordEncoder, LoginRateLimiter rateLimiter) {
+    public LoginService(UserRepository users, PasswordEncoder passwordEncoder, LoginRateLimiter rateLimiter,
+            TotpService totp) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.rateLimiter = rateLimiter;
+        this.totp = totp;
         this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -53,10 +57,16 @@ public class LoginService {
         // Always run exactly one Argon2id check, even without a real hash, so timing is the same.
         boolean passwordMatches = passwordEncoder.matches(password, storedHash != null ? storedHash : dummyHash);
 
-        if (storedHash == null || !passwordMatches) {
+        // A disabled account gets the same answer as a wrong password and is counted the same way, so the answer
+        // does not tell an attacker the password was right.
+        if (storedHash == null || !passwordMatches || user.get().isDisabled()) {
             rateLimiter.recordFailure(normalizedEmail, clientIp);
             // TODO(audit): record login.failure (Day 30)
             return new LoginResult.InvalidCredentials();
+        }
+        if (totp.isEnabled(user.get().getId())) {
+            // Not logged in yet; the email's counter is cleared only after the second step.
+            return new LoginResult.SecondStepRequired(user.get().getId(), normalizedEmail);
         }
         rateLimiter.clearEmail(normalizedEmail);
         // TODO(audit): record login.success (Day 30)

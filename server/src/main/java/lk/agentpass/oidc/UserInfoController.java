@@ -112,7 +112,7 @@ public class UserInfoController {
     /** The user still exists; a token for a deleted account is no longer valid. */
     private Optional<User> userOf(VerifiedAccessToken token) {
         try {
-            return users.findById(UUID.fromString(token.subject()));
+            return users.findById(UUID.fromString(token.subject())).filter(user -> !user.isDisabled());
         } catch (IllegalArgumentException e) {
             return Optional.empty();
         }

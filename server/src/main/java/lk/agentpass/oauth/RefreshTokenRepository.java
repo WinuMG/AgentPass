@@ -29,4 +29,9 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
     int revokeFamily(@Param("familyId") UUID familyId, @Param("now") Instant now);
 
     List<RefreshToken> findByFamilyIdOrderByCreatedAt(UUID familyId);
+
+    /** Cancels every refresh token of a user (all apps, all logins), for example when an admin disables them. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update RefreshToken r set r.revokedAt = :now where r.userId = :userId and r.revokedAt is null")
+    int revokeAllForUser(@Param("userId") UUID userId, @Param("now") Instant now);
 }
