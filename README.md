@@ -101,7 +101,7 @@ environment" → add an authenticator (ctap2, internal, resident keys and user v
   the **whole family** (every token that came from that login). The real user simply logs in again.
 - A family has an **absolute lifetime** of 30 days from login (`agentpass.refresh-token-ttl`): refreshing does
   not extend it. A refresh may narrow the access token's scopes with `scope`; the refresh token keeps its
-  original scopes.
+  original scopes, minus any scope an admin has since removed from the app (see "Apps page" below).
 - **Revoke and introspect.** `POST /revoke` (RFC 7009) lets an app cancel its own token at logout: a refresh token
   takes its whole family with it, an access token goes on a Redis deny-list until it would have expired. The answer
   is always 200. `POST /introspect` (RFC 7662) tells an API whether a token is still active; only clients listed in
@@ -133,12 +133,31 @@ UPDATE users SET is_admin = TRUE WHERE email = 'you@example.com';
 ```
 
 The console relies on the session cookie (`SameSite=Lax`, HttpOnly), and the Admin API never allows CORS with
-cookies. In development Vite proxies `/admin/api` and `/api` to `:8080`. **In production the console must be served
-from the same site as AgentPass** (for example behind the same reverse proxy under `/console`). Set
+cookies. In development Vite proxies `/admin/api` and `/api` to `AGENTPASS_URL` (default `http://localhost:8080`;
+for example `AGENTPASS_URL=http://localhost:8090 npm run dev`). **In production the console must be served from the
+same site as AgentPass** (for example behind the same reverse proxy under `/console`). Set
 `VITE_AGENTPASS_LOGIN_URL` at build time to the production login page.
 
 Disabling an account takes effect at once everywhere: it cannot log in, its sessions stop working, its refresh
 tokens are revoked, and `/userinfo` and `/introspect` treat its access tokens as inactive.
+
+**Apps page** (`/apps`): admins register, edit and delete OAuth clients instead of writing SQL.
+
+- A confidential app's secret is shown **once**, right after it is created or rotated ("Rotate secret" on the edit
+  page; the old secret stops working at once). AgentPass stores only its SHA-256 hash. The console keeps the secret
+  in page memory only (never in the URL, browser storage or history) and forgets it after "I have saved it".
+- Redirect URIs must be exact `https://` URLs (plain `http://` only for `localhost`, `127.0.0.1` and `[::1]`), with
+  no wildcards, `#fragment` or user name. They are compared letter by letter at `/authorize`.
+- Id and type cannot change after creation. Deleting an app also deletes its refresh tokens and the consents users
+  gave it; the console asks the admin to type the client id first.
+- **Changes apply to existing logins.** Removing a scope or grant type from an app counts at the next token
+  refresh: the scope is gone from the new access token and, for good, from the new refresh token; when nothing is
+  left the refresh is refused (`invalid_grant`) and the login ends. Asking for a scope the token no longer holds is
+  `invalid_scope`. Access tokens already issued keep working until they expire (15 minutes).
+- **Require PKCE** is on for every app. Only a confidential app may turn it off, and then each `/authorize` request
+  without PKCE must ask for `openid` and send a `nonce` (OAuth 2.1, Section 7.5.1). A `code_challenge` that is sent is
+  always checked, and a `code_verifier` for a code issued without one is refused (a downgrade). Turn it off only for
+  clients that cannot send PKCE, such as the OpenID conformance suite; public apps can never turn it off.
 
 ## Build and test
 
