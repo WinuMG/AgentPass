@@ -44,10 +44,43 @@ export function account(overrides: Partial<UserView> = {}): UserView {
   }
 }
 
-/** Shows where the router is now, so tests can check navigation. */
+/** One request as the fake server sees it. */
+export interface Call {
+  method: string
+  path: string
+  url: URL
+  init: RequestInit | undefined
+  body: unknown
+}
+
+/**
+ * A fake AgentPass: GET /admin/api/me is always this admin; every other request goes to the handler.
+ * Returns all calls so tests can check what was sent.
+ */
+export function fakeServer(handler: (call: Call) => Response | Promise<Response>) {
+  const calls: Call[] = []
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    const url = new URL(String(input), 'http://console.test')
+    if (url.pathname === '/admin/api/me') {
+      return jsonResponse(200, account())
+    }
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined
+    const call: Call = { method: init?.method ?? 'GET', path: url.pathname, url, init, body }
+    calls.push(call)
+    return handler(call)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return calls
+}
+
+/** Shows where the router is now (and the navigation state), so tests can check navigation. */
 function LocationProbe() {
   const location = useLocation()
-  return <div data-testid="location">{location.pathname + location.search}</div>
+  return (
+    <div data-testid="location" data-state={JSON.stringify(location.state ?? null)}>
+      {location.pathname + location.search}
+    </div>
+  )
 }
 
 /** Renders the real console at a URL. */
