@@ -83,19 +83,31 @@ public class AuthorizeRequestValidator {
                     "This client may not use the authorization code flow", state);
         }
 
-        // d) PKCE is required for every client, and only S256 ("plain" would send the secret itself)
+        // d) PKCE, only S256 ("plain" would send the secret itself). A challenge that is sent is always checked,
+        // and the token endpoint will want its verifier. Without one, only an app with "Require PKCE" off goes on.
         String codeChallenge = params.getFirst("code_challenge");
-        if (codeChallenge == null || !CODE_CHALLENGE.matcher(codeChallenge).matches()) {
-            return new RedirectError(uri, "invalid_request", "code_challenge is missing or malformed", state);
-        }
-        if (!"S256".equals(params.getFirst("code_challenge_method"))) {
-            return new RedirectError(uri, "invalid_request", "code_challenge_method must be S256", state);
+        boolean pkceSent = codeChallenge != null || params.getFirst("code_challenge_method") != null;
+        // A public app always needs PKCE; the V7 database check says the same, this does not rely on it.
+        if (pkceSent || client.get().requiresPkce() || !client.get().isConfidential()) {
+            if (codeChallenge == null || !CODE_CHALLENGE.matcher(codeChallenge).matches()) {
+                return new RedirectError(uri, "invalid_request", "code_challenge is missing or malformed", state);
+            }
+            if (!"S256".equals(params.getFirst("code_challenge_method"))) {
+                return new RedirectError(uri, "invalid_request", "code_challenge_method must be S256", state);
+            }
         }
 
         // e) every requested scope must be allowed for this app
         Set<String> scopes = parseScopes(params.getFirst("scope"));
         if (scopes.isEmpty() || !client.get().getAllowedScopes().containsAll(scopes)) {
             return new RedirectError(uri, "invalid_scope", "The requested scope is not allowed", state);
+        }
+
+        // Without PKCE the OIDC nonce must bind the code to this login instead (OAuth 2.1, Section 7.5.1), and only
+        // a confidential app (it proves who it is at /token) may get here.
+        if (!pkceSent && (!scopes.contains(ScopeDescriptions.OPENID) || nonce == null || nonce.isEmpty())) {
+            return new RedirectError(uri, "invalid_request",
+                    "Without PKCE, the openid scope and a nonce are required", state);
         }
 
         return new Valid(new AuthorizationRequest(

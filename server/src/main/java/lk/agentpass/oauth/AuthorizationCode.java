@@ -11,7 +11,8 @@ import java.util.UUID;
  * @param userId        the user who allowed it
  * @param scopes        the allowed scopes
  * @param redirectUri   must be sent again, unchanged, to the token endpoint
- * @param codeChallenge PKCE S256 challenge the token endpoint checks the verifier against
+ * @param codeChallenge PKCE S256 challenge the token endpoint checks the verifier against; {@code null} only when
+ *                      the app has "Require PKCE" off and sent none (then {@code nonce} is set)
  * @param nonce         OIDC nonce for the ID token, or {@code null}
  * @param authTime      when the user logged in; becomes {@code auth_time} in the ID token
  */

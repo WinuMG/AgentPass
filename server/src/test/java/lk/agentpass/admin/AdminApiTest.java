@@ -1,6 +1,7 @@
 package lk.agentpass.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -248,8 +249,10 @@ class AdminApiTest {
         String body = createClient(id, "confidential", List.of(), List.of("doctors:read"),
                 List.of("client_credentials"))
                 .andExpect(status().isCreated())
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.client.id").value(id))
                 .andExpect(jsonPath("$.client.type").value("confidential"))
+                .andExpect(jsonPath("$.client.requirePkce").value(true))
                 .andReturn().getResponse().getContentAsString();
         String secret = JsonPath.read(body, "$.clientSecret");
         assertThat(secret).matches("[A-Za-z0-9_-]{43}");
@@ -275,11 +278,70 @@ class AdminApiTest {
         String newSecret = JsonPath.read(mvc.perform(post("/admin/api/clients/" + id + "/secret")
                         .session(adminSession).with(csrf()))
                 .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andReturn().getResponse().getContentAsString(), "$.clientSecret");
 
         assertThat(newSecret).isNotEqualTo(oldSecret);
         machineToken(id, oldSecret).andExpect(status().isUnauthorized());
         machineToken(id, newSecret).andExpect(status().isOk());
+    }
+
+    @Test
+    void theFormOptionsComeFromTheServer() throws Exception {
+        mvc.perform(get("/admin/api/clients/options").session(adminSession))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scopes[0].name").value("openid"))
+                .andExpect(jsonPath("$.scopes[0].description").isNotEmpty())
+                .andExpect(jsonPath("$.scopes[0].userOnly").value(true))
+                .andExpect(jsonPath("$.scopes[?(@.name == 'doctors:read')].userOnly").value(false))
+                .andExpect(jsonPath("$.grantTypes").value(contains(
+                        "authorization_code", "refresh_token", "client_credentials")));
+        mvc.perform(get("/admin/api/clients/options")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void optionsIsAReservedClientId() throws Exception {
+        createClient("options", "confidential", List.of(), List.of("doctors:read"), List.of("client_credentials"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.id").exists());
+    }
+
+    @Test
+    void aConfidentialAppMayTurnRequirePkceOffAndOnAgain() throws Exception {
+        String id = "nopkce-" + UUID.randomUUID().toString().substring(0, 8);
+        mvc.perform(post("/admin/api/clients").session(adminSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(appJson(id, "confidential", false)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.client.requirePkce").value(false));
+        mvc.perform(get("/admin/api/clients/" + id).session(adminSession))
+                .andExpect(jsonPath("$.requirePkce").value(false));
+
+        mvc.perform(put("/admin/api/clients/" + id).session(adminSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(appJson(null, null, true)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.requirePkce").value(true));
+    }
+
+    @Test
+    void aPublicAppCannotTurnRequirePkceOff() throws Exception {
+        String id = "spa-" + UUID.randomUUID().toString().substring(0, 8);
+        mvc.perform(post("/admin/api/clients").session(adminSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(appJson(id, "public", false)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.requirePkce").exists());
+
+        mvc.perform(post("/admin/api/clients").session(adminSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(appJson(id, "public", true)))
+                .andExpect(status().isCreated());
+        mvc.perform(put("/admin/api/clients/" + id).session(adminSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(appJson(null, null, false)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.requirePkce").exists());
     }
 
     @Test
@@ -413,6 +475,14 @@ class AdminApiTest {
                 + (type == null ? "" : "\"type\":\"" + type + "\",")
                 + "\"redirectUris\":" + array(uris) + ",\"allowedScopes\":" + array(scopes)
                 + ",\"grantTypes\":" + array(grants) + "}";
+    }
+
+    /** An app for the authorization code flow with "Require PKCE" set; id and type are left out when null. */
+    private static String appJson(String id, String type, boolean requirePkce) {
+        return "{" + (id == null ? "" : "\"id\":\"" + id + "\",") + (type == null ? "" : "\"type\":\"" + type + "\",")
+                + "\"name\":\"PKCE app\",\"redirectUris\":[\"https://app.example.com/cb\"],"
+                + "\"allowedScopes\":[\"openid\"],\"grantTypes\":[\"authorization_code\"],"
+                + "\"requirePkce\":" + requirePkce + "}";
     }
 
     private static String array(List<String> values) {

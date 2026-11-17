@@ -102,6 +102,40 @@ class RefreshTokenServiceTest {
                 .isEqualTo(new Rejected(Reason.SCOPE_EXCEEDED));
     }
 
+    // The app's current settings (Day 21)
+
+    @Test
+    void aScopeTheAdminRemovedIsGoneFromTheAccessAndTheNextRefreshToken() {
+        stored("tok", NOW.plus(Duration.ofDays(3)));
+        app.update(app.getName(), app.getRedirectUris(), List.of("openid", "doctors:read"), app.getGrantTypes(), true);
+
+        RefreshResult result = service.rotate("tok", app, Set.of());
+
+        assertThat(result).isInstanceOfSatisfying(Rotated.class, rotated -> {
+            assertThat(rotated.accessTokenScopes()).containsExactly("openid", "doctors:read");
+            assertThat(rotated.row().getScopes()).as("for good: re-adding it later does not revive it")
+                    .containsExactly("openid", "doctors:read");
+        });
+    }
+
+    @Test
+    void askingForAScopeTheAdminRemovedIsRefused() {
+        stored("tok", NOW.plus(Duration.ofDays(3)));
+        app.update(app.getName(), app.getRedirectUris(), List.of("openid"), app.getGrantTypes(), true);
+
+        assertThat(service.rotate("tok", app, Set.of("email"))).isEqualTo(new Rejected(Reason.SCOPE_EXCEEDED));
+    }
+
+    @Test
+    void whenTheAdminRemovedEveryScopeTheFamilyEnds() {
+        RefreshToken old = stored("tok", NOW.plus(Duration.ofDays(3)));
+        app.update(app.getName(), app.getRedirectUris(), List.of("profile"), app.getGrantTypes(), true);
+
+        assertThat(service.rotate("tok", app, Set.of())).isEqualTo(new Rejected(Reason.NO_SCOPES_LEFT));
+        verify(rows).revokeFamily(old.getFamilyId(), NOW);
+        assertThat(old.getUsedAt()).isNull();
+    }
+
     @Test
     void unknownTokenIsRefused() {
         when(rows.findByTokenHash(anyString())).thenReturn(Optional.empty());

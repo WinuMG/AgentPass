@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 
@@ -218,6 +219,74 @@ class AuthorizeRequestValidatorTest {
         assertInvalidRequest(params);
     }
 
+    // d) PKCE for an app with "Require PKCE" off (OAuth 2.1, Section 7.5.1)
+
+    @Test
+    void appWithoutRequirePkcePassesWithOpenidAndANonce() {
+        registerApp(noPkceApp());
+        MultiValueMap<String, String> params = withoutPkce(validParams("no-pkce-app"));
+
+        assertThat(validator.validate(params)).isInstanceOfSatisfying(Valid.class, valid -> {
+            assertThat(valid.request().codeChallenge()).isNull();
+            assertThat(valid.request().nonce()).isEqualTo("n-1");
+        });
+    }
+
+    @Test
+    void appWithoutRequirePkceStillNeedsANonce() {
+        registerApp(noPkceApp());
+        MultiValueMap<String, String> params = withoutPkce(validParams("no-pkce-app"));
+        params.remove("nonce");
+
+        assertInvalidRequest(params);
+    }
+
+    @Test
+    void appWithoutRequirePkceRefusesAnEmptyNonce() {
+        registerApp(noPkceApp());
+        MultiValueMap<String, String> params = withoutPkce(validParams("no-pkce-app"));
+        params.set("nonce", "");
+
+        assertInvalidRequest(params);
+    }
+
+    @Test
+    void appWithoutRequirePkceStillNeedsTheOpenidScope() {
+        registerApp(noPkceApp());
+        MultiValueMap<String, String> params = withoutPkce(validParams("no-pkce-app"));
+        params.set("scope", "email");
+
+        assertInvalidRequest(params);
+    }
+
+    @Test
+    void aChallengeThatIsSentIsCheckedEvenWhenPkceIsOptional() {
+        registerApp(noPkceApp());
+        MultiValueMap<String, String> plain = validParams("no-pkce-app");
+        plain.set("code_challenge_method", "plain");
+        MultiValueMap<String, String> malformed = validParams("no-pkce-app");
+        malformed.set("code_challenge", "too-short");
+        MultiValueMap<String, String> methodOnly = withoutPkce(validParams("no-pkce-app"));
+        methodOnly.add("code_challenge_method", "S256");
+
+        assertInvalidRequest(plain);
+        assertInvalidRequest(malformed);
+        assertInvalidRequest(methodOnly);
+        assertThat(validator.validate(validParams("no-pkce-app"))).isInstanceOfSatisfying(Valid.class,
+                valid -> assertThat(valid.request().codeChallenge()).isEqualTo(CHALLENGE));
+    }
+
+    @Test
+    void aPublicAppAlwaysNeedsPkceEvenIfTheFlagWereOff() {
+        // The entity and the V7 database check both forbid this state; the validator must not rely on them.
+        Client spa = Client.publicClient("spa", "SPA", List.of(CALLBACK), List.of("openid", "email"),
+                List.of("authorization_code"));
+        ReflectionTestUtils.setField(spa, "requirePkce", false);
+        registerApp(spa);
+
+        assertInvalidRequest(withoutPkce(validParams("spa")));
+    }
+
     // e) scope
 
     @Test
@@ -317,10 +386,31 @@ class AuthorizeRequestValidatorTest {
         });
     }
 
+    private void registerApp(Client client) {
+        when(clients.findById(client.getId())).thenReturn(Optional.of(client));
+    }
+
+    private static Client noPkceApp() {
+        Client client = Client.confidential("no-pkce-app", "No PKCE", ClientSecrets.hash("s"), List.of(CALLBACK),
+                List.of("openid", "email"), List.of("authorization_code"));
+        client.changeRequirePkce(false);
+        return client;
+    }
+
+    private static MultiValueMap<String, String> withoutPkce(MultiValueMap<String, String> params) {
+        params.remove("code_challenge");
+        params.remove("code_challenge_method");
+        return params;
+    }
+
     static MultiValueMap<String, String> validParams() {
+        return validParams("test-app");
+    }
+
+    static MultiValueMap<String, String> validParams(String clientId) {
         MultiValueMap<String, String> params = new LinkedMultiValueMap<>();
         params.add("response_type", "code");
-        params.add("client_id", "test-app");
+        params.add("client_id", clientId);
         params.add("redirect_uri", CALLBACK);
         params.add("scope", "openid email");
         params.add("state", "xyz");

@@ -23,7 +23,8 @@ public sealed interface RefreshResult {
     }
 
     /**
-     * Refused. The reason is for logs and tests; the app always gets the same {@code invalid_grant} answer.
+     * Refused. The reason is for logs and tests; the app gets the same {@code invalid_grant} answer for every
+     * reason except {@link Reason#SCOPE_EXCEEDED}, which is {@code invalid_scope} (RFC 6749, Section 6).
      * A return value, not an exception, so the transaction (and a family revocation in it) commits.
      */
     record Rejected(Reason reason) implements RefreshResult {
@@ -36,6 +37,9 @@ public sealed interface RefreshResult {
         EXPIRED,
         REUSED,
         USER_GONE,
-        SCOPE_EXCEEDED
+        /** More scopes asked for than the token holds (or than the client is still allowed). */
+        SCOPE_EXCEEDED,
+        /** An admin took every scope of this token away from the client. */
+        NO_SCOPES_LEFT
     }
 }

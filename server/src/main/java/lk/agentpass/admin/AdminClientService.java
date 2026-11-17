@@ -45,7 +45,7 @@ public class AdminClientService {
     /** Saves a checked registration; the answer carries the secret, the only time anyone sees it. */
     @Transactional
     public Created create(User admin, String id, String name, String type, List<String> redirectUris,
-            List<String> scopes, List<String> grantTypes) {
+            List<String> scopes, List<String> grantTypes, boolean requirePkce) {
         String secret = null;
         Client client;
         if (Client.TYPE_CONFIDENTIAL.equals(type)) {
@@ -55,6 +55,7 @@ public class AdminClientService {
         } else {
             client = Client.publicClient(id, name.strip(), redirectUris, scopes, grantTypes);
         }
+        client.changeRequirePkce(requirePkce);
         Client saved = clients.saveAndFlush(client);
         LOG.info("Admin {} created client {}", admin.getId(), id);
         // TODO(audit, week 5): admin.client_created
@@ -63,10 +64,10 @@ public class AdminClientService {
 
     @Transactional
     public Optional<ClientView> update(User admin, String id, String name, List<String> redirectUris,
-            List<String> scopes, List<String> grantTypes) {
+            List<String> scopes, List<String> grantTypes, boolean requirePkce) {
         Optional<Client> client = clients.findById(id);
         client.ifPresent(found -> {
-            found.update(name.strip(), redirectUris, scopes, grantTypes);
+            found.update(name.strip(), redirectUris, scopes, grantTypes, requirePkce);
             LOG.info("Admin {} updated client {}", admin.getId(), id);
             // TODO(audit, week 5): admin.client_updated
         });
@@ -110,16 +111,17 @@ public class AdminClientService {
     /**
      * An app as the console shows it. Never the secret or its hash.
      *
-     * @param type {@code confidential} or {@code public}
+     * @param type        {@code confidential} or {@code public}
+     * @param requirePkce whether {@code /authorize} needs PKCE (always true for a public app)
      */
     public record ClientView(String id, String name, String type, List<String> redirectUris,
-            List<String> allowedScopes, List<String> grantTypes, Instant createdAt) {
+            List<String> allowedScopes, List<String> grantTypes, boolean requirePkce, Instant createdAt) {
 
         static ClientView of(Client client) {
             return new ClientView(client.getId(), client.getName(),
                     client.isConfidential() ? Client.TYPE_CONFIDENTIAL : Client.TYPE_PUBLIC,
                     client.getRedirectUris(), client.getAllowedScopes(), client.getGrantTypes(),
-                    client.getCreatedAt());
+                    client.requiresPkce(), client.getCreatedAt());
         }
     }
 

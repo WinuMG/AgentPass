@@ -67,7 +67,8 @@ public class RefreshTokenService {
      * <p>Every refusal is returned as {@link Rejected}, never thrown: a thrown exception would roll back the
      * transaction, and with it the family revocation that a detected reuse must keep.
      *
-     * @param requestedScopes a subset of the token's scopes for the access token; empty means all of them
+     * @param requestedScopes a subset of the token's scopes for the access token; empty means all of them. Either
+     *                        way only the scopes the client is still allowed count.
      */
     @Transactional
     public RefreshResult rotate(String plainToken, Client client, Set<String> requestedScopes) {
@@ -98,17 +99,25 @@ public class RefreshTokenService {
         if (!users.existsByIdAndDisabledFalse(old.getUserId())) {
             return new Rejected(Reason.USER_GONE);
         }
-        List<String> accessTokenScopes = old.getScopes();
+        // The app's CURRENT settings win: a scope an admin took away is gone at the next refresh, for good (the
+        // new token of the family carries only what is left, so adding the scope back later does not revive it).
+        List<String> stillAllowed = keepOrder(old.getScopes(), client.getAllowedScopes());
+        if (stillAllowed.isEmpty()) {
+            // Nothing this family may ever do again: end it, so it does not linger until it expires.
+            tokens.revokeFamily(old.getFamilyId(), now);
+            return new Rejected(Reason.NO_SCOPES_LEFT);
+        }
+        List<String> accessTokenScopes = stillAllowed;
         if (!requestedScopes.isEmpty()) {
-            if (!old.getScopes().containsAll(requestedScopes)) {
+            if (!stillAllowed.containsAll(requestedScopes)) {
                 return new Rejected(Reason.SCOPE_EXCEEDED);
             }
-            accessTokenScopes = keepOrder(old.getScopes(), requestedScopes);
+            accessTokenScopes = keepOrder(stillAllowed, requestedScopes);
         }
 
         old.markUsed(now);
         String plain = newToken();
-        RefreshToken next = tokens.save(old.next(ClientSecrets.hash(plain), now));
+        RefreshToken next = tokens.save(old.next(ClientSecrets.hash(plain), stillAllowed, now));
         return new Rotated(plain, next, accessTokenScopes);
     }
 

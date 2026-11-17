@@ -193,6 +193,21 @@ class TokenEndpointTest {
     }
 
     @Test
+    void aCodeIssuedWithPkceNeedsItsVerifierAndIsBurnedWithout() throws Exception {
+        String verifier = newVerifier();
+        String code = code(appA, verifier);
+        MockHttpServletRequestBuilder withoutVerifier = post("/token")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .formField("grant_type", "authorization_code")
+                .formField("code", code)
+                .formField("redirect_uri", CALLBACK)
+                .with(httpBasic(appA, SECRET_A));
+
+        refused(mvc.perform(withoutVerifier), 400, "invalid_grant");
+        refused(mvc.perform(tokenRequest(code, verifier).with(httpBasic(appA, SECRET_A))), 400, "invalid_grant");
+    }
+
+    @Test
     void expiredCodeIsRefused() throws Exception {
         String verifier = newVerifier();
         String code = code(appA, verifier);
@@ -277,7 +292,7 @@ class TokenEndpointTest {
     // The request
 
     @ParameterizedTest
-    @ValueSource(strings = {"code", "redirect_uri", "code_verifier"})
+    @ValueSource(strings = {"code", "redirect_uri"})
     void missingParameterIsInvalidRequest(String missing) throws Exception {
         MockHttpServletRequestBuilder request = post("/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .formField("grant_type", "authorization_code").with(httpBasic(appA, SECRET_A));

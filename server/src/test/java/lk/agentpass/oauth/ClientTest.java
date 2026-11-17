@@ -91,6 +91,31 @@ class ClientTest {
         assertThat(client.toString()).isEqualTo("Client[id=test-app]").doesNotContain(client.getSecretHash());
     }
 
+    @Test
+    void pkceIsRequiredUnlessAConfidentialAppTurnsItOff() {
+        Client confidential = testApp(List.of(GrantTypes.AUTHORIZATION_CODE));
+        Client publicClient = Client.publicClient("spa", "SPA", REDIRECTS, List.of("openid"),
+                List.of(GrantTypes.AUTHORIZATION_CODE));
+
+        assertThat(confidential.requiresPkce()).isTrue();
+        assertThat(publicClient.requiresPkce()).isTrue();
+        confidential.changeRequirePkce(false);
+        assertThat(confidential.requiresPkce()).isFalse();
+        assertThatThrownBy(() -> publicClient.changeRequirePkce(false)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> publicClient.update("SPA", REDIRECTS, List.of("openid"),
+                List.of(GrantTypes.AUTHORIZATION_CODE), false)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(publicClient.requiresPkce()).isTrue();
+    }
+
+    @Test
+    void updateFromPutsRequirePkceBack() {
+        Client existing = testApp(List.of(GrantTypes.AUTHORIZATION_CODE));
+        existing.changeRequirePkce(false);
+
+        assertThat(existing.updateFrom(testApp(List.of(GrantTypes.AUTHORIZATION_CODE)))).isTrue();
+        assertThat(existing.requiresPkce()).isTrue();
+    }
+
     private static Client testApp(List<String> grantTypes) {
         return Client.confidential("test-app", "Test App", ClientSecrets.hash("test-secret"), REDIRECTS,
                 List.of("openid", "email"), grantTypes);

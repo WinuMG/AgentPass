@@ -179,10 +179,46 @@ class RefreshTokenTest {
     void scopeCannotBeWidened() throws Exception {
         String refreshToken = (String) login().get("refresh_token");
 
+        // RFC 6749, Section 6: asking for a scope the token never had is invalid_scope.
         refresh(refreshToken, "openid payments:write")
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("invalid_grant"))
-                .andExpect(jsonPath("$.error_description").value(TokenController.INVALID_REFRESH_TOKEN));
+                .andExpect(jsonPath("$.error").value("invalid_scope"));
+    }
+
+    // Day 21: an admin's change to the app counts at the next refresh
+
+    @Test
+    void aScopeTheAdminRemovedIsGoneAtTheNextRefresh() throws Exception {
+        String refreshToken = (String) login().get("refresh_token");
+        changeApp(List.of("openid", "doctors:read"), List.of(GrantTypes.AUTHORIZATION_CODE, GrantTypes.REFRESH_TOKEN));
+
+        String body = refresh(refreshToken, null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scope").value("openid doctors:read"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(rowOf(JsonPath.read(body, "$.refresh_token")).getScopes()).containsExactly("openid", "doctors:read");
+
+        changeApp(SCOPES, List.of(GrantTypes.AUTHORIZATION_CODE, GrantTypes.REFRESH_TOKEN));
+        refresh(JsonPath.read(body, "$.refresh_token"), null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scope").value("openid doctors:read"));
+    }
+
+    @Test
+    void whenTheAdminRemovedEveryScopeOfTheTokenRefreshIsRefused() throws Exception {
+        String refreshToken = (String) login().get("refresh_token");
+        changeApp(List.of("profile"), List.of(GrantTypes.AUTHORIZATION_CODE, GrantTypes.REFRESH_TOKEN));
+
+        refused(refreshRequest(refreshToken, null).with(httpBasic(clientId, SECRET)));
+        assertThat(rowOf(refreshToken).getRevokedAt()).as("the family is ended").isNotNull();
+    }
+
+    @Test
+    void removingTheRefreshGrantStopsRefreshAtOnce() throws Exception {
+        String refreshToken = (String) login().get("refresh_token");
+        changeApp(SCOPES, List.of(GrantTypes.AUTHORIZATION_CODE));
+
+        refused(refreshRequest(refreshToken, null).with(httpBasic(clientId, SECRET)), "unauthorized_client");
     }
 
     @Test
@@ -322,6 +358,13 @@ class RefreshTokenTest {
         clients.save(Client.confidential(id, "App", ClientSecrets.hash(SECRET), List.of(CALLBACK), SCOPES,
                 grantTypes));
         return id;
+    }
+
+    /** What an admin does in the console: new scopes and grant types for the app. */
+    private void changeApp(List<String> scopes, List<String> grantTypes) {
+        Client client = clients.findById(clientId).orElseThrow();
+        client.update(client.getName(), client.getRedirectUris(), scopes, grantTypes, client.requiresPkce());
+        clients.save(client);
     }
 
     /** /authorize (consent already given) → /token; returns the token answer. */
