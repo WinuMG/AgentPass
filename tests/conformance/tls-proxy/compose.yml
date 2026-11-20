@@ -1,0 +1,14 @@
+# docker compose -f tests/conformance/tls-proxy/compose.yml up -d     (stop: ... down)
+# HTTPS for AgentPass during a conformance run; see Caddyfile.
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    ports:
+      - "9443:9443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    restart: "no"
+
+volumes:
+  caddy-data:

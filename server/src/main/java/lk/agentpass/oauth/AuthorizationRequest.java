@@ -11,7 +11,8 @@ import java.util.List;
  * @param redirectUri   exactly one of the app's registered redirect URIs
  * @param scopes        requested scopes, all allowed for the app, without duplicates
  * @param state         returned unchanged to the app; {@code null} if the app sent none
- * @param codeChallenge PKCE S256 challenge, checked by the token endpoint
+ * @param codeChallenge PKCE S256 challenge, checked by the token endpoint; {@code null} only for a confidential app
+ *                      with "Require PKCE" off that sent none (then {@code nonce} is set)
  * @param nonce         OIDC nonce for the ID token; {@code null} if the app sent none
  */
 public record AuthorizationRequest(

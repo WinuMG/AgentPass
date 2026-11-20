@@ -49,6 +49,10 @@ public class Client {
     @Column(name = "grant_types", nullable = false)
     private String[] grantTypes;
 
+    /** Whether {@code /authorize} needs PKCE. Only a confidential client may be without it (V7 check). */
+    @Column(name = "require_pkce", nullable = false)
+    private boolean requirePkce = true;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -86,11 +90,24 @@ public class Client {
 
     /** Changes what an admin may change: everything except the id and the type. */
     public void update(String newName, List<String> newRedirectUris, List<String> newScopes,
-            List<String> newGrantTypes) {
+            List<String> newGrantTypes, boolean newRequirePkce) {
         name = newName;
         redirectUris = newRedirectUris.toArray(String[]::new);
         allowedScopes = newScopes.toArray(String[]::new);
         grantTypes = newGrantTypes.toArray(String[]::new);
+        changeRequirePkce(newRequirePkce);
+    }
+
+    /**
+     * Turns "Require PKCE" on or off.
+     *
+     * @throws IllegalArgumentException when turning it off for a public client: PKCE is all a public client has
+     */
+    public void changeRequirePkce(boolean required) {
+        if (!required && !isConfidential()) {
+            throw new IllegalArgumentException("A public client always needs PKCE");
+        }
+        requirePkce = required;
     }
 
     /** A new secret for a confidential client; the old one stops working at once. */
@@ -102,7 +119,7 @@ public class Client {
     }
 
     /**
-     * Copies name, type, secret, redirect URIs, scopes and grant types from {@code wanted}.
+     * Copies name, type, secret, redirect URIs, scopes, grant types and "Require PKCE" from {@code wanted}.
      *
      * @return whether anything changed
      */
@@ -112,7 +129,8 @@ public class Client {
                 && Objects.equals(secretHash, wanted.secretHash)
                 && Arrays.equals(redirectUris, wanted.redirectUris)
                 && Arrays.equals(allowedScopes, wanted.allowedScopes)
-                && Arrays.equals(grantTypes, wanted.grantTypes);
+                && Arrays.equals(grantTypes, wanted.grantTypes)
+                && requirePkce == wanted.requirePkce;
         if (same) {
             return false;
         }
@@ -122,6 +140,7 @@ public class Client {
         redirectUris = wanted.redirectUris.clone();
         allowedScopes = wanted.allowedScopes.clone();
         grantTypes = wanted.grantTypes.clone();
+        requirePkce = wanted.requirePkce;
         return true;
     }
 
@@ -152,6 +171,11 @@ public class Client {
 
     public List<String> getGrantTypes() {
         return List.of(grantTypes);
+    }
+
+    /** Whether {@code /authorize} needs a PKCE challenge; always true for a public client. */
+    public boolean requiresPkce() {
+        return requirePkce;
     }
 
     public Instant getCreatedAt() {

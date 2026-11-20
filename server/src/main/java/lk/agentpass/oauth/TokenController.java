@@ -15,6 +15,7 @@ import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
 import lk.agentpass.oauth.ClientAuthentication.Failed;
+import lk.agentpass.oauth.RefreshResult.Reason;
 import lk.agentpass.oauth.RefreshResult.Rejected;
 import lk.agentpass.oauth.RefreshResult.Rotated;
 import lk.agentpass.oauth.RefreshTokenService.IssuedRefreshToken;
@@ -105,11 +106,10 @@ public class TokenController {
         String code = form.getFirst("code");
         String redirectUri = form.getFirst("redirect_uri");
         String codeVerifier = form.getFirst("code_verifier");
-        if (code == null || code.isEmpty() || redirectUri == null || codeVerifier == null) {
-            return error(HttpStatus.BAD_REQUEST, "invalid_request",
-                    "code, redirect_uri and code_verifier are required");
+        if (code == null || code.isEmpty() || redirectUri == null) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_request", "code and redirect_uri are required");
         }
-        if (!CODE_VERIFIER.matcher(codeVerifier).matches()) {
+        if (codeVerifier != null && !CODE_VERIFIER.matcher(codeVerifier).matches()) {
             return error(HttpStatus.BAD_REQUEST, "invalid_request", "code_verifier is malformed");
         }
 
@@ -120,7 +120,7 @@ public class TokenController {
         if (saved.isEmpty()
                 || !saved.get().clientId().equals(client.getId())
                 || !saved.get().redirectUri().equals(redirectUri)
-                || !Pkce.verify(codeVerifier, saved.get().codeChallenge())) {
+                || !proofMatches(saved.get(), client, codeVerifier)) {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
         }
         AuthorizationCode grant = saved.get();
@@ -144,12 +144,30 @@ public class TokenController {
         return ok(token, idToken, refreshToken);
     }
 
+    /**
+     * PKCE at the token endpoint. The code itself records whether it was issued with a challenge; this never
+     * guesses. A code with a challenge needs the matching verifier. A code without one (an app with "Require PKCE"
+     * off, see {@link AuthorizeRequestValidator}) is accepted only when no verifier is sent (OAuth 2.1, Section
+     * 4.1.3: a verifier without a challenge means someone stripped the challenge, a downgrade), the app is still a
+     * confidential app without "Require PKCE", and the code carries a nonce.
+     */
+    private static boolean proofMatches(AuthorizationCode code, Client client, String codeVerifier) {
+        if (code.codeChallenge() != null) {
+            return Pkce.verify(codeVerifier, code.codeChallenge());
+        }
+        return codeVerifier == null && client.isConfidential() && !client.requiresPkce() && code.nonce() != null;
+    }
+
     private ResponseEntity<?> refreshTokenGrant(Client client, MultiValueMap<String, String> form) {
         String refreshToken = form.getFirst("refresh_token");
         if (refreshToken == null || refreshToken.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "invalid_request", "refresh_token is required");
         }
         return switch (refreshTokens.rotate(refreshToken, client, scopes(form))) {
+            // RFC 6749, Section 6: asking for more than the token holds is invalid_scope; every other refusal
+            // gets the same invalid_grant text.
+            case Rejected rejected when rejected.reason() == Reason.SCOPE_EXCEEDED ->
+                    error(HttpStatus.BAD_REQUEST, "invalid_scope", "The requested scope is not allowed");
             case Rejected rejected -> error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_REFRESH_TOKEN);
             case Rotated rotated -> {
                 RefreshToken row = rotated.row();

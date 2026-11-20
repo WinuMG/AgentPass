@@ -86,10 +86,9 @@ public class RefreshToken {
                 expiresAt);
     }
 
-    /** The next token of this row's family: same user, client, scopes, login time and expiry. */
-    RefreshToken next(String tokenHash, Instant now) {
-        return new RefreshToken(tokenHash, userId, clientId, familyId, id, List.of(scopes), authTime, now,
-                expiresAt);
+    /** The next token of this family: same user, client, login time and expiry; scopes are those still allowed. */
+    RefreshToken next(String tokenHash, List<String> nextScopes, Instant now) {
+        return new RefreshToken(tokenHash, userId, clientId, familyId, id, nextScopes, authTime, now, expiresAt);
     }
 
     void markUsed(Instant now) {

@@ -1,0 +1,16 @@
+# HTTPS in front of a local AgentPass, only for the OpenID conformance suite (Day 22).
+# AgentPass accepts plain http only for localhost, but the suite runs in Docker, where "localhost" is the suite
+# itself. So the suite (and your browser) talk to https://host.docker.internal:9443, and Caddy forwards to AgentPass
+# on the host's port 8090. "tls internal" makes a certificate from Caddy's own local CA: the suite accepts any
+# certificate, and your browser shows a warning once.
+{
+	# No Let's Encrypt, no admin API, no automatic http->https listener on port 80.
+	local_certs
+	admin off
+	auto_https disable_redirects
+}
+
+https://host.docker.internal:9443 {
+	tls internal
+	reverse_proxy host.docker.internal:8090
+}

@@ -27,3 +27,6 @@ __pycache__/
 
 # Load test output
 tests/k6/*.json
+
+# Raw conformance exports: they contain client secrets, tokens and codes. Only results.md is committed.
+tests/conformance/*/raw/

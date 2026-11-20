@@ -19,6 +19,8 @@ import lk.agentpass.oauth.ScopeDescriptions;
 public final class ClientRules {
 
     static final Pattern CLIENT_ID = Pattern.compile("[a-z0-9][a-z0-9-]{2,99}");
+    /** Ids that are paths of the Admin API ({@code GET /admin/api/clients/options}), so no app may have them. */
+    static final Set<String> RESERVED_IDS = Set.of("options");
     static final int MAX_NAME_LENGTH = 200;
     static final int MAX_REDIRECT_URIS = 10;
 
@@ -30,10 +32,11 @@ public final class ClientRules {
     /**
      * The problems, field by field; empty when the registration is fine.
      *
-     * @param type {@link Client#TYPE_CONFIDENTIAL} or {@link Client#TYPE_PUBLIC}
+     * @param type        {@link Client#TYPE_CONFIDENTIAL} or {@link Client#TYPE_PUBLIC}
+     * @param requirePkce whether {@code /authorize} needs PKCE; only a confidential app may be without it
      */
     static Map<String, String> check(String name, String type, List<String> redirectUris, List<String> scopes,
-            List<String> grantTypes) {
+            List<String> grantTypes, boolean requirePkce) {
         Map<String, String> errors = new LinkedHashMap<>();
         if (name == null || name.isBlank()) {
             errors.put("name", "A name is required");
@@ -43,6 +46,8 @@ public final class ClientRules {
         boolean confidential = Client.TYPE_CONFIDENTIAL.equals(type);
         if (!confidential && !Client.TYPE_PUBLIC.equals(type)) {
             errors.put("type", "Must be confidential or public");
+        } else if (!confidential && !requirePkce) {
+            errors.put("requirePkce", "A public app always needs PKCE");
         }
 
         if (redirectUris.size() > MAX_REDIRECT_URIS) {
