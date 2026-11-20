@@ -586,6 +586,40 @@ button.link:hover:not(:disabled) {
   margin-top: 6px;
 }
 
+/* Agent consent (FR-11): the actions it always asks about, and how long the permission lasts. */
+.risky {
+  margin-top: 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--error-line);
+  border-radius: 10px;
+  background: var(--error-bg);
+}
+
+.risky h2 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.durations {
+  margin: 20px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.durations legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.durations .choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  cursor: pointer;
+}
+
 h2 {
   margin: 28px 0 8px;
   font-size: 1.1rem;
