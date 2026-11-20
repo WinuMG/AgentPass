@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { messageOf } from '../api/client.ts'
-import { listClients, type ClientView } from '../api/clients.ts'
+import { deleteClient, listClients, type ClientView } from '../api/clients.ts'
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
-import { DeleteAppDialog } from '../components/DeleteAppDialog.tsx'
+import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
 
 /** Apps (OAuth clients): list, and from here new / edit / delete (FR-09). */
 export default function Apps() {
@@ -83,6 +83,7 @@ export default function Apps() {
                   </td>
                   <td>
                     {app.type}
+                    {app.agent && <span className="badge">AI agent</span>}
                     {!app.requirePkce && <span className="badge off">PKCE optional</span>}
                   </td>
                   <td>
@@ -101,14 +102,23 @@ export default function Apps() {
                     <time dateTime={app.createdAt}>{new Date(app.createdAt).toLocaleDateString()}</time>
                   </td>
                   <td className="row-actions">
-                    <Link className="button" to={`/apps/${encodeURIComponent(app.id)}/edit`}
-                      aria-label={`Edit ${app.name}`}>
-                      Edit
-                    </Link>
-                    <button type="button" className="button danger" aria-label={`Delete ${app.name}`}
-                      onClick={() => setDeleting(app)}>
-                      Delete
-                    </button>
+                    {app.agent ? (
+                      // An agent's client is managed on the Agents page; the server refuses changes here too.
+                      <Link className="button" to="/agents">
+                        Agents page
+                      </Link>
+                    ) : (
+                      <>
+                        <Link className="button" to={`/apps/${encodeURIComponent(app.id)}/edit`}
+                          aria-label={`Edit ${app.name}`}>
+                          Edit
+                        </Link>
+                        <button type="button" className="button danger" aria-label={`Delete ${app.name}`}
+                          onClick={() => setDeleting(app)}>
+                          Delete
+                        </button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -118,11 +128,19 @@ export default function Apps() {
       )}
 
       {deleting && (
-        <DeleteAppDialog
-          app={deleting}
+        <ConfirmDeleteDialog
+          title={`Delete ${deleting.name}?`}
+          confirmText={deleting.id}
+          buttonLabel="Delete app"
+          onConfirm={() => deleteClient(deleting.id)}
           onClose={() => setDeleting(null)}
           onDeleted={(outcome) => deleted(deleting, outcome)}
-        />
+        >
+          <p>
+            The app <code>{deleting.id}</code> stops working at once. Its refresh tokens and the consents users gave it
+            are deleted, so its users must log in again. This cannot be undone.
+          </p>
+        </ConfirmDeleteDialog>
       )}
     </section>
   )

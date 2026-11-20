@@ -12,6 +12,8 @@ export interface ClientView {
   grantTypes: string[]
   /** Always true for a public app. */
   requirePkce: boolean
+  /** An AI agent's client: managed on the Agents page, never edited or deleted here. */
+  agent: boolean
   /** ISO-8601 */
   createdAt: string
 }

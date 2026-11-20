@@ -1,0 +1,115 @@
+import { screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { agent } from '../test/agents.ts'
+import { fakeServer, giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
+
+function rowOf(name: string): HTMLElement {
+  return screen.getByRole('rowheader', { name }).closest('tr')!
+}
+
+describe('Agents page', () => {
+  it('lists agents with their owner, scopes, risky scopes marked in words, end date and status', async () => {
+    fakeServer(() => jsonResponse(200, [agent(), agent({ id: '2', name: 'Helper', riskyScopes: [], status: 'expired' })]))
+    renderApp('/agents')
+
+    await screen.findByRole('rowheader', { name: 'MediBot' })
+    const row = rowOf('MediBot')
+    expect(within(row).getByText('agent-medibot-x7k2')).toBeInTheDocument()
+    expect(within(row).getByText('kasun@example.com')).toBeInTheDocument()
+    expect(within(row).getByText('openid doctors:read payments:write')).toBeInTheDocument()
+    const badge = within(row).getByText(/payments:write/, { selector: '.badge' })
+    expect(badge).toHaveClass('risky')
+    expect(badge).toHaveTextContent('risky')
+    expect(within(row).getByText('Active')).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Suspend MediBot' })).toBeInTheDocument()
+
+    const helper = rowOf('Helper')
+    expect(within(helper).getByText('none')).toBeInTheDocument()
+    expect(within(helper).getByText('Expired')).toBeInTheDocument()
+    expect(within(helper).queryByRole('button', { name: /Suspend|Activate/ })).not.toBeInTheDocument()
+  })
+
+  it('says when there are no agents', async () => {
+    fakeServer(() => jsonResponse(200, []))
+    renderApp('/agents')
+
+    expect(await screen.findByText('No agents yet.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'New agent' })).toHaveAttribute('href', '/agents/new')
+  })
+
+  it('suspends after "Are you sure?" and loads the list again', async () => {
+    giveCsrfCookie()
+    let suspended = false
+    const calls = fakeServer((call) => {
+      if (call.method === 'POST') {
+        suspended = true
+        return jsonResponse(204)
+      }
+      return jsonResponse(200, [agent({ status: suspended ? 'suspended' : 'active' })])
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { user } = renderApp('/agents')
+
+    await user.click(await screen.findByRole('button', { name: 'Suspend MediBot' }))
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('stops at once'))
+    expect(await screen.findByRole('status')).toHaveTextContent('MediBot is suspended.')
+    expect(await screen.findByRole('button', { name: 'Activate MediBot' })).toBeInTheDocument()
+    expect(calls.find((call) => call.method === 'POST')!.path).toBe(
+      '/admin/api/agents/11111111-1111-1111-1111-111111111111/suspend',
+    )
+  })
+
+  it('does nothing when "Are you sure?" is cancelled', async () => {
+    const calls = fakeServer(() => jsonResponse(200, [agent({ status: 'suspended' })]))
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { user } = renderApp('/agents')
+
+    await user.click(await screen.findByRole('button', { name: 'Activate MediBot' }))
+
+    expect(calls.every((call) => call.method === 'GET')).toBe(true)
+  })
+
+  it('shows a refusal such as an expired agent', async () => {
+    giveCsrfCookie()
+    fakeServer((call) =>
+      call.method === 'POST'
+        ? jsonResponse(409, { status: 409, code: 'agent_expired', detail: "This agent's permission has ended" })
+        : jsonResponse(200, [agent({ status: 'suspended' })]),
+    )
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { user } = renderApp('/agents')
+
+    await user.click(await screen.findByRole('button', { name: 'Activate MediBot' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("This agent's permission has ended")
+  })
+
+  it('deletes only after the client id is typed', async () => {
+    giveCsrfCookie()
+    let deleted = false
+    const calls = fakeServer((call) => {
+      if (call.method === 'DELETE') {
+        deleted = true
+        return jsonResponse(204)
+      }
+      return jsonResponse(200, deleted ? [] : [agent()])
+    })
+    const { user } = renderApp('/agents')
+
+    await user.click(await screen.findByRole('button', { name: 'Delete MediBot' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete MediBot?' })
+    const button = within(dialog).getByRole('button', { name: 'Delete agent' })
+    expect(button).toBeDisabled()
+    await user.type(within(dialog).getByLabelText(/to confirm/), 'MediBot')
+    expect(button).toBeDisabled()
+    await user.clear(within(dialog).getByLabelText(/to confirm/))
+    await user.type(within(dialog).getByLabelText(/to confirm/), 'agent-medibot-x7k2')
+    await user.click(button)
+
+    expect(await screen.findByText('No agents yet.')).toBeInTheDocument()
+    expect(calls.find((call) => call.method === 'DELETE')!.path).toBe(
+      '/admin/api/agents/11111111-1111-1111-1111-111111111111',
+    )
+  })
+})

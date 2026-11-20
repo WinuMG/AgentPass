@@ -1,5 +1,7 @@
 import { NavLink, Navigate, Route, Routes } from 'react-router'
 import { AdminGate } from './components/AdminGate.tsx'
+import AgentNew from './pages/AgentNew.tsx'
+import Agents from './pages/Agents.tsx'
 import AppEdit from './pages/AppEdit.tsx'
 import AppNew from './pages/AppNew.tsx'
 import Apps from './pages/Apps.tsx'
@@ -9,7 +11,7 @@ import Users from './pages/Users.tsx'
 const pages = [
   { path: 'users', title: 'Users' },
   { path: 'apps', title: 'Apps' },
-  { path: 'agents', title: 'Agents', description: 'AI agents with an owner, allowed scopes and expiry.', week: 9 },
+  { path: 'agents', title: 'Agents' },
   { path: 'consents', title: 'Consents', description: 'What each user allowed each agent to do.', week: 11 },
   { path: 'audit', title: 'Audit log', description: 'Every login, token, agent action and approval.', week: 12 },
 ]
@@ -34,6 +36,8 @@ export default function App() {
               <Route path="apps" element={<Apps />} />
               <Route path="apps/new" element={<AppNew />} />
               <Route path="apps/:id/edit" element={<AppEdit />} />
+              <Route path="agents" element={<Agents />} />
+              <Route path="agents/new" element={<AgentNew />} />
               {pages.map(
                 (p) =>
                   p.description && (
