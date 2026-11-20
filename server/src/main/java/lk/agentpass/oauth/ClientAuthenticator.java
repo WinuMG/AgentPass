@@ -6,6 +6,7 @@ import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
 import lk.agentpass.oauth.ClientAuthentication.Failed;
 import org.springframework.stereotype.Component;
@@ -29,9 +30,11 @@ public class ClientAuthenticator {
             ClientSecrets.hash(UUID.randomUUID().toString()).getBytes(StandardCharsets.US_ASCII);
 
     private final ClientRepository clients;
+    private final AgentAccess agents;
 
-    public ClientAuthenticator(ClientRepository clients) {
+    public ClientAuthenticator(ClientRepository clients, AgentAccess agents) {
         this.clients = clients;
+        this.agents = agents;
     }
 
     /**
@@ -77,6 +80,11 @@ public class ClientAuthenticator {
         byte[] given = ClientSecrets.hash(secret == null ? "" : secret).getBytes(StandardCharsets.US_ASCII);
         boolean matches = MessageDigest.isEqual(given, expected);
         if (client.isEmpty() || secret == null || !matches) {
+            return failed(basic);
+        }
+        // A suspended, revoked or expired agent (or one whose owner is disabled) is refused with exactly the answer
+        // a wrong secret gets, so a caller learns nothing about the agent's state.
+        if (agents.isBlocked(client.get().getId())) {
             return failed(basic);
         }
         return new Authenticated(client.get());

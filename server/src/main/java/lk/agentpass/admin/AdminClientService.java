@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import lk.agentpass.agents.AgentRepository;
 import lk.agentpass.authn.User;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.ClientRepository;
@@ -26,20 +28,33 @@ public class AdminClientService {
     private static final int SECRET_BYTES = 32;
 
     private final ClientRepository clients;
+    private final AgentRepository agents;
     private final SecureRandom random = new SecureRandom();
 
-    public AdminClientService(ClientRepository clients) {
+    public AdminClientService(ClientRepository clients, AgentRepository agents) {
         this.clients = clients;
+        this.agents = agents;
     }
 
     @Transactional(readOnly = true)
     public List<ClientView> list() {
-        return clients.findAll(Sort.by("id")).stream().map(ClientView::of).toList();
+        List<Client> all = clients.findAll(Sort.by("id"));
+        Set<String> agentClients = Set.copyOf(agents.findAgentClientIds(all.stream().map(Client::getId).toList()));
+        return all.stream().map(client -> ClientView.of(client, agentClients.contains(client.getId()))).toList();
     }
 
     @Transactional(readOnly = true)
     public Optional<ClientView> get(String id) {
-        return clients.findById(id).map(ClientView::of);
+        return clients.findById(id).map(client -> ClientView.of(client, agents.existsByClientId(id)));
+    }
+
+    /**
+     * Whether this client is an AI agent's. Those are managed only on the Agents page: changing their scopes or
+     * grant types here would get around the agent's own rules (risky scopes, expiry, suspension).
+     */
+    @Transactional(readOnly = true)
+    public boolean isAgentClient(String id) {
+        return agents.existsByClientId(id);
     }
 
     /** Saves a checked registration; the answer carries the secret, the only time anyone sees it. */
@@ -59,7 +74,7 @@ public class AdminClientService {
         Client saved = clients.saveAndFlush(client);
         LOG.info("Admin {} created client {}", admin.getId(), id);
         // TODO(audit, week 5): admin.client_created
-        return new Created(ClientView.of(saved), secret);
+        return new Created(ClientView.of(saved, false), secret);
     }
 
     @Transactional
@@ -71,7 +86,7 @@ public class AdminClientService {
             LOG.info("Admin {} updated client {}", admin.getId(), id);
             // TODO(audit, week 5): admin.client_updated
         });
-        return client.map(ClientView::of);
+        return client.map(found -> ClientView.of(found, false));
     }
 
     /** A new secret; the old one stops working at once. Empty for an unknown client. */
@@ -82,7 +97,7 @@ public class AdminClientService {
             client.replaceSecretHash(ClientSecrets.hash(secret));
             LOG.info("Admin {} rotated the secret of client {}", admin.getId(), id);
             // TODO(audit, week 5): admin.client_secret_rotated
-            return new Created(ClientView.of(client), secret);
+            return new Created(ClientView.of(client, false), secret);
         });
     }
 
@@ -113,15 +128,17 @@ public class AdminClientService {
      *
      * @param type        {@code confidential} or {@code public}
      * @param requirePkce whether {@code /authorize} needs PKCE (always true for a public app)
+     * @param agent       the client of an AI agent: shown, but managed on the Agents page
      */
     public record ClientView(String id, String name, String type, List<String> redirectUris,
-            List<String> allowedScopes, List<String> grantTypes, boolean requirePkce, Instant createdAt) {
+            List<String> allowedScopes, List<String> grantTypes, boolean requirePkce, boolean agent,
+            Instant createdAt) {
 
-        static ClientView of(Client client) {
+        static ClientView of(Client client, boolean agent) {
             return new ClientView(client.getId(), client.getName(),
                     client.isConfidential() ? Client.TYPE_CONFIDENTIAL : Client.TYPE_PUBLIC,
                     client.getRedirectUris(), client.getAllowedScopes(), client.getGrantTypes(),
-                    client.requiresPkce(), client.getCreatedAt());
+                    client.requiresPkce(), agent, client.getCreatedAt());
         }
     }
 

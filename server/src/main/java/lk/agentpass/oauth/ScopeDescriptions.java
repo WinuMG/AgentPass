@@ -16,14 +16,21 @@ public final class ScopeDescriptions {
     public static final String PROFILE = "profile";
     public static final String EMAIL = "email";
 
-    /** Scopes that mean "a person logged in"; a machine (client credentials) can never have them. */
+    /**
+     * Scopes that mean "a person logged in": a machine (client credentials) can never have them, and they are never
+     * an agent's risky scopes (those are actions the user approves one by one).
+     */
     public static final Set<String> USER_ONLY = Set.of(OPENID, PROFILE, EMAIL);
 
     private static final Map<String, String> DESCRIPTIONS = ordered(
             OPENID, "Confirm who you are",
             PROFILE, "See your name",
             EMAIL, "See your email address",
-            "doctors:read", "See the list of doctors");
+            "doctors:read", "See the list of doctors",
+            "appointments:book", "Book appointments for you",
+            "medicine:order", "Order medicine for you",
+            "payments:write", "Make payments for you",
+            "records:read", "Read your medical records");
 
     private ScopeDescriptions() {
     }

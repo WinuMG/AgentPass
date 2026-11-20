@@ -5,6 +5,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import lk.agentpass.agents.Agent;
+import lk.agentpass.agents.AgentAccess;
+import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.oauth.AuthorizeValidation.Reason;
 import lk.agentpass.oauth.AuthorizeValidation.RedirectError;
 import lk.agentpass.oauth.AuthorizeValidation.ShowError;
@@ -35,9 +38,11 @@ public class AuthorizeRequestValidator {
             "response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce");
 
     private final ClientRepository clients;
+    private final AgentAccess agents;
 
-    public AuthorizeRequestValidator(ClientRepository clients) {
+    public AuthorizeRequestValidator(ClientRepository clients, AgentAccess agents) {
         this.clients = clients;
+        this.agents = agents;
     }
 
     /** Checks the query parameters of one {@code /authorize} request. */
@@ -82,6 +87,11 @@ public class AuthorizeRequestValidator {
             return new RedirectError(uri, "unauthorized_client",
                     "This client may not use the authorization code flow", state);
         }
+        // An AI agent that is suspended, revoked, expired, or whose owner is disabled may not ask anyone for anything.
+        Optional<Agent> agent = agents.agentOf(client.get().getId());
+        if (agent.isPresent() && !agents.mayAct(agent.get())) {
+            return new RedirectError(uri, "unauthorized_client", "This agent may not act now", state);
+        }
 
         // d) PKCE, only S256 ("plain" would send the secret itself). A challenge that is sent is always checked,
         // and the token endpoint will want its verifier. Without one, only an app with "Require PKCE" off goes on.
@@ -101,6 +111,16 @@ public class AuthorizeRequestValidator {
         Set<String> scopes = parseScopes(params.getFirst("scope"));
         if (scopes.isEmpty() || !client.get().getAllowedScopes().containsAll(scopes)) {
             return new RedirectError(uri, "invalid_scope", "The requested scope is not allowed", state);
+        }
+        // An agent's risky scopes are never given in advance: the user approves each such action on its own (CIBA).
+        // They are left out of what is asked; the token's "scope" shows what was really granted.
+        if (agent.isPresent()) {
+            List<String> offered = AgentConsentService.offer(agent.get(), scopes);
+            if (offered.isEmpty()) {
+                return new RedirectError(uri, "invalid_scope",
+                        "These actions are approved one at a time and cannot be allowed in advance", state);
+            }
+            scopes.retainAll(offered);
         }
 
         // Without PKCE the OIDC nonce must bind the code to this login instead (OAuth 2.1, Section 7.5.1), and only

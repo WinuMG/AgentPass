@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.oauth.AccessTokenVerification.Rejected;
@@ -42,10 +43,12 @@ public class UserInfoController {
 
     private final AccessTokenVerifier verifier;
     private final UserRepository users;
+    private final AgentAccess agents;
 
-    public UserInfoController(AccessTokenVerifier verifier, UserRepository users) {
+    public UserInfoController(AccessTokenVerifier verifier, UserRepository users, AgentAccess agents) {
         this.verifier = verifier;
         this.users = users;
+        this.agents = agents;
     }
 
     @RequestMapping(path = "/userinfo", method = {RequestMethod.GET, RequestMethod.POST})
@@ -81,7 +84,8 @@ public class UserInfoController {
                     "Bearer " + REALM + ", error=\"insufficient_scope\", scope=\"openid\"",
                     "insufficient_scope", "The access token does not have the openid scope");
         }
-        Optional<User> user = userOf(accessToken);
+        // A suspended, revoked or expired agent's token is no longer valid, even before it expires.
+        Optional<User> user = agents.isBlocked(accessToken.clientId()) ? Optional.empty() : userOf(accessToken);
         if (user.isEmpty()) {
             return invalidToken();
         }

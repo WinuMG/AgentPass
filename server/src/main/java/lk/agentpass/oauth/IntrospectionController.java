@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.oauth.AccessTokenVerification.Verified;
@@ -39,12 +40,14 @@ public class IntrospectionController {
     private final Set<String> trustedClients;
     private final String issuer;
     private final AccountStatus accounts;
+    private final AgentAccess agents;
 
     public IntrospectionController(ClientAuthenticator clientAuthenticator, AccessTokenVerifier verifier,
-            AgentPassProperties properties, AccountStatus accounts) {
+            AgentPassProperties properties, AccountStatus accounts, AgentAccess agents) {
         this.clientAuthenticator = clientAuthenticator;
         this.verifier = verifier;
         this.accounts = accounts;
+        this.agents = agents;
         this.trustedClients = Set.copyOf(properties.introspectionClients());
         this.issuer = properties.issuer();
     }
@@ -73,7 +76,8 @@ public class IntrospectionController {
         if (token == null || token.isEmpty()) {
             return OAuthResponses.error(HttpStatus.BAD_REQUEST, "invalid_request", "token is required");
         }
-        if (!(verifier.verify(token) instanceof Verified verified) || !ownerIsActive(verified.token())) {
+        if (!(verifier.verify(token) instanceof Verified verified) || !ownerIsActive(verified.token())
+                || agents.isBlocked(verified.token().clientId())) {
             return OAuthResponses.ok(INACTIVE);
         }
         VerifiedAccessToken accessToken = verified.token();
@@ -94,7 +98,8 @@ public class IntrospectionController {
     }
 
     /**
-     * A user's token stops being active when the account is disabled or deleted. A machine token (client
+     * A token of a suspended, revoked or expired agent is never active (checked above). A user's token stops being
+     * active when the account is disabled or deleted. A machine token (client
      * credentials: {@code sub} is the client itself) has no user to look up.
      */
     private boolean ownerIsActive(VerifiedAccessToken token) {

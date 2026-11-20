@@ -1,0 +1,32 @@
+package lk.agentpass.audit;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * {@link AuditService} only writes the details keys an event type allows, so nothing secret slips into the log.
+ */
+class AuditServiceTest {
+
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final AuditService audit = new AuditService(jdbc, JsonMapper.builder().build());
+
+    @Test
+    void aDetailKeyTheEventDoesNotAllowIsRefusedAndNothingIsWritten() {
+        AuditEvent event = AuditEvent.of(AuditType.AGENT_REGISTERED)
+                .withDetails(Map.of("name", "MediBot", "client_secret", "s3cret"));
+
+        assertThatThrownBy(() -> audit.record(event)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("client_secret").hasMessageNotContaining("s3cret");
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+}

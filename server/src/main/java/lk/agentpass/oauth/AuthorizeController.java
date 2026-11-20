@@ -5,8 +5,12 @@ import jakarta.servlet.http.HttpSession;
 import java.net.URI;
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.agents.Agent;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.UserRepository;
+import lk.agentpass.consents.AgentConsentService;
+import lk.agentpass.consents.Consent;
 import lk.agentpass.oauth.AuthorizeValidation.RedirectError;
 import lk.agentpass.oauth.AuthorizeValidation.ShowError;
 import lk.agentpass.oauth.AuthorizeValidation.Valid;
@@ -25,6 +29,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>Not logged in: remember the request and go to {@code /login}, which comes back here.</li>
  *   <li>Scopes allowed before: issue the code at once. Otherwise ask on {@code /consent}.</li>
  * </ol>
+ * For an AI agent's client "allowed before" means a consent in force (table {@code consents}, with an end date);
+ * {@code app_consents} is never used for agents.
  */
 @RestController
 public class AuthorizeController {
@@ -38,14 +44,19 @@ public class AuthorizeController {
     private final AppConsentStore consents;
     private final AuthorizationCodeStore codes;
     private final AuthorizeRedirects redirects;
+    private final AgentAccess agents;
+    private final AgentConsentService agentConsents;
 
     public AuthorizeController(AuthorizeRequestValidator validator, UserRepository users, AppConsentStore consents,
-            AuthorizationCodeStore codes, AuthorizeRedirects redirects) {
+            AuthorizationCodeStore codes, AuthorizeRedirects redirects, AgentAccess agents,
+            AgentConsentService agentConsents) {
         this.validator = validator;
         this.users = users;
         this.consents = consents;
         this.codes = codes;
         this.redirects = redirects;
+        this.agents = agents;
+        this.agentConsents = agentConsents;
     }
 
     @GetMapping("/authorize")
@@ -68,7 +79,17 @@ public class AuthorizeController {
         }
 
         SignedInUser signedIn = user.get();
-        if (consents.grantedScopes(signedIn.userId(), authorization.clientId()).containsAll(authorization.scopes())) {
+        Optional<Agent> agent = agents.agentOf(authorization.clientId());
+        if (agent.isPresent()) {
+            Optional<Consent> active = agentConsents.active(signedIn.userId(), agent.get().getId())
+                    .filter(consent -> consent.covers(authorization.scopes()));
+            if (active.isPresent()) {
+                String code = codes.issue(AuthorizationCode.of(authorization, signedIn.userId(), signedIn.authTime(),
+                        active.get().getExpiresAt()));
+                return redirect(redirects.code(authorization, code));
+            }
+        } else if (consents.grantedScopes(signedIn.userId(), authorization.clientId())
+                .containsAll(authorization.scopes())) {
             String code = codes.issue(AuthorizationCode.of(authorization, signedIn.userId(), signedIn.authTime()));
             return redirect(redirects.code(authorization, code));
         }
