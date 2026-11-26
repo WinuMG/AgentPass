@@ -84,8 +84,8 @@ public class AuthorizeController {
             Optional<Consent> active = agentConsents.active(signedIn.userId(), agent.get().getId())
                     .filter(consent -> consent.covers(authorization.scopes()));
             if (active.isPresent()) {
-                String code = codes.issue(AuthorizationCode.of(authorization, signedIn.userId(), signedIn.authTime(),
-                        active.get().getExpiresAt()));
+                String code = codes.issue(AuthorizationCode.forConsent(authorization, signedIn.userId(),
+                        signedIn.authTime(), active.get().getId(), active.get().getExpiresAt()));
                 return redirect(redirects.code(authorization, code));
             }
         } else if (consents.grantedScopes(signedIn.userId(), authorization.clientId())

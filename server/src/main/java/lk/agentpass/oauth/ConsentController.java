@@ -170,8 +170,8 @@ public class ConsentController {
         }
         AuthorizationRequest granted = new AuthorizationRequest(authorization.clientId(), authorization.redirectUri(),
                 offered, authorization.state(), authorization.codeChallenge(), authorization.nonce());
-        String code = codes.issue(AuthorizationCode.of(granted, signedIn.userId(), signedIn.authTime(),
-                consent.getExpiresAt()));
+        String code = codes.issue(AuthorizationCode.forConsent(granted, signedIn.userId(), signedIn.authTime(),
+                consent.getId(), consent.getExpiresAt()));
         return ResponseEntity.ok(new ConsentResult(redirects.code(granted, code)));
     }
 
