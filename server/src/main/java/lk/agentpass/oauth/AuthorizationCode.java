@@ -17,6 +17,8 @@ import java.util.UUID;
  * @param authTime      when the user logged in; becomes {@code auth_time} in the ID token
  * @param notAfter      the latest moment its access token may expire: the end of an agent consent; {@code null}
  *                      for apps (the normal lifetime)
+ * @param consentId     the agent consent behind the code, carried in the token as {@code cid} so revoking the
+ *                      consent stops the token at once; {@code null} for apps
  */
 public record AuthorizationCode(
         String clientId,
@@ -26,19 +28,22 @@ public record AuthorizationCode(
         String codeChallenge,
         String nonce,
         Instant authTime,
-        Instant notAfter) {
+        Instant notAfter,
+        UUID consentId) {
 
     public AuthorizationCode {
         scopes = List.copyOf(scopes);
     }
 
     static AuthorizationCode of(AuthorizationRequest request, UUID userId, Instant authTime) {
-        return of(request, userId, authTime, null);
+        return new AuthorizationCode(request.clientId(), userId, request.scopes(), request.redirectUri(),
+                request.codeChallenge(), request.nonce(), authTime, null, null);
     }
 
-    /** A code for an agent: {@code notAfter} is the end of the user's consent. */
-    static AuthorizationCode of(AuthorizationRequest request, UUID userId, Instant authTime, Instant notAfter) {
+    /** A code for an agent, bound to the user's consent: it ends when the consent ends, and dies with it. */
+    static AuthorizationCode forConsent(AuthorizationRequest request, UUID userId, Instant authTime,
+            UUID consentId, Instant consentEnd) {
         return new AuthorizationCode(request.clientId(), userId, request.scopes(), request.redirectUri(),
-                request.codeChallenge(), request.nonce(), authTime, notAfter);
+                request.codeChallenge(), request.nonce(), authTime, consentEnd, consentId);
     }
 }

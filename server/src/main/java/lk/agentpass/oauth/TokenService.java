@@ -19,10 +19,12 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lk.agentpass.authn.User;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.keys.KeyService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -38,25 +40,60 @@ public class TokenService {
 
     /** RFC 9068, Section 2.1: tells an access token apart from an ID token. */
     static final JOSEObjectType ACCESS_TOKEN_TYPE = new JOSEObjectType("at+jwt");
+    /** RFC 8693, Section 4.1: who is acting for the subject. */
+    public static final String ACTOR = "act";
+    /** The agent consent a token stands on; revoking it stops the token at once. */
+    public static final String CONSENT_ID = "cid";
 
     private final KeyService keys;
     private final Clock clock;
     private final String issuer;
     private final Duration accessTokenTtl;
     private final Duration idTokenTtl;
+    private final Duration delegatedTokenTtl;
 
-    public TokenService(KeyService keys, Clock clock, AgentPassProperties properties) {
+    public TokenService(KeyService keys, Clock clock, AgentPassProperties properties,
+            @Value("${agentpass.delegated-token-ttl:15m}") Duration delegatedTokenTtl) {
         this.keys = keys;
         this.clock = clock;
+        this.delegatedTokenTtl = delegatedTokenTtl;
         this.issuer = properties.issuer();
         this.accessTokenTtl = properties.accessTokenTtl();
         this.idTokenTtl = properties.idTokenTtl();
     }
 
-    /** An access token for what the user allowed with this code; never longer than its agent consent. */
+    /**
+     * An access token for what the user allowed with this code; for an agent never longer than the consent, and it
+     * carries the consent id ({@code cid}) so revoking the consent stops it at once.
+     */
     public AccessToken issueAccessToken(AuthorizationCode code) {
-        return issueAccessToken(code.userId().toString(), code.clientId(), code.scopes(), code.authTime(),
-                code.notAfter());
+        JWTClaimsSet.Builder claims = baseClaims(code.userId().toString(), code.clientId(), code.scopes(),
+                code.authTime());
+        if (code.consentId() != null) {
+            claims.claim(CONSENT_ID, code.consentId().toString());
+        }
+        return sign(claims, accessTokenTtl, code.notAfter(), String.join(" ", code.scopes()));
+    }
+
+    /** Whether a token limited by {@code notAfter} (the end of a consent) can still be issued now. */
+    public boolean isStillValid(Instant notAfter) {
+        return notAfter == null || notAfter.truncatedTo(ChronoUnit.SECONDS).isAfter(now());
+    }
+
+    /**
+     * A delegated token (RFC 8693, Token Exchange): the agent acts for the user at one API.
+     *
+     * @param resource  the API it is for ({@code aud})
+     * @param consentId the user's consent ({@code cid}); revoking it stops this token at once
+     * @param notAfter  the latest expiry allowed (consent end, agent end, subject token end); must be in the future
+     */
+    public AccessToken issueDelegatedToken(UUID userId, String agentClientId, String resource, List<String> scopes,
+            UUID consentId, Instant authTime, Instant notAfter) {
+        JWTClaimsSet.Builder claims = baseClaims(userId.toString(), agentClientId, scopes, authTime)
+                .audience(resource)
+                .claim(ACTOR, Map.of("sub", agentClientId))
+                .claim(CONSENT_ID, consentId.toString());
+        return sign(claims, delegatedTokenTtl, notAfter, String.join(" ", scopes));
     }
 
     /**
@@ -75,8 +112,29 @@ public class TokenService {
      */
     public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime,
             Instant notAfter) {
+        return sign(baseClaims(subject, clientId, scopes, authTime), accessTokenTtl, notAfter,
+                String.join(" ", scopes));
+    }
+
+    /** The claims every access token has; {@code aud} is the client unless the caller sets another. */
+    private JWTClaimsSet.Builder baseClaims(String subject, String clientId, List<String> scopes, Instant authTime) {
+        JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
+                .issuer(issuer)
+                .subject(subject)
+                .audience(clientId)
+                .claim("client_id", clientId)
+                .claim("scope", String.join(" ", scopes))
+                .jwtID(UUID.randomUUID().toString());
+        if (authTime != null) {
+            claims.claim("auth_time", authTime.getEpochSecond());
+        }
+        return claims;
+    }
+
+    /** Sets iat and exp (the lifetime, never past {@code notAfter}) and signs an access token. */
+    private AccessToken sign(JWTClaimsSet.Builder claims, Duration ttl, Instant notAfter, String scope) {
         Instant now = now();
-        Instant expiry = now.plus(accessTokenTtl);
+        Instant expiry = now.plus(ttl);
         if (notAfter != null) {
             Instant limit = notAfter.truncatedTo(ChronoUnit.SECONDS);
             if (!limit.isAfter(now)) {
@@ -86,19 +144,7 @@ public class TokenService {
                 expiry = limit;
             }
         }
-        String scope = String.join(" ", scopes);
-        JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
-                .issuer(issuer)
-                .subject(subject)
-                .audience(clientId)
-                .claim("client_id", clientId)
-                .claim("scope", scope)
-                .issueTime(Date.from(now))
-                .expirationTime(Date.from(expiry))
-                .jwtID(UUID.randomUUID().toString());
-        if (authTime != null) {
-            claims.claim("auth_time", authTime.getEpochSecond());
-        }
+        claims.issueTime(Date.from(now)).expirationTime(Date.from(expiry));
         return new AccessToken(sign(claims.build(), ACCESS_TOKEN_TYPE), expiry.getEpochSecond() - now.getEpochSecond(),
                 scope);
     }

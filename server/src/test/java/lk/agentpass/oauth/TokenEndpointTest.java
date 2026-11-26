@@ -312,7 +312,7 @@ class TokenEndpointTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"password", "implicit", "urn:ietf:params:oauth:grant-type:token-exchange"})
+    @ValueSource(strings = {"password", "implicit", "urn:openid:params:grant-type:ciba"})
     void otherGrantTypesAreUnsupported(String grantType) throws Exception {
         refused(mvc.perform(post("/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .formField("grant_type", grantType).with(httpBasic(appA, SECRET_A))), 400, "unsupported_grant_type");

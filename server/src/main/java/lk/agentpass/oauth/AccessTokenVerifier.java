@@ -16,9 +16,12 @@ import java.time.Clock;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import lk.agentpass.config.AgentPassProperties;
+import lk.agentpass.consents.ConsentRevocations;
 import lk.agentpass.keys.PublicKeySource;
 import lk.agentpass.oauth.AccessTokenVerification.Rejected;
 import lk.agentpass.oauth.AccessTokenVerification.Verified;
@@ -35,6 +38,8 @@ import org.springframework.stereotype.Component;
  *   <li>Exact {@code iss}; {@code exp} in the future and {@code iat} not in the future (30 s clock skew);
  *       {@code sub}, {@code jti}, {@code client_id} and {@code scope} required.</li>
  *   <li>Not on the deny-list of cancelled tokens ({@link RevokedAccessTokens}, filled by {@code /revoke}).</li>
+ *   <li>A token that stands on an agent consent ({@code cid}) only while that consent is in force
+ *       ({@link ConsentRevocations}): revoking the consent stops it at once.</li>
  * </ul>
  */
 @Component
@@ -48,14 +53,16 @@ public class AccessTokenVerifier {
 
     private final PublicKeySource keys;
     private final RevokedAccessTokens revoked;
+    private final ConsentRevocations consents;
     private final Clock clock;
     private final String issuer;
     private final DefaultJWTProcessor<SecurityContext> anyAudience;
 
-    public AccessTokenVerifier(PublicKeySource keys, RevokedAccessTokens revoked, Clock clock,
-            AgentPassProperties properties) {
+    public AccessTokenVerifier(PublicKeySource keys, RevokedAccessTokens revoked, ConsentRevocations consents,
+            Clock clock, AgentPassProperties properties) {
         this.keys = keys;
         this.revoked = revoked;
+        this.consents = consents;
         this.clock = clock;
         this.issuer = properties.issuer();
         this.anyAudience = processor(null);
@@ -93,9 +100,14 @@ public class AccessTokenVerifier {
             Set<String> scopes = Arrays.stream(claims.getStringClaim("scope").split(" "))
                     .filter(scope -> !scope.isEmpty())
                     .collect(Collectors.toCollection(LinkedHashSet::new));
+            String actor = actorOf(claims);
+            UUID consentId = consentOf(claims);
             // Last, after the signature: only a genuine token can cost a Redis round trip.
             if (revoked.isRevoked(claims.getJWTID())) {
                 return new Rejected("revoked");
+            }
+            if (consentId != null && !consents.isOpen(consentId)) {
+                return new Rejected("consent revoked or ended");
             }
             return new Verified(new VerifiedAccessToken(
                     claims.getSubject(),
@@ -104,10 +116,30 @@ public class AccessTokenVerifier {
                     claims.getJWTID(),
                     claims.getIssueTime().toInstant(),
                     claims.getExpirationTime().toInstant(),
-                    claims.getAudience()));
-        } catch (ParseException | BadJOSEException | JOSEException e) {
+                    claims.getAudience(),
+                    actor,
+                    consentId));
+        } catch (ParseException | BadJOSEException | JOSEException | IllegalArgumentException e) {
             return new Rejected(e.getClass().getSimpleName() + ": " + e.getMessage());
         }
+    }
+
+    /** {@code act.sub} of a delegated token, or {@code null}; an {@code act} without a text {@code sub} is refused. */
+    private static String actorOf(JWTClaimsSet claims) throws ParseException {
+        Map<String, Object> act = claims.getJSONObjectClaim(TokenService.ACTOR);
+        if (act == null) {
+            return null;
+        }
+        if (!(act.get("sub") instanceof String sub) || sub.isEmpty()) {
+            throw new ParseException("act without sub", 0);
+        }
+        return sub;
+    }
+
+    /** The {@code cid} claim; not a UUID is refused (IllegalArgumentException). */
+    private static UUID consentOf(JWTClaimsSet claims) throws ParseException {
+        String cid = claims.getStringClaim(TokenService.CONSENT_ID);
+        return cid == null ? null : UUID.fromString(cid);
     }
 
     private DefaultJWTProcessor<SecurityContext> processor(Set<String> acceptedAudience) {

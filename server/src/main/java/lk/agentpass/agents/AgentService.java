@@ -19,6 +19,9 @@ import lk.agentpass.audit.AuditService;
 import lk.agentpass.audit.AuditType;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
+import lk.agentpass.consents.Consent;
+import lk.agentpass.consents.ConsentRepository;
+import lk.agentpass.consents.ConsentRevocations;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.ClientRepository;
 import lk.agentpass.oauth.ClientSecrets;
@@ -59,15 +62,19 @@ public class AgentService {
     private final ClientRepository clients;
     private final UserRepository users;
     private final AuditService audit;
+    private final ConsentRepository consents;
+    private final ConsentRevocations revocations;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
     public AgentService(AgentRepository agents, ClientRepository clients, UserRepository users, AuditService audit,
-            Clock clock) {
+            ConsentRepository consents, ConsentRevocations revocations, Clock clock) {
         this.agents = agents;
         this.clients = clients;
         this.users = users;
         this.audit = audit;
+        this.consents = consents;
+        this.revocations = revocations;
         this.clock = clock;
     }
 
@@ -95,8 +102,10 @@ public class AgentService {
         String secret = newSecret();
         clients.saveAndFlush(Client.confidential(clientId, name, ClientSecrets.hash(secret),
                 registration.redirectUris(), registration.allowedScopes(), GRANT_TYPES));
-        Agent agent = agents.saveAndFlush(new Agent(clientId, registration.owner().orElseThrow(), name,
-                registration.allowedScopes(), registration.riskyScopes(), registration.expiry().orElseThrow(), now));
+        Agent fresh = new Agent(clientId, registration.owner().orElseThrow(), name, registration.allowedScopes(),
+                registration.riskyScopes(), registration.expiry().orElseThrow(), now);
+        fresh.allowResources(registration.allowedResources());
+        Agent agent = agents.saveAndFlush(fresh);
         audit.record(AuditEvent.of(AuditType.AGENT_REGISTERED)
                 .withUser(admin.getId())
                 .withAgent(agent.getId(), clientId)
@@ -186,6 +195,9 @@ public class AgentService {
         }
         Agent agent = found.get();
         audit.record(event(AuditType.AGENT_DELETED, admin, agent, ip).withDetails(Map.of("name", agent.getName())));
+        // The cascade deletes the consents; their tokens must stop at once too.
+        revocations.closeAfterCommit(consents.findOpenByAgent(agent.getId()).stream()
+                .collect(Collectors.toMap(Consent::getId, Consent::getExpiresAt)));
         clients.deleteById(agent.getClientId());
         clients.flush();
         LOG.info("Admin {} deleted agent {} (client {})", admin.getId(), id, agent.getClientId());
@@ -199,8 +211,8 @@ public class AgentService {
     private AgentView view(Agent agent, Optional<User> owner, Optional<Client> client) {
         return new AgentView(agent.getId(), agent.getName(), agent.getClientId(), agent.getOwnerUserId(),
                 owner.map(User::getEmail).orElse(null), agent.getAllowedScopes(), agent.getRiskyScopes(),
-                client.map(Client::getRedirectUris).orElse(List.of()), agent.getExpiresAt(),
-                agent.statusAt(clock.instant()), agent.getCreatedAt());
+                agent.getAllowedResources(), client.map(Client::getRedirectUris).orElse(List.of()),
+                agent.getExpiresAt(), agent.statusAt(clock.instant()), agent.getCreatedAt());
     }
 
     /** {@code agent-<name>-<4 random base32 letters>}, unique among all clients. */
@@ -233,12 +245,13 @@ public class AgentService {
     /**
      * An agent as the console shows it. Never the secret or its hash.
      *
-     * @param ownerEmail {@code null} if the owner's account no longer exists
-     * @param status     {@code active}, {@code suspended}, {@code revoked} or {@code expired}
+     * @param ownerEmail       {@code null} if the owner's account no longer exists
+     * @param allowedResources the APIs it may get delegated tokens for
+     * @param status           {@code active}, {@code suspended}, {@code revoked} or {@code expired}
      */
     public record AgentView(UUID id, String name, String clientId, UUID ownerUserId, String ownerEmail,
-            List<String> allowedScopes, List<String> riskyScopes, List<String> redirectUris, Instant expiresAt,
-            String status, Instant createdAt) {
+            List<String> allowedScopes, List<String> riskyScopes, List<String> allowedResources,
+            List<String> redirectUris, Instant expiresAt, String status, Instant createdAt) {
     }
 
     /**

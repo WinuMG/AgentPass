@@ -112,17 +112,17 @@ class AdminAgentApiTest {
     }
 
     @Test
-    void anAgentGrantTypeIsNotUsableAtTheTokenEndpointYet() throws Exception {
+    void cibaIsNotUsableAtTheTokenEndpointYet() throws Exception {
         Map<String, String> agent = registered();
 
         mvc.perform(post("/token").with(httpBasic(agent.get("clientId"), agent.get("secret")))
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                        .formField("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange"))
+                        .formField("grant_type", "urn:openid:params:grant-type:ciba"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("unsupported_grant_type"));
         mvc.perform(get("/.well-known/openid-configuration"))
                 .andExpect(jsonPath("$.grant_types_supported")
-                        .value(not(hasItem("urn:ietf:params:oauth:grant-type:token-exchange"))));
+                        .value(not(hasItem("urn:openid:params:grant-type:ciba"))));
     }
 
     @Test
@@ -341,7 +341,7 @@ class AdminAgentApiTest {
             List<String> uris, String expiresAt) {
         return "{\"name\":\"" + name + "\",\"ownerUserId\":\"" + owner + "\",\"allowedScopes\":" + array(allowed)
                 + ",\"riskyScopes\":" + array(risky) + ",\"redirectUris\":" + array(uris)
-                + ",\"expiresAt\":\"" + expiresAt + "\"}";
+                + ",\"expiresAt\":\"" + expiresAt + "\",\"allowedResources\":[\"https://mcp.medibot.local\"]}";
     }
 
     private static String array(List<String> values) {
