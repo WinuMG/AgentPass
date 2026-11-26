@@ -187,3 +187,6 @@ td.wrap { white-space: normal; min-width: 140px; }
 .chosen { display: flex; align-items: center; gap: 12px; margin: 0; }
 .owner-results { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .owner-results .button { text-align: left; width: 100%; }
+
+/* Consents */
+.segmented { border: 0; padding: 0; margin: 0; display: flex; gap: 12px; align-items: center; flex-direction: row; }

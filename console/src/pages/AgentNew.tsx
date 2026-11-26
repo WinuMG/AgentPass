@@ -14,7 +14,15 @@ const DEFAULT_DAYS = 30
 // The server allows at most 365 days from now; the end of the chosen day must stay inside that.
 const MAX_DAYS = 364
 
-const FIELDS = ['name', 'ownerUserId', 'allowedScopes', 'riskyScopes', 'redirectUris', 'expiresAt'] as const
+const FIELDS = [
+  'name',
+  'ownerUserId',
+  'allowedScopes',
+  'riskyScopes',
+  'redirectUris',
+  'allowedResources',
+  'expiresAt',
+] as const
 type Field = (typeof FIELDS)[number]
 
 /** "New agent": register MediBot with an owner, what it may do, what is risky, and when it ends (FR-10). */
@@ -69,6 +77,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
   const [allowed, setAllowed] = useState<string[]>([])
   const [risky, setRisky] = useState<string[]>([])
   const [uris, setUris] = useState('')
+  const [resources, setResources] = useState('')
   const [expiry, setExpiry] = useState(() => localDate(DEFAULT_DAYS))
   const [errors, setErrors] = useState<FieldErrors<Field>>({})
   const [formError, setFormError] = useState<string | null>(null)
@@ -101,6 +110,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
       return
     }
     const { values, lines } = redirectLines(uris)
+    const apis = redirectLines(resources)
     const order = options.scopes.map((scope) => scope.name)
     saving.current = true
     setBusy(true)
@@ -114,11 +124,12 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
           allowedScopes: order.filter((scope) => allowed.includes(scope)),
           riskyScopes: order.filter((scope) => risky.includes(scope) && allowed.includes(scope)),
           redirectUris: values,
+          allowedResources: apis.values,
           expiresAt: endOfLocalDay(expiry),
         }),
       )
     } catch (error) {
-      const mapped = problemToFields(error, FIELDS, lines)
+      const mapped = problemToFields(error, FIELDS, { redirectUris: lines, allowedResources: apis.lines })
       setErrors(mapped.fields)
       setFormError(mapped.message)
       setFocusRequest((count) => count + 1)
@@ -248,6 +259,30 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
           Where users come back after giving the agent permission. One per line; https, or http only for localhost.
         </p>
         {errorFor('redirectUris')}
+      </div>
+
+      <div className="field">
+        <label htmlFor={`${ids}-resources`}>API resources</label>
+        <textarea
+          id={`${ids}-resources`}
+          ref={(element) => {
+            targets.current.allowedResources = element
+          }}
+          value={resources}
+          onChange={(event) => setResources(event.target.value)}
+          rows={2}
+          maxLength={5 * 2048}
+          spellCheck={false}
+          autoComplete="off"
+          placeholder="https://mcp.medibot.local"
+          aria-invalid={errors.allowedResources ? true : undefined}
+          aria-describedby={describedBy('allowedResources', true)}
+        />
+        <p className="hint" id={`${ids}-allowedResources-hint`}>
+          The APIs the agent calls for users, one per line, up to 5. Its delegated tokens are only ever addressed
+          to these.
+        </p>
+        {errorFor('allowedResources')}
       </div>
 
       <div className="field">

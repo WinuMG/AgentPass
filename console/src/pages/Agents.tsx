@@ -98,6 +98,7 @@ export default function Agents() {
                 <th scope="col">Owner</th>
                 <th scope="col">Allowed scopes</th>
                 <th scope="col">Risky scopes</th>
+                <th scope="col">APIs</th>
                 <th scope="col">Ends</th>
                 <th scope="col">Status</th>
                 <th scope="col">
@@ -123,6 +124,19 @@ export default function Agents() {
                           {scope} <span className="badge-note">risky</span>
                         </span>
                       ))
+                    )}
+                  </td>
+                  <td className="wrap">
+                    {agent.allowedResources.length === 0 ? (
+                      <span className="muted">none (register again to add one)</span>
+                    ) : (
+                      <ul className="plain-list">
+                        {agent.allowedResources.map((resource) => (
+                          <li key={resource} className="uri">
+                            {resource}
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </td>
                   <td>

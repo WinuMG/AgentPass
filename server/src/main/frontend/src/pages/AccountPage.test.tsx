@@ -14,6 +14,14 @@ describe('AccountPage', () => {
     expect(screen.getByText(/Logged in as/)).toBeInTheDocument()
   })
 
+  it('links to the connected agents page', async () => {
+    mockFetch(jsonResponse(200, ACCOUNT), jsonResponse(200, []))
+
+    renderApp('/account')
+
+    expect(await screen.findByRole('link', { name: 'See and revoke them' })).toHaveAttribute('href', '/account/agents')
+  })
+
   it('sends people who are not logged in to the login page', async () => {
     mockFetch(jsonResponse(401, { status: 401, code: 'not_logged_in', detail: 'Please log in' }))
 

@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router'
 import AccountPage from './pages/AccountPage.tsx'
+import ConnectedAgentsPage from './pages/ConnectedAgentsPage.tsx'
 import ConsentPage from './pages/ConsentPage.tsx'
 import LoginPage from './pages/LoginPage.tsx'
 import MfaPage from './pages/MfaPage.tsx'
@@ -15,6 +16,7 @@ export default function App() {
       <Route path={ROUTES.signup} element={<SignupPage />} />
       <Route path={ROUTES.account} element={<AccountPage />} />
       <Route path={ROUTES.totpSetup} element={<TotpSetupPage />} />
+      <Route path={ROUTES.connectedAgents} element={<ConnectedAgentsPage />} />
       <Route path={ROUTES.mfa} element={<MfaPage />} />
       <Route path={ROUTES.consent} element={<ConsentPage />} />
       <Route path={ROUTES.oauthError} element={<OAuthErrorPage />} />
