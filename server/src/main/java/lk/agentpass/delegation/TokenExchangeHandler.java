@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -15,8 +16,9 @@ import java.util.UUID;
 import lk.agentpass.agents.Agent;
 import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditResult;
 import lk.agentpass.audit.AuditService;
-import lk.agentpass.audit.AuditType;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.consents.Consent;
@@ -24,6 +26,7 @@ import lk.agentpass.oauth.AccessTokenVerification.Verified;
 import lk.agentpass.oauth.AccessTokenVerifier;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.OAuthResponses;
+import lk.agentpass.oauth.ScopeDescriptions;
 import lk.agentpass.oauth.TokenService;
 import lk.agentpass.oauth.TokenService.AccessToken;
 import lk.agentpass.oauth.VerifiedAccessToken;
@@ -45,8 +48,10 @@ import org.springframework.util.MultiValueMap;
  *   <li>the actor token is this agent's own token ({@code invalid_grant});</li>
  *   <li>the subject token is a person's token given to this agent ({@code invalid_grant});</li>
  *   <li>the person's consent is in force ({@code invalid_grant});</li>
- *   <li>the golden rule: consent ∩ agent's scopes ∩ asked, never a risky scope ({@code invalid_scope}).</li>
+ *   <li>the golden rule: consent ∩ agent's scopes ∩ asked, never a risky scope, and asking for a scope the user
+ *       or the admin did not allow is refused, not trimmed ({@code invalid_scope}).</li>
  * </ol>
+ * Every refusal is written to the audit log as {@code token.exchange_denied}.
  */
 @Component
 public class TokenExchangeHandler {
@@ -78,14 +83,20 @@ public class TokenExchangeHandler {
      */
     @Transactional
     public ResponseEntity<?> exchange(Client client, MultiValueMap<String, String> form, String ip) {
+        Set<String> requested = scopes(form.getFirst("scope"));
+
         // 1. The client
         Optional<Agent> found = agents.agentOf(client.getId());
         if (found.isEmpty()) {
-            return error(HttpStatus.BAD_REQUEST, "unauthorized_client", "Only AI agents may exchange tokens");
+            return refuse(new Attempt(null, client.getId(), null, requested, null, ip), AuditResult.DENIED,
+                    HttpStatus.BAD_REQUEST, "unauthorized_client", "not_an_agent",
+                    "Only AI agents may exchange tokens");
         }
         Agent agent = found.get();
+        Attempt attempt = new Attempt(agent, agent.getClientId(), null, requested, null, ip);
         if (!agents.mayAct(agent)) {
-            return error(HttpStatus.UNAUTHORIZED, "invalid_client", "Client authentication failed");
+            return refuse(attempt, AuditResult.BLOCKED, HttpStatus.UNAUTHORIZED, "invalid_client",
+                    "agent_not_active", "Client authentication failed");
         }
 
         // 2. The fields
@@ -96,77 +107,98 @@ public class TokenExchangeHandler {
                 "resource")) {
             String value = form.getFirst(name);
             if (value == null || value.isEmpty()) {
-                return error(HttpStatus.BAD_REQUEST, "invalid_request", name + " is required");
+                return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_request", "missing_field",
+                        name + " is required");
             }
         }
         for (String name : List.of("subject_token_type", "actor_token_type", "requested_token_type")) {
             String value = form.getFirst(name);
             if (value != null && !ACCESS_TOKEN_TYPE.equals(value)) {
-                return error(HttpStatus.BAD_REQUEST, "invalid_request",
+                return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_request", "unsupported_token_type",
                         "Unsupported token type in " + name + "; only " + ACCESS_TOKEN_TYPE);
             }
         }
 
         // 3. The API the new token is for
         if (form.getFirst("audience") != null) {
-            return error(HttpStatus.BAD_REQUEST, "invalid_target", "Use resource; audience is not supported");
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_target", "audience_not_supported",
+                    "Use resource; audience is not supported");
         }
         if (!agent.allowsResource(resource)) {
-            return error(HttpStatus.BAD_REQUEST, "invalid_target", "This agent may not get tokens for that resource");
+            // The unknown resource is not written to the log: it is the caller's text.
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_target", "resource_not_allowed",
+                    "This agent may not get tokens for that resource");
         }
+        attempt = attempt.forResource(resource);
 
         // 4. The actor: this agent's own token, never another agent's, never a delegated one
         if (!(verifier.verify(actorToken) instanceof Verified actorVerified)) {
-            return invalidGrant("The actor token is not valid");
+            return refuse(attempt, "invalid_grant", "bad_actor_token", "The actor token is not valid");
         }
         VerifiedAccessToken actor = actorVerified.token();
         if (actor.isDelegated() || !actor.isMachine() || !actor.clientId().equals(agent.getClientId())) {
-            return invalidGrant("The actor token must be this agent's own token");
+            return refuse(attempt, "invalid_grant", "actor_not_this_agent",
+                    "The actor token must be this agent's own token");
         }
 
         // 5. The subject: a person's token that this agent got when the person logged in to it
         if (!(verifier.verify(subjectToken) instanceof Verified subjectVerified)) {
-            return invalidGrant("The subject token is not valid");
+            return refuse(attempt, "invalid_grant", "bad_subject_token", "The subject token is not valid");
         }
         VerifiedAccessToken subject = subjectVerified.token();
         if (subject.isDelegated()) {
-            return invalidGrant("A delegated token cannot be exchanged again");
+            return refuse(attempt, "invalid_grant", "subject_delegated",
+                    "A delegated token cannot be exchanged again");
         }
         Optional<UUID> userId = personOf(subject);
         if (userId.isEmpty() || !users.existsByIdAndDisabledFalse(userId.get())) {
-            return invalidGrant("The subject token must belong to a person");
+            return refuse(attempt, "invalid_grant", "subject_not_a_person",
+                    "The subject token must belong to a person");
         }
+        attempt = attempt.forUser(userId.get());
         if (!subject.clientId().equals(agent.getClientId())) {
-            return invalidGrant("The subject token was not given to this agent");
+            return refuse(attempt, "invalid_grant", "subject_not_for_agent",
+                    "The subject token was not given to this agent");
         }
 
         // 6. The person's consent
         Optional<Consent> consent = consents.active(userId.get(), agent.getId());
         if (consent.isEmpty()) {
-            return invalidGrant("No consent: the user has not allowed this agent, or the permission has ended");
+            return refuse(attempt, "invalid_grant", "no_consent",
+                    "No consent: the user has not allowed this agent, or the permission has ended");
         }
 
-        // 7. The golden rule
-        Set<String> requested = scopes(form.getFirst("scope"));
+        // 7. The golden rule: only what the user AND the admin allow; asking for more is refused, not trimmed
         Optional<String> risky = ScopePolicy.riskyAsked(requested, agent.getRiskyScopes());
         if (risky.isPresent()) {
-            return error(HttpStatus.BAD_REQUEST, "invalid_scope", "use CIBA for " + risky.get());
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "risky_scope",
+                    "use CIBA for " + risky.get());
+        }
+        Optional<String> notConsented = ScopePolicy.firstMissing(requested, consent.get().getScopes());
+        if (notConsented.isPresent()) {
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "not_consented",
+                    "Not allowed by the user's consent: " + notConsented.get());
+        }
+        Optional<String> notForAgent = ScopePolicy.firstMissing(requested, agent.getAllowedScopes());
+        if (notForAgent.isPresent()) {
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "not_allowed_for_agent",
+                    "The agent may not have: " + notForAgent.get());
         }
         List<String> granted = List.copyOf(ScopePolicy.intersect(consent.get().getScopes(),
                 agent.getAllowedScopes(), requested));
         if (granted.isEmpty()) {
-            return error(HttpStatus.BAD_REQUEST, "invalid_scope",
-                    "None of the requested scopes is allowed by both the user and the admin");
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "no_scope_left",
+                    "Nothing the user allowed is still allowed for this agent");
         }
 
         // 8. The new token: never longer than the consent, the agent, or the user's own token
         Instant notAfter = earliest(consent.get().getExpiresAt(), agent.getExpiresAt(), subject.expiresAt());
         if (!tokens.isStillValid(notAfter)) {
-            return invalidGrant("The permission has just ended");
+            return refuse(attempt, "invalid_grant", "permission_ended", "The permission has just ended");
         }
         AccessToken token = tokens.issueDelegatedToken(userId.get(), agent.getClientId(), resource, granted,
                 consent.get().getId(), null, notAfter);
-        audit.record(AuditEvent.of(AuditType.TOKEN_EXCHANGED)
+        audit.record(AuditEvent.of(AuditEventType.TOKEN_EXCHANGED)
                 .withUser(userId.get())
                 .withAgent(agent.getId(), agent.getClientId())
                 .withScopes(granted)
@@ -175,6 +207,51 @@ public class TokenExchangeHandler {
                         "expires_at", clock.instant().plusSeconds(token.expiresIn()).toString())));
         return OAuthResponses.ok(new ExchangeResponse(token.value(), ACCESS_TOKEN_TYPE, "Bearer",
                 token.expiresIn(), token.scope()));
+    }
+
+    /** An {@code invalid_grant}-style refusal (400, result denied). */
+    private ResponseEntity<?> refuse(Attempt attempt, String error, String reason, String description) {
+        return refuse(attempt, AuditResult.DENIED, HttpStatus.BAD_REQUEST, error, reason, description);
+    }
+
+    private ResponseEntity<?> refuse(Attempt attempt, HttpStatus status, String error, String reason,
+            String description) {
+        return refuse(attempt, AuditResult.DENIED, status, error, reason, description);
+    }
+
+    /**
+     * Writes {@code token.exchange_denied} (in a transaction of its own, see {@link AuditService}) and answers the
+     * OAuth error. Only fixed words, known scope names and an allowed resource go to the log, never the tokens.
+     */
+    private ResponseEntity<?> refuse(Attempt attempt, AuditResult result, HttpStatus status, String error,
+            String reason, String description) {
+        Map<String, Object> details = new HashMap<>();
+        details.put("error", error);
+        details.put("reason", reason);
+        if (attempt.resource() != null) {
+            details.put("resource", attempt.resource());
+        }
+        audit.record(AuditEvent.of(AuditEventType.TOKEN_EXCHANGE_DENIED)
+                .withResult(result)
+                .withUser(attempt.userId())
+                .withAgent(attempt.agent() == null ? null : attempt.agent().getId(), attempt.clientId())
+                .withScopes(attempt.requested().stream().filter(ScopeDescriptions.supported()::contains).toList())
+                .withIp(attempt.ip())
+                .withDetails(details));
+        return error(status, error, description);
+    }
+
+    /** What is known about the request so far, for the audit row of a refusal. */
+    private record Attempt(Agent agent, String clientId, UUID userId, Set<String> requested, String resource,
+            String ip) {
+
+        Attempt forUser(UUID user) {
+            return new Attempt(agent, clientId, user, requested, resource, ip);
+        }
+
+        Attempt forResource(String api) {
+            return new Attempt(agent, clientId, userId, requested, api, ip);
+        }
     }
 
     private static Optional<UUID> personOf(VerifiedAccessToken token) {

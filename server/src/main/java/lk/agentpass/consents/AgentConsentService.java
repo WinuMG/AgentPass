@@ -10,8 +10,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import lk.agentpass.agents.Agent;
 import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditService;
-import lk.agentpass.audit.AuditType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -73,7 +73,7 @@ public class AgentConsentService {
                 .collect(Collectors.toMap(Consent::getId, Consent::getExpiresAt)));
         consents.revokeOpen(userId, agent.getId(), now);
         Consent consent = consents.saveAndFlush(new Consent(userId, agent.getId(), scopes, expiresAt, now));
-        audit.record(AuditEvent.of(AuditType.CONSENT_GRANTED)
+        audit.record(AuditEvent.of(AuditEventType.CONSENT_GRANTED)
                 .withUser(userId)
                 .withAgent(agent.getId(), agent.getClientId())
                 .withScopes(scopes)
@@ -85,7 +85,7 @@ public class AgentConsentService {
     /** The user's "Deny", for the audit log; nothing else changes. */
     @Transactional
     public void denied(UUID userId, Agent agent, List<String> scopes, String ip) {
-        audit.record(AuditEvent.of(AuditType.CONSENT_DENIED)
+        audit.record(AuditEvent.of(AuditEventType.CONSENT_DENIED)
                 .withUser(userId)
                 .withAgent(agent.getId(), agent.getClientId())
                 .withScopes(scopes)

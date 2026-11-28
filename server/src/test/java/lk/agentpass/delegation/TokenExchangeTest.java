@@ -182,6 +182,36 @@ class TokenExchangeTest {
         refused(fixture.exchange(medibot, form), "invalid_scope");
     }
 
+    @Test
+    void anAgentAskingForAScopeKasunDidNotAllowIsRefusedNotTrimmed() throws Exception {
+        // Security checklist: Kasun allowed doctors:read and appointments:book; medicine:order is the agent's, not his.
+        Map<String, String> form = fields(subject, actor);
+        form.put("scope", "doctors:read medicine:order");
+
+        refused(fixture.exchange(medibot, form), "invalid_scope")
+                .andExpect(jsonPath("$.error_description").value("Not allowed by the user's consent: medicine:order"));
+
+        assertThat(jdbc.queryForMap("select result, details->>'reason' as reason, scopes::text as scopes"
+                + " from audit_events where event_type = 'token.exchange_denied' and user_id = ? and agent_id = ?",
+                kasun.getId(), medibot.agent().id()))
+                .containsEntry("result", "denied")
+                .containsEntry("reason", "not_consented")
+                .containsEntry("scopes", "{doctors:read,medicine:order}");
+        assertThat(jdbc.queryForObject("select count(*) from audit_events where event_type = 'token.exchanged'"
+                + " and user_id = ?", Integer.class, kasun.getId())).isZero();
+    }
+
+    @Test
+    void aScopeTheAdminTookAwayIsRefusedEvenIfKasunAllowedIt() throws Exception {
+        jdbc.update("update agents set allowed_scopes = array['openid', 'doctors:read', 'medicine:order',"
+                + " 'payments:write'] where id = ?", medibot.agent().id());
+        Map<String, String> form = fields(subject, actor);
+        form.put("scope", "appointments:book");
+
+        refused(fixture.exchange(medibot, form), "invalid_scope")
+                .andExpect(jsonPath("$.error_description").value("The agent may not have: appointments:book"));
+    }
+
     // The request
 
     @ParameterizedTest

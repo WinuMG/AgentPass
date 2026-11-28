@@ -5,8 +5,8 @@ import Agents from './pages/Agents.tsx'
 import AppEdit from './pages/AppEdit.tsx'
 import AppNew from './pages/AppNew.tsx'
 import Apps from './pages/Apps.tsx'
+import Audit from './pages/Audit.tsx'
 import Consents from './pages/Consents.tsx'
-import Placeholder from './pages/Placeholder.tsx'
 import Users from './pages/Users.tsx'
 
 const pages = [
@@ -14,7 +14,7 @@ const pages = [
   { path: 'apps', title: 'Apps' },
   { path: 'agents', title: 'Agents' },
   { path: 'consents', title: 'Consents' },
-  { path: 'audit', title: 'Audit log', description: 'Every login, token, agent action and approval.', week: 12 },
+  { path: 'audit', title: 'Audit log' },
 ]
 
 export default function App() {
@@ -40,16 +40,7 @@ export default function App() {
               <Route path="agents" element={<Agents />} />
               <Route path="agents/new" element={<AgentNew />} />
               <Route path="consents" element={<Consents />} />
-              {pages.map(
-                (p) =>
-                  p.description && (
-                    <Route
-                      key={p.path}
-                      path={p.path}
-                      element={<Placeholder title={p.title} description={p.description} week={p.week} />}
-                    />
-                  ),
-              )}
+              <Route path="audit" element={<Audit />} />
               <Route path="*" element={<Navigate to="/users" replace />} />
             </Routes>
           )}

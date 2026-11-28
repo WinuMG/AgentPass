@@ -11,6 +11,7 @@ import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
 import lk.agentpass.admin.AdminUserService.Outcome;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.authn.passkey.PasskeyRepository;
@@ -27,7 +28,7 @@ class AdminUserServiceTest {
     private final UserRepository users = mock(UserRepository.class);
     private final RefreshTokenRepository refreshTokens = mock(RefreshTokenRepository.class);
     private final AdminUserService service = new AdminUserService(users, refreshTokens,
-            mock(PasskeyRepository.class), mock(TotpService.class), Clock.systemUTC());
+            mock(PasskeyRepository.class), mock(TotpService.class), Clock.systemUTC(), mock(AuditService.class));
 
     @Test
     void theLastActiveAdminCanNeverBeDisabledOrDeleted() {

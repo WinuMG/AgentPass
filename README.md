@@ -21,6 +21,7 @@ AgentPass for authorization.
 | [`medibot/agent/`](medibot/agent) | Demo AI agent | Python, LangGraph |
 | [`deploy/`](deploy) | Docker Compose and Helm chart | Docker, Kubernetes |
 | [`tests/demo-client/`](tests/demo-client) | Demo "customer" app: logs in through AgentPass, verifies the token | Python, Flask, PyJWT |
+| [`tests/scripts/`](tests/scripts) | `delegation.py`: the whole agent delegation flow in one command | Python, httpx, PyJWT |
 | [`tests/`](tests) | k6 load tests and OpenID conformance results | k6 |
 | [`docs/`](docs) | Architecture, threat model, ADRs | |
 
@@ -199,12 +200,30 @@ an agent, rotating its secret, and each Allow or Deny are written to `audit_even
 | `scope` | optional; without it, everything the next rule allows |
 
 The new token holds only scopes that Kasun allowed (consent) **and** the admin allowed (the agent) **and** MediBot
-asks for now. A risky scope is refused with `invalid_scope` "use CIBA for payments:write". The token has
+asks for now. Asking for more is **refused, not trimmed**: a risky scope gets `invalid_scope` "use CIBA for
+payments:write", a scope Kasun did not allow "Not allowed by the user's consent: medicine:order", and one the admin
+has since taken from the agent "The agent may not have: …". The token has
 `sub` = Kasun, `act` = `{"sub": "<agent client id>"}`, `cid` = the consent id, and lives at most 15 minutes
 (`agentpass.delegated-token-ttl`) and never past the consent, the agent, or Kasun's own token. There is no refresh
 token; MediBot exchanges again. Refusals: missing or wrong fields `invalid_request`, an API the agent may not use
 `invalid_target`, a token that is not genuine, not this agent's, not a person's, already delegated or without a
-consent in force `invalid_grant`, a suspended agent `invalid_client`. Each exchange is audited (`token.exchanged`).
+consent in force `invalid_grant`, a suspended agent `invalid_client`. Each exchange is audited (`token.exchanged`),
+and so is each refusal after the agent has authenticated (`token.exchange_denied`, result `denied`, with the reason).
+
+**Try it end to end** with [`tests/scripts/delegation.py`](tests/scripts/delegation.py) (needs [uv](https://docs.astral.sh/uv/)):
+
+```bash
+uv run tests/scripts/delegation.py --client-id agent-medibot-xxxx    # asks for the agent's secret, without echo
+```
+
+It prints a login URL. Open it, log in as the agent's user and allow it; the browser then lands on the redirect URI
+(the page may not load, which is fine). Paste the whole address back: the script checks `state` and `iss`, swaps the
+code for your token, gets MediBot's own token, exchanges both, checks the new token's signature against
+`/jwks.json`, prints its header and claims, and ticks a checklist (`act` names the agent, `aud` is the resource,
+scopes only what was asked, at most 15 minutes, no refresh token). It exits non-zero if any step or check fails.
+Options: `--base` (default `http://localhost:8080`), `--redirect-uri`, `--scope`, `--resource`,
+`--exchange-scope` (for example `doctors:read medicine:order` to see a refusal) and `--show-tokens` (raw tokens are
+hidden by default). The secret can also come from `AGENTPASS_CLIENT_SECRET`, and the redirect URL from stdin.
 
 **Revoking** (FR-11): Kasun sees every agent that may act for him on **Connected agents** (`/account/agents`, linked
 from the account page) and can revoke one at any moment; admins can do the same on the console's **Consents** page.
@@ -214,6 +233,36 @@ Revoking ends the consent and every token that carries it (`cid`) at once: `/int
 the database still decides, so losing Redis data never brings a revoked consent back. A new consent that replaces
 an old one, and deleting an agent, stop the old tokens the same way. Each revocation is audited (`consent.revoked`).
 
+### Audit log
+
+Every security event is one row in `audit_events` (FR-15): time, event, user, agent, client, scopes, IP, result
+(`success`, `failure`, `denied`, `blocked`) and a few details. The table is **append-only**: a database trigger
+refuses `UPDATE`, `DELETE` and `TRUNCATE`.
+
+| Area | Events |
+|---|---|
+| Logging in | `login.success`, `login.failure` (reason: bad_password, bad_code, bad_passkey, disabled, unknown_account), `login.rate_limited` (blocked), `passkey.registered`, `passkey.deleted`, `totp.enabled`, `totp.disabled` |
+| Tokens | `token.issued` (grant type), `token.revoked`, `refresh_token.reuse_detected` (blocked) |
+| Agents | `agent.registered`, `.suspended`, `.activated`, `.secret_rotated`, `.deleted`, `consent.granted`, `.denied`, `.revoked`, `token.exchanged`, `token.exchange_denied` (denied) |
+| Admins | `admin.client_created`, `_updated`, `_secret_rotated`, `_deleted`, `admin.user_disabled`, `_enabled`, `_deleted`, `admin.totp_reset` (with `admin_id`) |
+
+- **Never in the log:** passwords, codes, tokens, client secrets or their hashes, TOTP secrets, cookies, request
+  bodies. Each event type has a fixed list of detail keys and anything else is refused. A failed login for an
+  unknown email does not store the email.
+- A successful event is written in the same transaction as the action, so both happen or neither does. A failure,
+  denial or block is written in **a transaction of its own**, so the attempt stays recorded even if the work around
+  it rolls back.
+- The IP is the connection's address. Behind a reverse proxy it is the proxy's until `X-Forwarded-For` is trusted
+  (see the threat model).
+
+**Audit page** (console, `/audit`): filter by event, user (search by email), agent, time window and result. Every
+filter is in the URL, so a view can be bookmarked or shared. Denied and blocked rows are red, failures amber, each
+with a word badge as well. "Details" opens a side panel with every field (Escape closes it), with "Only this user"
+and "Only this agent" shortcuts. **Auto-refresh** asks again 5 seconds after each answer, waits while the tab is
+hidden, and shows when it last updated. The API is `GET /admin/api/audit?type&userId&agentId&from&to&result&page&size`
+(ISO-8601 times, both ends included; newest first; at most 100 per page; a filter that does not parse is a 400 with
+field errors) and `GET /admin/api/audit/options` for the event types and results.
+
 ## Build and test
 
 ```bash
@@ -221,6 +270,7 @@ cd server && ./mvnw verify          # builds the user pages, then checkstyle, te
 cd server && ./mvnw verify -Dskip.installnodenpm -Dskip.npm   # same, without rebuilding the user pages
 cd server/src/main/frontend && npm run lint && npm test && npm run build
 cd console && npm run lint && npm test && npm run build
+cd tests/scripts && uvx ruff check . && uvx ruff format --check .
 cd medibot/mcp-server && uv run ruff check . && uv run pytest
 cd medibot/agent && uv run ruff check . && uv run pytest
 k6 run tests/k6/token.js            # once /token supports client_credentials (week 6)

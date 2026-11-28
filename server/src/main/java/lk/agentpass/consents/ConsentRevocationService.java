@@ -8,8 +8,8 @@ import java.util.Optional;
 import java.util.UUID;
 import lk.agentpass.agents.AgentRepository;
 import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditService;
-import lk.agentpass.audit.AuditType;
 import lk.agentpass.oauth.RefreshTokenRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -82,7 +82,7 @@ public class ConsentRevocationService {
         if (adminId != null) {
             details.put("admin_id", adminId.toString());
         }
-        audit.record(AuditEvent.of(AuditType.CONSENT_REVOKED)
+        audit.record(AuditEvent.of(AuditEventType.CONSENT_REVOKED)
                 .withUser(consent.getUserId())
                 .withAgent(consent.getAgentId(), clientId)
                 .withScopes(consent.getScopes())

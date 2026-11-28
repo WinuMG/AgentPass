@@ -15,8 +15,8 @@ import java.util.stream.Collectors;
 import lk.agentpass.admin.ClientRules;
 import lk.agentpass.agents.AgentRules.Registration;
 import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditService;
-import lk.agentpass.audit.AuditType;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.consents.Consent;
@@ -106,7 +106,7 @@ public class AgentService {
                 registration.riskyScopes(), registration.expiry().orElseThrow(), now);
         fresh.allowResources(registration.allowedResources());
         Agent agent = agents.saveAndFlush(fresh);
-        audit.record(AuditEvent.of(AuditType.AGENT_REGISTERED)
+        audit.record(AuditEvent.of(AuditEventType.AGENT_REGISTERED)
                 .withUser(admin.getId())
                 .withAgent(agent.getId(), clientId)
                 .withScopes(agent.getAllowedScopes())
@@ -146,7 +146,7 @@ public class AgentService {
             return Outcome.REVOKED;
         }
         agent.changeStatus(AgentStatus.SUSPENDED);
-        audit.record(event(AuditType.AGENT_SUSPENDED, admin, agent, ip));
+        audit.record(event(AuditEventType.AGENT_SUSPENDED, admin, agent, ip));
         LOG.info("Admin {} suspended agent {}", admin.getId(), id);
         return Outcome.DONE;
     }
@@ -166,7 +166,7 @@ public class AgentService {
             return Outcome.EXPIRED;
         }
         agent.changeStatus(AgentStatus.ACTIVE);
-        audit.record(event(AuditType.AGENT_ACTIVATED, admin, agent, ip));
+        audit.record(event(AuditEventType.AGENT_ACTIVATED, admin, agent, ip));
         LOG.info("Admin {} activated agent {}", admin.getId(), id);
         return Outcome.DONE;
     }
@@ -177,7 +177,7 @@ public class AgentService {
         return agents.findById(id).flatMap(agent -> clients.findById(agent.getClientId()).map(client -> {
             String secret = newSecret();
             client.replaceSecretHash(ClientSecrets.hash(secret));
-            audit.record(event(AuditType.AGENT_SECRET_ROTATED, admin, agent, ip));
+            audit.record(event(AuditEventType.AGENT_SECRET_ROTATED, admin, agent, ip));
             LOG.info("Admin {} rotated the secret of agent {}", admin.getId(), id);
             return secret;
         }));
@@ -194,7 +194,8 @@ public class AgentService {
             return Outcome.NOT_FOUND;
         }
         Agent agent = found.get();
-        audit.record(event(AuditType.AGENT_DELETED, admin, agent, ip).withDetails(Map.of("name", agent.getName())));
+        audit.record(event(AuditEventType.AGENT_DELETED, admin, agent, ip)
+                .withDetails(Map.of("name", agent.getName())));
         // The cascade deletes the consents; their tokens must stop at once too.
         revocations.closeAfterCommit(consents.findOpenByAgent(agent.getId()).stream()
                 .collect(Collectors.toMap(Consent::getId, Consent::getExpiresAt)));
@@ -204,7 +205,7 @@ public class AgentService {
         return Outcome.DONE;
     }
 
-    private AuditEvent event(AuditType type, User admin, Agent agent, String ip) {
+    private AuditEvent event(AuditEventType type, User admin, Agent agent, String ip) {
         return AuditEvent.of(type).withUser(admin.getId()).withAgent(agent.getId(), agent.getClientId()).withIp(ip);
     }
 

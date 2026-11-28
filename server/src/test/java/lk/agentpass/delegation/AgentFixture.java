@@ -35,30 +35,30 @@ import org.springframework.web.util.UriComponentsBuilder;
  * The steps every delegation test needs: register MediBot, let a user allow it, and get the two tokens Token
  * Exchange takes (the user's own MediBot token and MediBot's token for itself).
  */
-final class AgentFixture {
+public final class AgentFixture {
 
-    static final String CALLBACK = "http://localhost:3000/callback";
-    static final String RESOURCE = "https://mcp.medibot.local";
-    static final List<String> ALLOWED = List.of("openid", "doctors:read", "appointments:book", "medicine:order",
-            "payments:write");
+    public static final String CALLBACK = "http://localhost:3000/callback";
+    public static final String RESOURCE = "https://mcp.medibot.local";
+    public static final List<String> ALLOWED = List.of("openid", "doctors:read", "appointments:book",
+            "medicine:order", "payments:write");
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final MockMvc mvc;
     private final AgentService agents;
 
-    AgentFixture(MockMvc mvc, AgentService agents) {
+    public AgentFixture(MockMvc mvc, AgentService agents) {
         this.mvc = mvc;
         this.agents = agents;
     }
 
     /** MediBot: payments:write is risky; it may get tokens for {@link #RESOURCE} only. */
-    Registered registerMediBot(User owner) {
+    public Registered registerMediBot(User owner) {
         return agents.register(owner, new Registration("MediBot", owner.getId().toString(), ALLOWED,
                 List.of("payments:write"), List.of(CALLBACK), Instant.now().plus(Duration.ofDays(30)).toString(),
                 List.of(RESOURCE)), "127.0.0.1");
     }
 
-    static MockHttpSession loggedIn(User user) {
+    public static MockHttpSession loggedIn(User user) {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(SessionKeys.USER_ID, user.getId());
         session.setAttribute(SessionKeys.AUTH_TIME, Instant.now().truncatedTo(ChronoUnit.SECONDS));
@@ -66,7 +66,8 @@ final class AgentFixture {
     }
 
     /** The user logs in through the agent and allows {@code scope} (the consent page if needed); their token. */
-    String subjectToken(MockHttpSession session, Registered agent, String scope, String duration) throws Exception {
+    public String subjectToken(MockHttpSession session, Registered agent, String scope, String duration)
+            throws Exception {
         String verifier = verifier();
         String location = mvc.perform(get("/authorize").session(session)
                         .queryParam("response_type", "code")
@@ -100,7 +101,7 @@ final class AgentFixture {
     }
 
     /** The agent's own token (client credentials): the actor. */
-    String actorToken(Registered agent) throws Exception {
+    public String actorToken(Registered agent) throws Exception {
         return JsonPath.read(mvc.perform(post("/token").with(httpBasic(agent.agent().clientId(), agent.clientSecret()))
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .formField("grant_type", "client_credentials"))
@@ -108,7 +109,7 @@ final class AgentFixture {
     }
 
     /** The fields of a correct exchange; tests change or remove one. */
-    static Map<String, String> fields(String subject, String actor) {
+    public static Map<String, String> fields(String subject, String actor) {
         return new LinkedHashMap<>(Map.of(
                 "subject_token", subject,
                 "subject_token_type", TokenExchangeHandler.ACCESS_TOKEN_TYPE,
@@ -117,7 +118,7 @@ final class AgentFixture {
                 "resource", RESOURCE));
     }
 
-    ResultActions exchange(Registered agent, Map<String, String> fields) throws Exception {
+    public ResultActions exchange(Registered agent, Map<String, String> fields) throws Exception {
         MockHttpServletRequestBuilder request = post("/token")
                 .with(httpBasic(agent.agent().clientId(), agent.clientSecret()))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
@@ -127,7 +128,7 @@ final class AgentFixture {
     }
 
     /** Exchanges and returns the new token. */
-    String delegatedToken(Registered agent, String subject, String scope) throws Exception {
+    public String delegatedToken(Registered agent, String subject, String scope) throws Exception {
         Map<String, String> form = fields(subject, actorToken(agent));
         if (scope != null) {
             form.put("scope", scope);
@@ -136,7 +137,7 @@ final class AgentFixture {
                 .andReturn().getResponse().getContentAsString(), "$.access_token");
     }
 
-    ResultActions introspect(String token, String api, String secret) throws Exception {
+    public ResultActions introspect(String token, String api, String secret) throws Exception {
         return mvc.perform(post("/introspect").with(httpBasic(api, secret))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .formField("token", token));

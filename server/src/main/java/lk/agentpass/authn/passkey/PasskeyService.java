@@ -30,8 +30,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
@@ -62,6 +66,7 @@ public class PasskeyService {
     private static final UUID NO_AAGUID = new UUID(0, 0);
 
     private final RelyingParty relyingParty;
+    private final AuditService audit;
     private final PasskeyRepository passkeys;
     private final UserRepository users;
     private final PasskeyCeremonies ceremonies;
@@ -70,7 +75,8 @@ public class PasskeyService {
     private final WebAuthnSettings settings;
 
     public PasskeyService(RelyingParty relyingParty, PasskeyRepository passkeys, UserRepository users,
-            PasskeyCeremonies ceremonies, JsonMapper json, Clock clock, AgentPassProperties properties) {
+            PasskeyCeremonies ceremonies, JsonMapper json, Clock clock, AgentPassProperties properties,
+            AuditService audit) {
         this.relyingParty = relyingParty;
         this.passkeys = passkeys;
         this.users = users;
@@ -78,6 +84,7 @@ public class PasskeyService {
         this.json = json;
         this.clock = clock;
         this.settings = properties.webauthn();
+        this.audit = audit;
     }
 
     // Registration
@@ -167,7 +174,8 @@ public class PasskeyService {
                     result.isUserVerified(),
                     now));
             LOG.info("Passkey {} added for user {}", passkey.getId(), userId);
-            // TODO(audit, week 5): passkey.registered
+            audit.record(AuditEvent.of(AuditEventType.PASSKEY_REGISTERED).withUser(userId)
+                    .withDetails(Map.of("name", passkey.getName())));
             return new Registration.Registered(passkey);
         } catch (RegistrationFailedException e) {
             return new Registration.Failed(e.getMessage());
