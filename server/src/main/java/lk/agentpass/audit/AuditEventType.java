@@ -1,0 +1,78 @@
+package lk.agentpass.audit;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Every event written to {@code audit_events} (FR-15), each with the only {@code details} keys it may carry. One fixed
+ * list, so names never differ and a secret, token, password or code can never end up in the log by accident.
+ */
+public enum AuditEventType {
+
+    // Logging in
+    LOGIN_SUCCESS("login.success", Set.of("method")),
+    /** reason: bad_password, bad_code, disabled, unknown_account. Never the typed email or password. */
+    LOGIN_FAILURE("login.failure", Set.of("method", "reason")),
+    LOGIN_RATE_LIMITED("login.rate_limited", Set.of("method")),
+    PASSKEY_REGISTERED("passkey.registered", Set.of("name")),
+    PASSKEY_DELETED("passkey.deleted", Set.of("name")),
+    TOTP_ENABLED("totp.enabled", Set.of()),
+    TOTP_DISABLED("totp.disabled", Set.of()),
+
+    // Tokens
+    TOKEN_ISSUED("token.issued", Set.of("grant_type")),
+    /** kind: refresh or access. */
+    TOKEN_REVOKED("token.revoked", Set.of("kind")),
+    REFRESH_TOKEN_REUSE_DETECTED("refresh_token.reuse_detected", Set.of("family_id")),
+
+    // AI agents and what users allowed them
+    AGENT_REGISTERED("agent.registered", Set.of("name", "risky_scopes", "expires_at")),
+    AGENT_SUSPENDED("agent.suspended", Set.of()),
+    AGENT_ACTIVATED("agent.activated", Set.of()),
+    AGENT_SECRET_ROTATED("agent.secret_rotated", Set.of()),
+    AGENT_DELETED("agent.deleted", Set.of("name")),
+    CONSENT_GRANTED("consent.granted", Set.of("duration", "expires_at")),
+    CONSENT_DENIED("consent.denied", Set.of()),
+    CONSENT_REVOKED("consent.revoked", Set.of("consent_id", "revoked_by", "admin_id")),
+    TOKEN_EXCHANGED("token.exchanged", Set.of("consent_id", "resource", "expires_at")),
+    /** error: the OAuth error code; reason: a short fixed word saying which rule refused it. */
+    TOKEN_EXCHANGE_DENIED("token.exchange_denied", Set.of("error", "reason", "resource")),
+
+    // Admins (user_id is the account acted on; admin_id says who acted)
+    ADMIN_CLIENT_CREATED("admin.client_created", Set.of("admin_id")),
+    ADMIN_CLIENT_UPDATED("admin.client_updated", Set.of("admin_id")),
+    ADMIN_CLIENT_SECRET_ROTATED("admin.client_secret_rotated", Set.of("admin_id")),
+    ADMIN_CLIENT_DELETED("admin.client_deleted", Set.of("admin_id")),
+    ADMIN_USER_DISABLED("admin.user_disabled", Set.of("admin_id")),
+    ADMIN_USER_ENABLED("admin.user_enabled", Set.of("admin_id")),
+    ADMIN_USER_DELETED("admin.user_deleted", Set.of("admin_id")),
+    ADMIN_TOTP_RESET("admin.totp_reset", Set.of("admin_id"));
+
+    private final String eventType;
+    private final Set<String> detailKeys;
+
+    AuditEventType(String eventType, Set<String> detailKeys) {
+        this.eventType = eventType;
+        this.detailKeys = detailKeys;
+    }
+
+    /** The value in {@code audit_events.event_type}. */
+    public String eventType() {
+        return eventType;
+    }
+
+    Set<String> detailKeys() {
+        return detailKeys;
+    }
+
+    /** Every event name, in this order (for the console's filter). */
+    public static List<String> names() {
+        return Arrays.stream(values()).map(AuditEventType::eventType).toList();
+    }
+
+    public static Optional<AuditEventType> of(String eventType) {
+        return Arrays.stream(values()).filter(type -> type.eventType.equals(eventType)).findFirst();
+    }
+}

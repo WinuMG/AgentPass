@@ -1,33 +1,48 @@
 package lk.agentpass.audit;
 
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Writes {@code audit_events} (append-only: the table refuses UPDATE and DELETE). A first version for agents and
- * consents; week 5 adds logins, tokens and approvals.
+ * Writes {@code audit_events}, the logbook of everything important (FR-15). The table refuses UPDATE, DELETE and
+ * TRUNCATE (a trigger in V1), so nobody can hide what happened.
  *
- * <p>It joins the caller's transaction, so an action and its audit row are saved together or not at all.
+ * <ul>
+ *   <li>A successful action joins the caller's transaction: the action and its row are saved together or not at
+ *       all.</li>
+ *   <li>A failure, denial or block is written in a transaction of its own, so a rollback of the surrounding work can
+ *       never hide an attempt.</li>
+ *   <li>The address is the caller's ({@link HttpServletRequest#getRemoteAddr()}) unless the event names one.</li>
+ * </ul>
  */
 @Service
 public class AuditService {
 
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
+    private final TransactionTemplate withCaller;
+    private final TransactionTemplate onItsOwn;
 
-    public AuditService(JdbcTemplate jdbc, JsonMapper json) {
+    public AuditService(JdbcTemplate jdbc, JsonMapper json, PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
         this.json = json;
+        this.withCaller = new TransactionTemplate(transactions);
+        this.withCaller.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        this.onItsOwn = new TransactionTemplate(transactions);
+        this.onItsOwn.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
      * @throws IllegalArgumentException when {@code details} has a key this event type does not allow
      */
-    @Transactional(propagation = Propagation.MANDATORY)
     public void record(AuditEvent event) {
         Set<String> allowed = event.type().detailKeys();
         for (String key : event.details().keySet()) {
@@ -36,12 +51,26 @@ public class AuditService {
                         + event.type().eventType());
             }
         }
-        // TODO(week 5): behind a reverse proxy the address comes from X-Forwarded-For, once the proxy is trusted.
+        String ip = event.ip() != null ? event.ip() : currentRequestIp();
+        TransactionTemplate transaction = event.result() == AuditResult.SUCCESS ? withCaller : onItsOwn;
+        transaction.executeWithoutResult(status -> insert(event, ip));
+    }
+
+    private void insert(AuditEvent event, String ip) {
         jdbc.update("""
                 INSERT INTO audit_events (event_type, user_id, agent_id, client_id, scopes, ip, result, details)
                 VALUES (?, ?, ?, ?, ?, CAST(? AS inet), ?, CAST(? AS jsonb))""",
                 event.type().eventType(), event.userId(), event.agentId(), event.clientId(),
                 event.scopes() == null ? null : event.scopes().toArray(String[]::new),
-                event.ip(), event.result(), json.writeValueAsString(event.details()));
+                ip, event.result().value(), json.writeValueAsString(event.details()));
+    }
+
+    /** The address of the request being served, if any. */
+    private static String currentRequestIp() {
+        // TODO(later): behind a reverse proxy the address comes from X-Forwarded-For, once the proxy is trusted.
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+            return attributes.getRequest().getRemoteAddr();
+        }
+        return null;
     }
 }

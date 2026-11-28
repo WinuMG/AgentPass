@@ -3,8 +3,12 @@ package lk.agentpass.admin;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.authn.passkey.PasskeyRepository;
@@ -30,18 +34,20 @@ public class AdminUserService {
     private static final Logger LOG = LoggerFactory.getLogger(AdminUserService.class);
 
     private final UserRepository users;
+    private final AuditService audit;
     private final RefreshTokenRepository refreshTokens;
     private final PasskeyRepository passkeys;
     private final TotpService totp;
     private final Clock clock;
 
     public AdminUserService(UserRepository users, RefreshTokenRepository refreshTokens, PasskeyRepository passkeys,
-            TotpService totp, Clock clock) {
+            TotpService totp, Clock clock, AuditService audit) {
         this.users = users;
         this.refreshTokens = refreshTokens;
         this.passkeys = passkeys;
         this.totp = totp;
         this.clock = clock;
+        this.audit = audit;
     }
 
     /** Outcome of an admin action on an account. */
@@ -73,7 +79,8 @@ public class AdminUserService {
         user.get().setDisabled(true);
         int revoked = refreshTokens.revokeAllForUser(userId, clock.instant());
         LOG.info("Admin {} disabled user {} ({} refresh tokens revoked)", admin.getId(), userId, revoked);
-        // TODO(audit, week 5): admin.user_disabled with the admin's id
+        audit.record(AuditEvent.of(AuditEventType.ADMIN_USER_DISABLED).withUser(userId)
+                .withDetails(Map.of("admin_id", admin.getId().toString())));
         return Outcome.DONE;
     }
 
@@ -88,7 +95,8 @@ public class AdminUserService {
         }
         user.get().setDisabled(false);
         LOG.info("Admin {} enabled user {}", admin.getId(), userId);
-        // TODO(audit, week 5): admin.user_enabled
+        audit.record(AuditEvent.of(AuditEventType.ADMIN_USER_ENABLED).withUser(userId)
+                .withDetails(Map.of("admin_id", admin.getId().toString())));
         return Outcome.DONE;
     }
 
@@ -102,7 +110,8 @@ public class AdminUserService {
         users.delete(user.get());
         users.flush();
         LOG.info("Admin {} deleted user {}", admin.getId(), userId);
-        // TODO(audit, week 5): admin.user_deleted
+        audit.record(AuditEvent.of(AuditEventType.ADMIN_USER_DELETED).withUser(userId)
+                .withDetails(Map.of("admin_id", admin.getId().toString())));
         return Outcome.DONE;
     }
 
@@ -117,7 +126,8 @@ public class AdminUserService {
         }
         totp.disable(userId);
         LOG.info("Admin {} reset 2-step verification of user {}", admin.getId(), userId);
-        // TODO(audit, week 5): admin.totp_reset
+        audit.record(AuditEvent.of(AuditEventType.ADMIN_TOTP_RESET).withUser(userId)
+                .withDetails(Map.of("admin_id", admin.getId().toString())));
         return Outcome.DONE;
     }
 

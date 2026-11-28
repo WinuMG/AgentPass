@@ -7,6 +7,9 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.LoginController;
 import lk.agentpass.authn.LoginRateLimiter;
@@ -45,18 +48,20 @@ public class TotpSetupController {
     static final int MAX_SETUP_ATTEMPTS = 5;
 
     private final TotpService totp;
+    private final AuditService audit;
     private final AccountStatus accounts;
     private final LoginRateLimiter rateLimiter;
     private final Clock clock;
     private final Duration reauthWindow;
 
     public TotpSetupController(TotpService totp, AccountStatus accounts, LoginRateLimiter rateLimiter, Clock clock,
-            AgentPassProperties properties) {
+            AgentPassProperties properties, AuditService audit) {
         this.totp = totp;
         this.accounts = accounts;
         this.rateLimiter = rateLimiter;
         this.clock = clock;
         this.reauthWindow = properties.webauthn().reauthWindow();
+        this.audit = audit;
     }
 
     @PostMapping("/api/account/totp/start")
@@ -128,7 +133,7 @@ public class TotpSetupController {
             if (SessionLogin.PASSWORD.equals(session.getAttribute(SessionKeys.LOGIN_METHOD))) {
                 session.setAttribute(SessionKeys.LOGIN_METHOD, SessionLogin.PASSWORD_TOTP);
             }
-            // TODO(audit, week 5): totp.enabled
+            audit.record(AuditEvent.of(AuditEventType.TOTP_ENABLED).withUser(user.get().getId()));
             // TODO(later): recovery codes for a lost phone; today an admin resets two-step login.
             return ResponseEntity.ok(Map.of("totpEnabled", true));
         }
@@ -152,7 +157,7 @@ public class TotpSetupController {
             return invalidCode();
         }
         totp.disable(user.get().getId());
-        // TODO(audit, week 5): totp.disabled
+        audit.record(AuditEvent.of(AuditEventType.TOTP_DISABLED).withUser(user.get().getId()));
         return ResponseEntity.noContent().build();
     }
 

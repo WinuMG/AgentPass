@@ -7,9 +7,14 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditResult;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.oauth.RefreshResult.Reason;
@@ -38,17 +43,19 @@ public class RefreshTokenService {
     private static final int TOKEN_BYTES = 32;
 
     private final RefreshTokenRepository tokens;
+    private final AuditService audit;
     private final UserRepository users;
     private final Clock clock;
     private final Duration ttl;
     private final SecureRandom random = new SecureRandom();
 
     public RefreshTokenService(RefreshTokenRepository tokens, UserRepository users, Clock clock,
-            AgentPassProperties properties) {
+            AgentPassProperties properties, AuditService audit) {
         this.tokens = tokens;
         this.users = users;
         this.clock = clock;
         this.ttl = properties.refreshTokenTtl();
+        this.audit = audit;
     }
 
     /** The first refresh token of a new family, issued when a code is swapped for tokens. */
@@ -93,7 +100,12 @@ public class RefreshTokenService {
             int revoked = tokens.revokeFamily(old.getFamilyId(), now);
             LOG.warn("Refresh token reuse detected, family {} of client {} revoked ({} tokens)",
                     old.getFamilyId(), old.getClientId(), revoked);
-            // TODO(audit, week 5): record token.reuse_detected
+            audit.record(AuditEvent.of(AuditEventType.REFRESH_TOKEN_REUSE_DETECTED)
+                    .withResult(AuditResult.BLOCKED)
+                    .withUser(old.getUserId())
+                    .withClient(old.getClientId())
+                    .withScopes(old.getScopes())
+                    .withDetails(Map.of("family_id", old.getFamilyId().toString())));
             return new Rejected(Reason.REUSED);
         }
         if (!users.existsByIdAndDisabledFalse(old.getUserId())) {

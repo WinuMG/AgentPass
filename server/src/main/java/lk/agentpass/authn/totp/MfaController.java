@@ -5,6 +5,11 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Map;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditResult;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.LoginController;
 import lk.agentpass.authn.LoginController.LoginResponse;
@@ -43,14 +48,16 @@ public class MfaController {
     private final LoginRateLimiter rateLimiter;
     private final AccountStatus accounts;
     private final Clock clock;
+    private final AuditService audit;
 
     public MfaController(TotpService totp, SessionLogin sessionLogin, LoginRateLimiter rateLimiter,
-            AccountStatus accounts, Clock clock) {
+            AccountStatus accounts, Clock clock, AuditService audit) {
         this.totp = totp;
         this.sessionLogin = sessionLogin;
         this.rateLimiter = rateLimiter;
         this.accounts = accounts;
         this.clock = clock;
+        this.audit = audit;
     }
 
     @PostMapping("/api/auth/mfa/totp")
@@ -67,6 +74,8 @@ public class MfaController {
                 return expired();
             }
             if (rateLimiter.isTotpBlocked(pending.userId())) {
+                audit.record(AuditEvent.of(AuditEventType.LOGIN_RATE_LIMITED).withResult(AuditResult.BLOCKED)
+                        .withUser(pending.userId()).withDetails(Map.of("method", "totp")));
                 return ApiProblems.problem(HttpStatus.TOO_MANY_REQUESTS, "too_many_attempts",
                         LoginController.TOO_MANY_ATTEMPTS);
             }
@@ -77,11 +86,14 @@ public class MfaController {
             if (totp.verifyAndUse(pending.userId(), body == null ? null : body.code())) {
                 rateLimiter.clearEmail(pending.email());
                 rateLimiter.clearTotp(pending.userId());
-                // TODO(audit): record login.success with method password+totp (Day 30)
+                audit.record(AuditEvent.of(AuditEventType.LOGIN_SUCCESS)
+                        .withUser(pending.userId()).withDetails(Map.of("method", SessionLogin.PASSWORD_TOTP)));
                 return ResponseEntity.ok(new LoginResponse(
                         sessionLogin.login(request, response, pending.userId(), SessionLogin.PASSWORD_TOTP)));
             }
             rateLimiter.recordTotpFailure(pending.userId());
+            audit.record(AuditEvent.of(AuditEventType.LOGIN_FAILURE).withResult(AuditResult.FAILURE)
+                    .withUser(pending.userId()).withDetails(Map.of("method", "totp", "reason", "bad_code")));
             MfaPending failed = pending.withFailedAttempt();
             if (failed.attempts() >= MAX_ATTEMPTS) {
                 session.removeAttribute(SessionKeys.MFA_PENDING);

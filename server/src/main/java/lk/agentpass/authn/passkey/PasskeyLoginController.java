@@ -2,6 +2,11 @@ package lk.agentpass.authn.passkey;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.Map;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditResult;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.LoginController;
 import lk.agentpass.authn.LoginController.LoginResponse;
 import lk.agentpass.authn.LoginRateLimiter;
@@ -33,11 +38,14 @@ public class PasskeyLoginController {
     private final PasskeyService service;
     private final SessionLogin sessionLogin;
     private final LoginRateLimiter rateLimiter;
+    private final AuditService audit;
 
-    public PasskeyLoginController(PasskeyService service, SessionLogin sessionLogin, LoginRateLimiter rateLimiter) {
+    public PasskeyLoginController(PasskeyService service, SessionLogin sessionLogin, LoginRateLimiter rateLimiter,
+            AuditService audit) {
         this.service = service;
         this.sessionLogin = sessionLogin;
         this.rateLimiter = rateLimiter;
+        this.audit = audit;
     }
 
     @PostMapping("/api/auth/passkey/login/start")
@@ -54,16 +62,24 @@ public class PasskeyLoginController {
             HttpServletResponse response) {
         String ip = request.getRemoteAddr();
         if (rateLimiter.isIpBlocked(ip)) {
+            audit.record(AuditEvent.of(AuditEventType.LOGIN_RATE_LIMITED).withResult(AuditResult.BLOCKED)
+                    .withIp(ip).withDetails(Map.of("method", SessionLogin.PASSKEY)));
             return tooManyAttempts();
         }
         Login result = body.credential() == null || !body.credential().isObject()
                 ? new Login.Failed("no credential")
                 : service.finishLogin(request.getSession(false), body.credential().toString());
         return switch (result) {
-            case Login.LoggedIn loggedIn -> ResponseEntity.ok(new LoginResponse(
-                    sessionLogin.login(request, response, loggedIn.userId(), SessionLogin.PASSKEY)));
+            case Login.LoggedIn loggedIn -> {
+                audit.record(AuditEvent.of(AuditEventType.LOGIN_SUCCESS).withUser(loggedIn.userId()).withIp(ip)
+                        .withDetails(Map.of("method", SessionLogin.PASSKEY)));
+                yield ResponseEntity.ok(new LoginResponse(
+                        sessionLogin.login(request, response, loggedIn.userId(), SessionLogin.PASSKEY)));
+            }
             case Login.Failed failed -> {
                 rateLimiter.recordIpFailure(ip);
+                audit.record(AuditEvent.of(AuditEventType.LOGIN_FAILURE).withResult(AuditResult.FAILURE).withIp(ip)
+                        .withDetails(Map.of("method", SessionLogin.PASSKEY, "reason", "bad_passkey")));
                 yield ApiProblems.problem(HttpStatus.UNAUTHORIZED, "passkey_failed", PASSKEY_FAILED);
             }
         };

@@ -4,9 +4,13 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import lk.agentpass.agents.AgentRepository;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.User;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.ClientRepository;
@@ -28,12 +32,14 @@ public class AdminClientService {
     private static final int SECRET_BYTES = 32;
 
     private final ClientRepository clients;
+    private final AuditService audit;
     private final AgentRepository agents;
     private final SecureRandom random = new SecureRandom();
 
-    public AdminClientService(ClientRepository clients, AgentRepository agents) {
+    public AdminClientService(ClientRepository clients, AgentRepository agents, AuditService audit) {
         this.clients = clients;
         this.agents = agents;
+        this.audit = audit;
     }
 
     @Transactional(readOnly = true)
@@ -73,7 +79,8 @@ public class AdminClientService {
         client.changeRequirePkce(requirePkce);
         Client saved = clients.saveAndFlush(client);
         LOG.info("Admin {} created client {}", admin.getId(), id);
-        // TODO(audit, week 5): admin.client_created
+        audit.record(AuditEvent.of(AuditEventType.ADMIN_CLIENT_CREATED).withUser(admin.getId()).withClient(id)
+                .withDetails(Map.of("admin_id", admin.getId().toString())));
         return new Created(ClientView.of(saved, false), secret);
     }
 
@@ -84,7 +91,8 @@ public class AdminClientService {
         client.ifPresent(found -> {
             found.update(name.strip(), redirectUris, scopes, grantTypes, requirePkce);
             LOG.info("Admin {} updated client {}", admin.getId(), id);
-            // TODO(audit, week 5): admin.client_updated
+            audit.record(AuditEvent.of(AuditEventType.ADMIN_CLIENT_UPDATED).withUser(admin.getId()).withClient(id)
+                    .withDetails(Map.of("admin_id", admin.getId().toString())));
         });
         return client.map(found -> ClientView.of(found, false));
     }
@@ -96,7 +104,8 @@ public class AdminClientService {
             String secret = newSecret();
             client.replaceSecretHash(ClientSecrets.hash(secret));
             LOG.info("Admin {} rotated the secret of client {}", admin.getId(), id);
-            // TODO(audit, week 5): admin.client_secret_rotated
+            audit.record(AuditEvent.of(AuditEventType.ADMIN_CLIENT_SECRET_ROTATED).withUser(admin.getId())
+                    .withClient(id).withDetails(Map.of("admin_id", admin.getId().toString())));
             return new Created(ClientView.of(client, false), secret);
         });
     }
@@ -109,7 +118,8 @@ public class AdminClientService {
         }
         clients.deleteById(id);
         LOG.info("Admin {} deleted client {}", admin.getId(), id);
-        // TODO(audit, week 5): admin.client_deleted
+        audit.record(AuditEvent.of(AuditEventType.ADMIN_CLIENT_DELETED).withUser(admin.getId()).withClient(id)
+                .withDetails(Map.of("admin_id", admin.getId().toString())));
         return true;
     }
 

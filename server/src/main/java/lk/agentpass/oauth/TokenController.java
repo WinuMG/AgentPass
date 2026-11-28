@@ -8,11 +8,16 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import lk.agentpass.agents.Agent;
 import lk.agentpass.agents.AgentAccess;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.delegation.TokenExchangeHandler;
@@ -56,6 +61,7 @@ public class TokenController {
     private static final Pattern CODE_VERIFIER = Pattern.compile("[A-Za-z0-9._~-]{43,128}");
 
     private final ClientAuthenticator clientAuthenticator;
+    private final AuditService audit;
     private final AuthorizationCodeStore codes;
     private final TokenService tokens;
     private final RefreshTokenService refreshTokens;
@@ -65,7 +71,7 @@ public class TokenController {
 
     public TokenController(ClientAuthenticator clientAuthenticator, AuthorizationCodeStore codes,
             TokenService tokens, RefreshTokenService refreshTokens, UserRepository users, AgentAccess agents,
-            TokenExchangeHandler tokenExchange) {
+            TokenExchangeHandler tokenExchange, AuditService audit) {
         this.clientAuthenticator = clientAuthenticator;
         this.codes = codes;
         this.tokens = tokens;
@@ -73,6 +79,7 @@ public class TokenController {
         this.users = users;
         this.agents = agents;
         this.tokenExchange = tokenExchange;
+        this.audit = audit;
     }
 
     @PostMapping(path = "/token", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
@@ -155,7 +162,17 @@ public class TokenController {
                     grant.authTime());
             refreshToken = issued.token();
         }
+        issued(client, grant.userId(), grant.scopes(), GrantTypes.AUTHORIZATION_CODE);
         return ok(token, idToken, refreshToken);
+    }
+
+    /** Writes {@code token.issued}; an agent's tokens also carry the agent, so its trail is complete. */
+    private void issued(Client client, UUID userId, List<String> scopes, String grantType) {
+        audit.record(AuditEvent.of(AuditEventType.TOKEN_ISSUED)
+                .withUser(userId)
+                .withAgent(agents.agentOf(client.getId()).map(Agent::getId).orElse(null), client.getId())
+                .withScopes(scopes)
+                .withDetails(Map.of("grant_type", grantType)));
     }
 
     /**
@@ -188,6 +205,7 @@ public class TokenController {
                 AccessToken token = tokens.issueAccessToken(row.getUserId().toString(), client.getId(),
                         rotated.accessTokenScopes(), row.getAuthTime());
                 // No ID token on refresh (OIDC Core 12.2 says "MAY"); the app got one at login.
+                issued(client, row.getUserId(), rotated.accessTokenScopes(), GrantTypes.REFRESH_TOKEN);
                 yield ok(token, null, rotated.newToken());
             }
         };
@@ -220,6 +238,7 @@ public class TokenController {
         }
         // sub = the program itself; no auth_time, no refresh token (RFC 6749, Section 4.4.3), no ID token.
         AccessToken token = tokens.issueAccessToken(client.getId(), client.getId(), granted, null);
+        issued(client, null, granted, GrantTypes.CLIENT_CREDENTIALS);
         return ok(token, null, null);
     }
 

@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.config.MasterKey;
@@ -47,7 +48,8 @@ class RefreshTokenServiceTest {
     void setUp() {
         when(rows.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(users.existsByIdAndDisabledFalse(USER)).thenReturn(true);
-        service = new RefreshTokenService(rows, users, Clock.fixed(NOW, ZoneOffset.UTC), properties());
+        service = new RefreshTokenService(rows, users, Clock.fixed(NOW, ZoneOffset.UTC), properties(),
+                mock(AuditService.class));
     }
 
     @Test

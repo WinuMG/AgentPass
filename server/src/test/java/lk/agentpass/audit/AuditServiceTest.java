@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -18,11 +19,12 @@ import tools.jackson.databind.json.JsonMapper;
 class AuditServiceTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final AuditService audit = new AuditService(jdbc, JsonMapper.builder().build());
+    private final AuditService audit = new AuditService(jdbc, JsonMapper.builder().build(),
+            mock(PlatformTransactionManager.class));
 
     @Test
     void aDetailKeyTheEventDoesNotAllowIsRefusedAndNothingIsWritten() {
-        AuditEvent event = AuditEvent.of(AuditType.AGENT_REGISTERED)
+        AuditEvent event = AuditEvent.of(AuditEventType.AGENT_REGISTERED)
                 .withDetails(Map.of("name", "MediBot", "client_secret", "s3cret"));
 
         assertThatThrownBy(() -> audit.record(event)).isInstanceOf(IllegalArgumentException.class)

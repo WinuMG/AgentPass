@@ -7,9 +7,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditService;
+import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.SessionUser;
 import lk.agentpass.authn.User;
-import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.passkey.PasskeyService.Registration;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.web.ApiProblems;
@@ -41,6 +44,7 @@ public class PasskeyRegistrationController {
     static final String REGISTRATION_FAILED = "The passkey could not be added. Please try again.";
 
     private final PasskeyService service;
+    private final AuditService audit;
     private final PasskeyRepository passkeys;
     private final AccountStatus accounts;
     private final Clock clock;
@@ -48,7 +52,8 @@ public class PasskeyRegistrationController {
     private final int maxPasskeys;
 
     public PasskeyRegistrationController(PasskeyService service, PasskeyRepository passkeys, AccountStatus accounts,
-            Clock clock, AgentPassProperties properties) {
+            Clock clock, AgentPassProperties properties, AuditService audit) {
+        this.audit = audit;
         this.service = service;
         this.passkeys = passkeys;
         this.accounts = accounts;
@@ -128,7 +133,8 @@ public class PasskeyRegistrationController {
                     "This is your only way to log in, so it cannot be removed");
         }
         passkeys.delete(passkey.get());
-        // TODO(audit, week 5): passkey.deleted
+        audit.record(AuditEvent.of(AuditEventType.PASSKEY_DELETED).withUser(user.get().getId())
+                .withDetails(Map.of("name", passkey.get().getName())));
         return ResponseEntity.noContent().build();
     }
 

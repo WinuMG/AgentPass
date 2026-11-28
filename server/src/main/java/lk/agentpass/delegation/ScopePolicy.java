@@ -30,6 +30,11 @@ public final class ScopePolicy {
         return result;
     }
 
+    /** The first scope asked for that {@code allowed} does not hold, in the order asked. */
+    public static Optional<String> firstMissing(Collection<String> requested, Collection<String> allowed) {
+        return requested.stream().filter(scope -> !allowed.contains(scope)).findFirst();
+    }
+
     /** The first risky scope asked for, in the order asked: those are approved one action at a time (CIBA). */
     public static Optional<String> riskyAsked(Collection<String> requested, Collection<String> risky) {
         return requested.stream().filter(risky::contains).findFirst();
