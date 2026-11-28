@@ -15,3 +15,19 @@
 - Learned: refresh tokens are vouchers. Rotation plus reuse detection turns a stolen token into a cancelled family, and the refusal must be a return value: a thrown exception would roll back the revocation.
 - Hard: a JWT cannot be cancelled by itself. `/revoke` puts its `jti` on a Redis deny-list until it would expire; access tokens issued before a refresh family was revoked still live up to 15 minutes.
 - Hard: details that only real tests catch: `CHAR(64)` versus `varchar` in schema validation, scope order lost in a `Set`, and an empty request body answered in Spring's format instead of OAuth's.
+
+## Week 3 (23–29 Nov 2026): two-step login, the Admin API and the console
+
+- Learned: a second factor is only as strong as its weakest path. Codes are rate limited, a used code is remembered so it cannot be replayed, and the Admin API asks for a passkey or password + code (`strong_login_required`), never a password alone.
+- Learned: admin changes must reach logins that already exist. Disabling an account ends its sessions, revokes its refresh tokens and makes `/userinfo` and `/introspect` refuse its tokens; removing a scope from an app counts at the next refresh.
+- Learned: a secret is shown once and then only its hash exists. The console keeps it in page memory, never in the URL, storage or history.
+- Hard: the OpenID conformance suite needs HTTPS and a client without PKCE. A Caddy TLS proxy gave it HTTPS; a per-app "Require PKCE" switch (confidential apps only, and then `openid` + `nonce` are required) kept every other app safe.
+- Hard: accessible forms are many small details: focus on the first wrong field, errors tied to their fields, and focus back on the right button after a dialog closes.
+
+## Week 4 (30 Nov–6 Dec 2026): AI agents act for people
+
+- Learned: an agent is a client with an owner, an end date and risky scopes. Its delegated token says both who (`sub`) and who acts (`act`), and holds only consent ∩ agent allowed ∩ asked; a risky scope always goes to CIBA.
+- Learned: refuse, never trim. Quietly narrowing a request for a scope the user did not allow hides bugs and probing; a refusal with a clear `invalid_scope` and a red audit row shows both.
+- Learned: a JWT can be stopped early if it names its consent (`cid`): introspection checks a Redis mark first and the database decides, so losing Redis data never brings a revoked consent back.
+- Hard: the Redis mark must be set only after the database commits (`afterCommit`); otherwise a rolled-back revocation would still stop tokens, or a committed one might not.
+- Hard: Token Exchange has many ways to be wrong (an actor token of another agent, a subject token given to another client, an already delegated token). Each needed its own test and its own reason in the log.

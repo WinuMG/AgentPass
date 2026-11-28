@@ -4,7 +4,7 @@
 |---|---|---|
 | Spoofing | An attacker pretends to be a user or an agent | Passkeys, TOTP, client authentication, PKCE |
 | Tampering | Someone edits a token to add `payments:write` | Signed JWTs; verify signature; reject `alg: none`; pin allowed algorithms |
-| Repudiation | "The agent did it, not me!" | Append-only audit log with user, agent, time and IP (DB trigger blocks UPDATE/DELETE) |
+| Repudiation | "The agent did it, not me!" | Append-only audit log with user, agent, time and IP (DB trigger blocks UPDATE/DELETE/TRUNCATE); refusals are written in their own transaction so a rollback cannot hide them |
 | Information disclosure | Tokens leak through logs or URLs | Never log tokens; short expiry; HTTPS; hash or encrypt secrets at rest |
 | Denial of service | Flooding `/token` | Rate limiting in Redis; request timeouts; size limits |
 | Elevation of privilege | An agent asks for more than allowed | Scope intersection rule; audience binding; CIBA for risky scopes |
@@ -16,11 +16,17 @@
 - [x] A `redirect_uri` that is not an exact match is rejected (`AuthorizeRequestValidatorTest`)
 - [x] A token with `alg: none` or a changed payload is rejected (`AccessTokenVerifierTest`)
 - [x] A reused refresh token revokes the whole family (`RefreshTokenTest`)
-- [ ] An agent asking for scopes the user did not consent to is rejected
+- [x] An agent asking for scopes the user did not consent to is rejected, not trimmed, and logged as denied
+  (`TokenExchangeTest.anAgentAskingForAScopeKasunDidNotAllowIsRefusedNotTrimmed`)
 - [x] A token for one audience is rejected by a different resource server (`AccessTokenVerifierTest`)
 - [x] Too many login attempts are rate limited (`LoginTest`)
 - [x] A revoked access token is refused by `/userinfo` and reported inactive by `/introspect`
   (`RevocationAndIntrospectionTest`)
+- [x] The audit log cannot be changed or emptied, and never holds a token, secret or code
+  (`AuditTrailTest.theLogCannotBeChangedOrEmptied`, `AuditTrailTest.theWholeStoryIsInTheLogAndNoSecretEverIs`)
 
 Known gap: revoking a refresh token family (through `/revoke` or reuse detection) does not deny-list the access
 tokens already issued from it, because their `jti` is not recorded. They stay valid for at most 15 minutes.
+
+Known gap: the audit log records the address of the connection. Behind a reverse proxy that is the proxy's address
+until `X-Forwarded-For` is trusted from that proxy only (planned with the deployment work).
