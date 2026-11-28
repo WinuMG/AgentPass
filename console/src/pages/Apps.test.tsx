@@ -32,6 +32,18 @@ describe('Apps page', () => {
     expect(within(rowOf('Browser app')).getByText('public')).toBeInTheDocument()
   })
 
+  it("shows an AI agent's client without Edit or Delete", async () => {
+    fakeServer(() => jsonResponse(200, [app({ id: 'agent-medibot-x7k2', name: 'MediBot', agent: true })]))
+    renderApp('/apps')
+
+    await screen.findByRole('rowheader', { name: 'MediBot' })
+    const row = rowOf('MediBot')
+    expect(within(row).getByText('AI agent')).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: /Delete/ })).not.toBeInTheDocument()
+    expect(within(row).queryByRole('link', { name: /Edit/ })).not.toBeInTheDocument()
+    expect(within(row).getByRole('link', { name: 'Agents page' })).toHaveAttribute('href', '/agents')
+  })
+
   it('says when there are no apps yet', async () => {
     fakeServer(() => jsonResponse(200, []))
     renderApp('/apps')

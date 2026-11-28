@@ -5,12 +5,15 @@ import static lk.agentpass.oauth.OAuthResponses.error;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Clock;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import lk.agentpass.agents.Agent;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
@@ -56,14 +59,19 @@ public class TokenController {
     private final TokenService tokens;
     private final RefreshTokenService refreshTokens;
     private final UserRepository users;
+    private final AgentAccess agents;
+    private final Clock clock;
 
     public TokenController(ClientAuthenticator clientAuthenticator, AuthorizationCodeStore codes,
-            TokenService tokens, RefreshTokenService refreshTokens, UserRepository users) {
+            TokenService tokens, RefreshTokenService refreshTokens, UserRepository users, AgentAccess agents,
+            Clock clock) {
         this.clientAuthenticator = clientAuthenticator;
         this.codes = codes;
         this.tokens = tokens;
         this.refreshTokens = refreshTokens;
         this.users = users;
+        this.agents = agents;
+        this.clock = clock;
     }
 
     @PostMapping(path = "/token", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
@@ -124,6 +132,10 @@ public class TokenController {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
         }
         AuthorizationCode grant = saved.get();
+        // An agent code is good only while the user's consent lasts (its end is stored with the code).
+        if (grant.notAfter() != null && !grant.notAfter().isAfter(clock.instant())) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
+        }
 
         // The user may have been deleted or disabled in the seconds since the code was issued.
         Optional<User> user = users.findById(grant.userId()).filter(found -> !found.isDisabled());
@@ -186,14 +198,19 @@ public class TokenController {
                     "Only confidential clients may use client_credentials");
         }
         Set<String> requested = scopes(form);
+        // An agent acting as itself never gets its risky scopes: each risky action needs the user's own approval
+        // (CIBA), and a token for the agent alone would skip it.
+        List<String> risky = agents.agentOf(client.getId()).map(Agent::getRiskyScopes).orElse(List.of());
         List<String> granted;
         if (requested.isEmpty()) {
             // No scope asked for: everything the client is allowed, except the scopes that mean "a person".
             granted = client.getAllowedScopes().stream()
-                    .filter(scope -> !ScopeDescriptions.USER_ONLY.contains(scope)).toList();
+                    .filter(scope -> !ScopeDescriptions.USER_ONLY.contains(scope))
+                    .filter(scope -> !risky.contains(scope)).toList();
         } else {
             boolean allowed = client.getAllowedScopes().containsAll(requested)
-                    && requested.stream().noneMatch(ScopeDescriptions.USER_ONLY::contains);
+                    && requested.stream().noneMatch(ScopeDescriptions.USER_ONLY::contains)
+                    && requested.stream().noneMatch(risky::contains);
             if (!allowed) {
                 return error(HttpStatus.BAD_REQUEST, "invalid_scope", "The requested scope is not allowed");
             }

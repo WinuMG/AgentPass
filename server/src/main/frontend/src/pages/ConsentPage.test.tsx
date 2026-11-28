@@ -6,12 +6,26 @@ import { giveCsrfCookie, jsonResponse, mockFetch, renderApp } from '../test/help
 vi.mock('../navigation.ts', () => ({ goToServerPage: vi.fn() }))
 
 const CONSENT = {
+  kind: 'app',
   requestId: 'req-1',
   clientName: 'Test App',
   scopes: [
     { name: 'openid', description: 'Confirm who you are' },
     { name: 'email', description: 'See your email address' },
   ],
+}
+
+const AGENT_CONSENT = {
+  kind: 'agent',
+  requestId: 'req-2',
+  agentName: 'MediBot',
+  ownerEmail: 'owner@example.com',
+  scopes: [
+    { name: 'openid', description: 'Confirm who you are' },
+    { name: 'doctors:read', description: 'See the list of doctors' },
+  ],
+  riskyScopes: [{ name: 'payments:write', description: 'Make payments for you' }],
+  durations: ['1h', '1d', '7d'],
 }
 
 describe('ConsentPage', () => {
@@ -90,6 +104,72 @@ describe('ConsentPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Another sign-in was started')
     expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled()
     expect(goToServerPage).not.toHaveBeenCalled()
+  })
+
+  it('shows the agent version: agent, owner, scopes, risky actions and how long', async () => {
+    mockFetch(jsonResponse(200, AGENT_CONSENT))
+
+    renderApp('/consent')
+
+    expect(await screen.findByRole('heading', { name: 'Allow MediBot to act for you?' })).toBeInTheDocument()
+    expect(screen.getByText('owner@example.com')).toBeInTheDocument()
+    expect(screen.getByText('See the list of doctors')).toBeInTheDocument()
+    const risky = screen.getByRole('region', { name: /will ask you each time/ })
+    expect(risky).toHaveTextContent('Make payments for you')
+    const durations = screen.getByRole('group', { name: 'For how long?' })
+    expect(durations).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '1 hour' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: '1 day' })).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: '7 days' })).not.toBeChecked()
+  })
+
+  it('sends the chosen duration with Allow', async () => {
+    giveCsrfCookie()
+    const fetchMock = mockFetch(
+      jsonResponse(200, AGENT_CONSENT),
+      jsonResponse(200, { redirect: 'http://localhost:3000/callback?code=abc&state=xyz' }),
+    )
+    const { user } = renderApp('/consent')
+
+    await user.click(await screen.findByRole('radio', { name: '1 day' }))
+    await user.click(screen.getByRole('button', { name: 'Allow' }))
+
+    await waitFor(() => expect(goToServerPage).toHaveBeenCalledWith('http://localhost:3000/callback?code=abc&state=xyz'))
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toEqual({
+      requestId: 'req-2',
+      decision: 'allow',
+      duration: '1d',
+    })
+  })
+
+  it('sends Deny for an agent without a duration', async () => {
+    giveCsrfCookie()
+    const fetchMock = mockFetch(
+      jsonResponse(200, AGENT_CONSENT),
+      jsonResponse(200, { redirect: 'http://localhost:3000/callback?error=access_denied' }),
+    )
+    const { user } = renderApp('/consent')
+
+    await user.click(await screen.findByRole('button', { name: 'Deny' }))
+
+    await waitFor(() => expect(goToServerPage).toHaveBeenCalled())
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toEqual({ requestId: 'req-2', decision: 'deny' })
+  })
+
+  it('has no risky box when the agent has no risky actions, and the app version has no durations', async () => {
+    mockFetch(jsonResponse(200, { ...AGENT_CONSENT, riskyScopes: [] }))
+    renderApp('/consent')
+
+    await screen.findByRole('heading', { name: 'Allow MediBot to act for you?' })
+    expect(screen.queryByRole('region', { name: /will ask you each time/ })).not.toBeInTheDocument()
+  })
+
+  it('shows no duration choice for an app', async () => {
+    mockFetch(jsonResponse(200, CONSENT))
+    renderApp('/consent')
+
+    await screen.findByRole('heading', { name: 'Allow Test App?' })
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
   })
 
   it('sends people who are not logged in to the login page', async () => {

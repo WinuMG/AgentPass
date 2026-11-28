@@ -1,19 +1,28 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError, messageOf } from '../api/client.ts'
-import { deleteClient, type ClientView } from '../api/clients.ts'
 
-interface DeleteAppDialogProps {
-  app: ClientView
+interface ConfirmDeleteDialogProps {
+  /** For example "Delete Demo app?". */
+  title: string
+  /** What happens, in plain words. */
+  children: ReactNode
+  /** What the admin must type to unlock the button (the client id). */
+  confirmText: string
+  /** For example "Delete app". */
+  buttonLabel: string
+  /** Does the delete; throws an ApiError when the server refuses. */
+  onConfirm: () => Promise<void>
   onClose: () => void
   /** "gone": someone else deleted it first (404). */
   onDeleted: (outcome: 'deleted' | 'gone') => void
 }
 
 /**
- * "Are you sure?" for deleting an app. Deleting cannot be undone, so the admin types the client id to unlock the
- * button. A native modal dialog: focus stays inside, Escape cancels.
+ * "Are you sure?" for something that cannot be undone. The admin types the id to unlock the button. A native modal
+ * dialog: focus stays inside, Escape cancels (not while deleting).
  */
-export function DeleteAppDialog({ app, onClose, onDeleted }: DeleteAppDialogProps) {
+export function ConfirmDeleteDialog(props: ConfirmDeleteDialogProps) {
+  const { title, children, confirmText, buttonLabel, onConfirm, onClose, onDeleted } = props
   const ids = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const [typed, setTyped] = useState('')
@@ -27,13 +36,13 @@ export function DeleteAppDialog({ app, onClose, onDeleted }: DeleteAppDialogProp
   }, [])
 
   async function remove() {
-    if (busy || typed !== app.id) {
+    if (busy || typed !== confirmText) {
       return
     }
     setBusy(true)
     setError(null)
     try {
-      await deleteClient(app.id)
+      await onConfirm()
       onDeleted('deleted')
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 404) {
@@ -58,16 +67,11 @@ export function DeleteAppDialog({ app, onClose, onDeleted }: DeleteAppDialogProp
         }
       }}
     >
-      <h2 id={`${ids}-title`}>Delete {app.name}?</h2>
-      <div id={`${ids}-text`}>
-        <p>
-          The app <code>{app.id}</code> stops working at once. Its refresh tokens and the consents users gave it are
-          deleted, so its users must log in again. This cannot be undone.
-        </p>
-      </div>
+      <h2 id={`${ids}-title`}>{title}</h2>
+      <div id={`${ids}-text`}>{children}</div>
       <div className="field">
         <label htmlFor={`${ids}-confirm`}>
-          Type <code>{app.id}</code> to confirm
+          Type <code>{confirmText}</code> to confirm
         </label>
         <input
           id={`${ids}-confirm`}
@@ -86,10 +90,10 @@ export function DeleteAppDialog({ app, onClose, onDeleted }: DeleteAppDialogProp
         <button
           type="button"
           className="button danger"
-          disabled={busy || typed !== app.id}
+          disabled={busy || typed !== confirmText}
           onClick={() => void remove()}
         >
-          {busy ? 'Deleting…' : 'Delete app'}
+          {busy ? 'Deleting…' : buttonLabel}
         </button>
         <button type="button" className="button" disabled={busy} onClick={() => dialog.current?.close()}>
           Cancel

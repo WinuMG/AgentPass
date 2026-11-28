@@ -21,8 +21,10 @@ public final class ClientRules {
     static final Pattern CLIENT_ID = Pattern.compile("[a-z0-9][a-z0-9-]{2,99}");
     /** Ids that are paths of the Admin API ({@code GET /admin/api/clients/options}), so no app may have them. */
     static final Set<String> RESERVED_IDS = Set.of("options");
+    /** Client ids of AI agents start with this; apps may not, so an app can never pass for an agent. */
+    public static final String AGENT_ID_PREFIX = "agent-";
     static final int MAX_NAME_LENGTH = 200;
-    static final int MAX_REDIRECT_URIS = 10;
+    public static final int MAX_REDIRECT_URIS = 10;
 
     private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
 
@@ -83,8 +85,8 @@ public final class ClientRules {
         return errors;
     }
 
-    /** Why this redirect URI is not acceptable, or {@code null}. */
-    static String redirectUriProblem(String value) {
+    /** Why this redirect URI is not acceptable, or {@code null}. Also used for agents. */
+    public static String redirectUriProblem(String value) {
         if (value == null || value.isBlank() || value.contains("*")) {
             return "Must be one exact URL (no wildcards)";
         }

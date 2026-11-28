@@ -15,6 +15,8 @@ import java.util.UUID;
  *                      the app has "Require PKCE" off and sent none (then {@code nonce} is set)
  * @param nonce         OIDC nonce for the ID token, or {@code null}
  * @param authTime      when the user logged in; becomes {@code auth_time} in the ID token
+ * @param notAfter      the latest moment its access token may expire: the end of an agent consent; {@code null}
+ *                      for apps (the normal lifetime)
  */
 public record AuthorizationCode(
         String clientId,
@@ -23,14 +25,20 @@ public record AuthorizationCode(
         String redirectUri,
         String codeChallenge,
         String nonce,
-        Instant authTime) {
+        Instant authTime,
+        Instant notAfter) {
 
     public AuthorizationCode {
         scopes = List.copyOf(scopes);
     }
 
     static AuthorizationCode of(AuthorizationRequest request, UUID userId, Instant authTime) {
+        return of(request, userId, authTime, null);
+    }
+
+    /** A code for an agent: {@code notAfter} is the end of the user's consent. */
+    static AuthorizationCode of(AuthorizationRequest request, UUID userId, Instant authTime, Instant notAfter) {
         return new AuthorizationCode(request.clientId(), userId, request.scopes(), request.redirectUri(),
-                request.codeChallenge(), request.nonce(), authTime);
+                request.codeChallenge(), request.nonce(), authTime, notAfter);
     }
 }

@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
 import lk.agentpass.oauth.ClientAuthentication.Failed;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,7 +22,7 @@ class ClientAuthenticatorTest {
     private static final String SECRET = "test-secret";
 
     private final ClientRepository clients = mock(ClientRepository.class);
-    private final ClientAuthenticator authenticator = new ClientAuthenticator(clients);
+    private final ClientAuthenticator authenticator = new ClientAuthenticator(clients, mock(AgentAccess.class));
 
     @BeforeEach
     void registerClients() {

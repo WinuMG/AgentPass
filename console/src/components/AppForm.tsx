@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ApiError, messageOf } from '../api/client.ts'
 import type { AppType, ClientView, NewApp, Options } from '../api/clients.ts'
+import { problemToFields, redirectLines, type FieldErrors as FormErrors } from '../lib/forms.ts'
 import { Alert } from './Alert.tsx'
 
 // The server's limits (lk.agentpass.admin.ClientRules). The server is still the only judge.
@@ -12,7 +12,7 @@ const CLIENT_CREDENTIALS = 'client_credentials'
 /** The fields, in the order they appear: the first one with an error gets the focus. */
 const FIELDS = ['id', 'name', 'type', 'redirectUris', 'allowedScopes', 'grantTypes', 'requirePkce'] as const
 type Field = (typeof FIELDS)[number]
-type FieldErrors = Partial<Record<Field, string[]>>
+type FieldErrors = FormErrors<Field>
 
 interface AppFormProps {
   mode: 'create' | 'edit'
@@ -85,7 +85,7 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
     try {
       await onSubmit(app)
     } catch (error) {
-      const mapped = problemToFields(error, lines)
+      const mapped = problemToFields(error, FIELDS, lines, { client_exists: 'id' })
       setErrors(mapped.fields)
       setFormError(mapped.message)
       setFocusRequest((count) => count + 1)
@@ -312,20 +312,6 @@ function toggle(values: string[], value: string, on: boolean): string[] {
   return on ? [...values.filter((item) => item !== value), value] : values.filter((item) => item !== value)
 }
 
-/** The non-empty lines, trimmed, and the textarea line number each came from (for "Line 3: …"). */
-function redirectLines(text: string): { values: string[]; lines: number[] } {
-  const values: string[] = []
-  const lines: number[] = []
-  text.split(/\r?\n/).forEach((line, index) => {
-    const value = line.trim()
-    if (value) {
-      values.push(value)
-      lines.push(index + 1)
-    }
-  })
-  return { values, lines }
-}
-
 /** A client id from the name, with a random ending so two apps called the same never clash. */
 function generatedId(name: string): string {
   const slug = name
@@ -337,35 +323,4 @@ function generatedId(name: string): string {
     byte.toString(16).padStart(2, '0'),
   ).join('')
   return `${slug || 'app'}-${random}`
-}
-
-const REDIRECT_LINE = /^redirectUris\[(\d+)]$/
-
-/** Turns a refusal into messages next to fields; anything else becomes the one form message. */
-function problemToFields(error: unknown, lines: number[]): { fields: FieldErrors; message: string | null } {
-  if (!(error instanceof ApiError)) {
-    return { fields: {}, message: messageOf(error) }
-  }
-  if (error.code === 'client_exists') {
-    return { fields: { id: [error.message] }, message: null }
-  }
-  const fields: FieldErrors = {}
-  const unknown: string[] = []
-  const add = (field: Field, text: string) => {
-    fields[field] = [...(fields[field] ?? []), text]
-  }
-  for (const [key, text] of Object.entries(error.problem.errors ?? {})) {
-    const line = REDIRECT_LINE.exec(key)
-    if (line) {
-      add('redirectUris', `Line ${lines[Number(line[1])] ?? Number(line[1]) + 1}: ${text}`)
-    } else if ((FIELDS as readonly string[]).includes(key)) {
-      add(key as Field, text)
-    } else {
-      unknown.push(text)
-    }
-  }
-  if (Object.keys(fields).length === 0) {
-    return { fields, message: unknown.length > 0 ? unknown.join(' ') : error.message }
-  }
-  return { fields, message: unknown.length > 0 ? unknown.join(' ') : 'Some fields need a change.' }
 }

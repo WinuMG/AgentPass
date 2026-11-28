@@ -34,6 +34,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>{@code POST /admin/api/clients/{id}/secret}: a new secret; the old one stops working.</li>
  *   <li>{@code DELETE /admin/api/clients/{id}}: the app stops working; its refresh tokens and consents go too.</li>
  * </ul>
+ * An AI agent's client is listed ({@code "agent": true}) but changed only through {@link AdminAgentController}:
+ * PUT, rotate and DELETE here answer 409 {@code agent_client}.
  * Answers that carry a secret are {@code Cache-Control: no-store}, so no cache or proxy keeps a copy.
  */
 @RestController
@@ -72,6 +74,8 @@ public class AdminClientController {
             errors.put("id", "3 to 100 characters: lower-case letters, digits and '-', not starting with '-'");
         } else if (ClientRules.RESERVED_IDS.contains(body.id())) {
             errors.put("id", "This id is reserved; choose another");
+        } else if (body.id().startsWith(ClientRules.AGENT_ID_PREFIX)) {
+            errors.put("id", "Ids starting with \"" + ClientRules.AGENT_ID_PREFIX + "\" are for AI agents");
         }
         if (!errors.isEmpty()) {
             return ApiProblems.validation(errors);
@@ -95,6 +99,9 @@ public class AdminClientController {
         if (current == null) {
             return notFound();
         }
+        if (current.agent()) {
+            return agentClient();
+        }
         if (body.type() != null && !body.type().equals(current.type())) {
             return ApiProblems.validation(Map.of("type", "The type of an app cannot change; create a new app"));
         }
@@ -114,6 +121,9 @@ public class AdminClientController {
         if (current == null) {
             return notFound();
         }
+        if (current.agent()) {
+            return agentClient();
+        }
         if (!Client.TYPE_CONFIDENTIAL.equals(current.type())) {
             return ApiProblems.problem(HttpStatus.CONFLICT, "public_client", "A public app has no secret");
         }
@@ -125,6 +135,9 @@ public class AdminClientController {
 
     @DeleteMapping("/admin/api/clients/{id}")
     ResponseEntity<?> delete(@PathVariable String id, HttpServletRequest request) {
+        if (service.isAgentClient(id)) {
+            return agentClient();
+        }
         return service.delete(AdminGuard.currentAdmin(request), id)
                 ? ResponseEntity.noContent().build()
                 : notFound();
@@ -132,6 +145,11 @@ public class AdminClientController {
 
     private static ResponseEntity<?> notFound() {
         return ApiProblems.problem(HttpStatus.NOT_FOUND, "not_found", "No such app");
+    }
+
+    private static ResponseEntity<?> agentClient() {
+        return ApiProblems.problem(HttpStatus.CONFLICT, "agent_client",
+                "This is an AI agent's client. Manage it on the Agents page.");
     }
 
     private static ResponseEntity<?> exists() {

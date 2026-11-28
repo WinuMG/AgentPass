@@ -52,7 +52,7 @@ class RevocationAndIntrospectionTest {
     static final String API = "api-introspector";
 
     private static final String CALLBACK = "http://localhost:3000/callback";
-    private static final String SECRET = "secret";
+    static final String SECRET = "secret";
     private static final List<String> SCOPES = List.of("openid", "email", "doctors:read");
     private static final SecureRandom RANDOM = new SecureRandom();
 

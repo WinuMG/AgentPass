@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Optional;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.oauth.AuthorizeValidation.Reason;
 import lk.agentpass.oauth.AuthorizeValidation.RedirectError;
 import lk.agentpass.oauth.AuthorizeValidation.ShowError;
@@ -29,7 +30,8 @@ class AuthorizeRequestValidatorTest {
     static final String CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
     private final ClientRepository clients = mock(ClientRepository.class);
-    private final AuthorizeRequestValidator validator = new AuthorizeRequestValidator(clients);
+    private final AgentAccess agents = mock(AgentAccess.class);
+    private final AuthorizeRequestValidator validator = new AuthorizeRequestValidator(clients, agents);
 
     @BeforeEach
     void registerTestApp() {

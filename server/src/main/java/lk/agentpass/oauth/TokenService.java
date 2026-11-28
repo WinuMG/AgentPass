@@ -53,9 +53,10 @@ public class TokenService {
         this.idTokenTtl = properties.idTokenTtl();
     }
 
-    /** An access token for what the user allowed with this code. */
+    /** An access token for what the user allowed with this code; never longer than its agent consent. */
     public AccessToken issueAccessToken(AuthorizationCode code) {
-        return issueAccessToken(code.userId().toString(), code.clientId(), code.scopes(), code.authTime());
+        return issueAccessToken(code.userId().toString(), code.clientId(), code.scopes(), code.authTime(),
+                code.notAfter());
     }
 
     /**
@@ -65,7 +66,26 @@ public class TokenService {
      * @param authTime when the user logged in, or {@code null} when no person is involved
      */
     public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime) {
+        return issueAccessToken(subject, clientId, scopes, authTime, null);
+    }
+
+    /**
+     * @param notAfter the latest expiry allowed (the end of an agent consent), or {@code null} for the normal
+     *                 lifetime; must be in the future
+     */
+    public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime,
+            Instant notAfter) {
         Instant now = now();
+        Instant expiry = now.plus(accessTokenTtl);
+        if (notAfter != null) {
+            Instant limit = notAfter.truncatedTo(ChronoUnit.SECONDS);
+            if (!limit.isAfter(now)) {
+                throw new IllegalArgumentException("The permission behind this token has already ended");
+            }
+            if (limit.isBefore(expiry)) {
+                expiry = limit;
+            }
+        }
         String scope = String.join(" ", scopes);
         JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
                 .issuer(issuer)
@@ -74,12 +94,13 @@ public class TokenService {
                 .claim("client_id", clientId)
                 .claim("scope", scope)
                 .issueTime(Date.from(now))
-                .expirationTime(Date.from(now.plus(accessTokenTtl)))
+                .expirationTime(Date.from(expiry))
                 .jwtID(UUID.randomUUID().toString());
         if (authTime != null) {
             claims.claim("auth_time", authTime.getEpochSecond());
         }
-        return new AccessToken(sign(claims.build(), ACCESS_TOKEN_TYPE), accessTokenTtl.toSeconds(), scope);
+        return new AccessToken(sign(claims.build(), ACCESS_TOKEN_TYPE), expiry.getEpochSecond() - now.getEpochSecond(),
+                scope);
     }
 
     /**

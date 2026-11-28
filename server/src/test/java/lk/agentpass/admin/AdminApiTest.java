@@ -387,7 +387,7 @@ class AdminApiTest {
         String id = "rules-" + UUID.randomUUID().toString().substring(0, 8);
         List<String> cb = List.of("https://app.example.com/cb");
 
-        createClient(id, "confidential", cb, List.of("payments:write"), List.of("authorization_code"))
+        createClient(id, "confidential", cb, List.of("unknown:scope"), List.of("authorization_code"))
                 .andExpect(jsonPath("$.errors.allowedScopes").exists());
         createClient(id, "confidential", cb, List.of("openid"), List.of("password"))
                 .andExpect(jsonPath("$.errors.grantTypes").exists());

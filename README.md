@@ -159,6 +159,33 @@ tokens are revoked, and `/userinfo` and `/introspect` treat its access tokens as
   always checked, and a `code_verifier` for a code issued without one is refused (a downgrade). Turn it off only for
   clients that cannot send PKCE, such as the OpenID conformance suite; public apps can never turn it off.
 
+### AI agents
+
+An agent such as MediBot has its own identity (FR-10): an owner, the scopes it could ever have, which of those are
+**risky** (each such action is approved by the user, one at a time), and an end date. Admins register agents on the
+console's **Agents** page or with `POST /admin/api/agents`.
+
+- Every agent is also a confidential client (`agent-<name>-<4 letters>`), with grant types `authorization_code`
+  (PKCE always), `client_credentials`, Token Exchange and CIBA. The last two are stored but not offered by `/token` or
+  discovery until they are built. There is no `refresh_token`, so no token outlives a user's permission. The secret
+  is shown once.
+- The end date is required and at most one year away. Risky scopes must be allowed scopes, and `openid`, `profile`
+  and `email` are never risky (the database checks the first rule too).
+- A suspended, revoked or expired agent, or one whose owner's account is disabled, stops at once: client
+  authentication fails with the same answer as a wrong secret, `/authorize` answers `unauthorized_client`, and
+  `/introspect` and `/userinfo` treat its tokens as inactive. APIs that check JWTs themselves still accept a token
+  until it expires (15 minutes), so APIs that do sensitive things should call `/introspect`.
+- An agent acting as itself (`client_credentials`) never gets a risky scope or a scope that means a person.
+- An agent's client is listed on the Apps page but can only be changed on the Agents page; the Apps API answers
+  `409 agent_client`. App ids may not start with `agent-`.
+
+**Agent consent** (FR-11): when a user logs in through an agent, the consent page asks "Allow MediBot to act for
+you?" with the agent's owner, the scopes, the risky actions it will ask about each time (never allowed here), and a
+duration: 1 hour (default), 1 day or 7 days. The consent is saved in `consents` with that end date, and never later
+than the agent's own end date. A new consent replaces the open one. While a consent covers what is asked, the agent
+gets a code without the page. Tokens from a consent never outlive it. Registering, suspending, activating, deleting
+an agent, rotating its secret, and each Allow or Deny are written to `audit_events`.
+
 ## Build and test
 
 ```bash

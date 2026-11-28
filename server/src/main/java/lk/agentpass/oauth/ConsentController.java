@@ -4,9 +4,15 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.util.List;
 import java.util.Optional;
+import lk.agentpass.agents.Agent;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.SessionKeys;
+import lk.agentpass.consents.AgentConsentService;
+import lk.agentpass.consents.Consent;
+import lk.agentpass.consents.ConsentDuration;
 import lk.agentpass.web.ApiProblems;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,11 +28,14 @@ import org.springframework.web.util.WebUtils;
  * scopes or the return address.
  *
  * <ul>
- *   <li>{@code GET /api/consent}: 200 with the app and scopes; 401 {@code not_logged_in};
- *       404 {@code no_pending_request}</li>
- *   <li>{@code POST /api/consent} {@code {"requestId": "...", "decision": "allow" | "deny"}}: 200
- *       {@code {"redirect": "<url>"}}; 400 {@code invalid_decision}; 401; 404; 409 {@code consent_changed}</li>
+ *   <li>{@code GET /api/consent}: 200 with {@code kind} {@code "app"} (the app and scopes) or {@code "agent"} (FR-11:
+ *       the agent, its owner, the scopes, the risky actions that are asked one by one, and the duration choices);
+ *       401 {@code not_logged_in}; 404 {@code no_pending_request}; 409 {@code agent_unavailable}</li>
+ *   <li>{@code POST /api/consent} {@code {"requestId": "...", "decision": "allow" | "deny", "duration": "1h"}}: 200
+ *       {@code {"redirect": "<url>"}}; 400 {@code invalid_decision} or (agents) {@code invalid_duration}; 401; 404;
+ *       409 {@code consent_changed}</li>
  * </ul>
+ * An agent consent is saved in {@code consents} with an end date, never in {@code app_consents}.
  */
 @RestController
 public class ConsentController {
@@ -40,14 +49,19 @@ public class ConsentController {
     private final AuthorizationCodeStore codes;
     private final AuthorizeRedirects redirects;
     private final AccountStatus accounts;
+    private final AgentAccess agents;
+    private final AgentConsentService agentConsents;
 
     public ConsentController(ClientRepository clients, AppConsentStore consents, AuthorizationCodeStore codes,
-            AuthorizeRedirects redirects, AccountStatus accounts) {
+            AuthorizeRedirects redirects, AccountStatus accounts, AgentAccess agents,
+            AgentConsentService agentConsents) {
         this.accounts = accounts;
         this.clients = clients;
         this.consents = consents;
         this.codes = codes;
         this.redirects = redirects;
+        this.agents = agents;
+        this.agentConsents = agentConsents;
     }
 
     @GetMapping("/api/consent")
@@ -63,10 +77,19 @@ public class ConsentController {
         if (client.isEmpty()) {
             return noPendingRequest();
         }
-        List<ScopeView> scopes = pending.request().scopes().stream()
-                .map(scope -> new ScopeView(scope, ScopeDescriptions.describe(scope)))
-                .toList();
-        return ResponseEntity.ok(new ConsentView(pending.id(), client.get().getName(), scopes));
+        Optional<Agent> agent = agents.agentOf(client.get().getId());
+        if (agent.isPresent()) {
+            if (!agents.mayAct(agent.get())) {
+                return agentUnavailable();
+            }
+            // Offered again from the agent's current settings: an admin may have changed them since /authorize.
+            List<String> offered = AgentConsentService.offer(agent.get(), pending.request().scopes());
+            return ResponseEntity.ok(new AgentConsentView("agent", pending.id(), agent.get().getName(),
+                    agents.ownerEmail(agent.get()), views(offered), views(agent.get().getRiskyScopes()),
+                    ConsentDuration.choices()));
+        }
+        return ResponseEntity.ok(new ConsentView("app", pending.id(), client.get().getName(),
+                views(pending.request().scopes())));
     }
 
     @PostMapping("/api/consent")
@@ -82,6 +105,8 @@ public class ConsentController {
         }
 
         AuthorizationRequest authorization;
+        Optional<Agent> agent;
+        Optional<ConsentDuration> duration;
         // Take the pending request out under the session lock: two clicks can never use it twice.
         synchronized (WebUtils.getSessionMutex(session)) {
             if (!(session.getAttribute(SessionKeys.PENDING_AUTHORIZATION) instanceof PendingAuthorization pending)) {
@@ -90,18 +115,68 @@ public class ConsentController {
             if (!pending.id().equals(body.requestId())) {
                 return ApiProblems.problem(HttpStatus.CONFLICT, "consent_changed", CONSENT_CHANGED);
             }
+            agent = agents.agentOf(pending.request().clientId());
+            duration = ConsentDuration.of(body.duration());
+            // Checked before the request is used up, so the user can simply choose again.
+            if (allow && agent.isPresent() && duration.isEmpty()) {
+                return ApiProblems.problem(HttpStatus.BAD_REQUEST, "invalid_duration",
+                        "Choose how long: " + String.join(", ", ConsentDuration.choices()));
+            }
             session.removeAttribute(SessionKeys.PENDING_AUTHORIZATION);
             authorization = pending.request();
         }
 
+        SignedInUser signedIn = user.get();
         if (!allow) {
+            agent.ifPresent(found -> agentConsents.denied(signedIn.userId(), found, authorization.scopes(),
+                    request.getRemoteAddr()));
             return ResponseEntity.ok(new ConsentResult(redirects.error(authorization.redirectUri(),
                     "access_denied", "The user denied the request", authorization.state())));
         }
-        SignedInUser signedIn = user.get();
+        if (agent.isPresent()) {
+            return allowAgent(signedIn, agent.get(), duration.orElseThrow(), authorization, request.getRemoteAddr());
+        }
         consents.grant(signedIn.userId(), authorization.clientId(), authorization.scopes());
         String code = codes.issue(AuthorizationCode.of(authorization, signedIn.userId(), signedIn.authTime()));
         return ResponseEntity.ok(new ConsentResult(redirects.code(authorization, code)));
+    }
+
+    /**
+     * "Allow" for an agent: checked again against the agent as it is now (it may have been suspended, or its scopes
+     * changed, while the page was open), saved with an end date, and the code carries exactly what was allowed.
+     */
+    private ResponseEntity<?> allowAgent(SignedInUser signedIn, Agent agent, ConsentDuration duration,
+            AuthorizationRequest authorization, String ip) {
+        if (!agents.mayAct(agent)) {
+            return ResponseEntity.ok(new ConsentResult(redirects.error(authorization.redirectUri(),
+                    "unauthorized_client", "This agent may not act now", authorization.state())));
+        }
+        List<String> offered = AgentConsentService.offer(agent, authorization.scopes());
+        if (offered.isEmpty()) {
+            return ResponseEntity.ok(new ConsentResult(redirects.error(authorization.redirectUri(),
+                    "invalid_scope", "These actions are approved one at a time", authorization.state())));
+        }
+        Consent consent;
+        try {
+            consent = agentConsents.grant(signedIn.userId(), agent, offered, duration, ip);
+        } catch (DataIntegrityViolationException e) {
+            // The same user allowed the same agent at the same moment in another tab: use that consent.
+            consent = agentConsents.active(signedIn.userId(), agent.getId())
+                    .filter(saved -> saved.covers(offered))
+                    .orElse(null);
+            if (consent == null) {
+                return ApiProblems.problem(HttpStatus.CONFLICT, "consent_changed", CONSENT_CHANGED);
+            }
+        }
+        AuthorizationRequest granted = new AuthorizationRequest(authorization.clientId(), authorization.redirectUri(),
+                offered, authorization.state(), authorization.codeChallenge(), authorization.nonce());
+        String code = codes.issue(AuthorizationCode.of(granted, signedIn.userId(), signedIn.authTime(),
+                consent.getExpiresAt()));
+        return ResponseEntity.ok(new ConsentResult(redirects.code(granted, code)));
+    }
+
+    private static List<ScopeView> views(List<String> scopes) {
+        return scopes.stream().map(scope -> new ScopeView(scope, ScopeDescriptions.describe(scope))).toList();
     }
 
     /** The session's user, only while the account may still be used (not deleted, not disabled). */
@@ -117,16 +192,36 @@ public class ConsentController {
         return ApiProblems.problem(HttpStatus.NOT_FOUND, "no_pending_request", NO_PENDING_REQUEST);
     }
 
-    /** What the consent page shows. */
-    record ConsentView(String requestId, String clientName, List<ScopeView> scopes) {
+    private static ResponseEntity<?> agentUnavailable() {
+        return ApiProblems.problem(HttpStatus.CONFLICT, "agent_unavailable",
+                "This agent may not act right now. Go back to the agent and try again later.");
+    }
+
+    /** What the consent page shows for an app ({@code kind} is {@code "app"}). */
+    record ConsentView(String kind, String requestId, String clientName, List<ScopeView> scopes) {
+    }
+
+    /**
+     * What the consent page shows for an AI agent ({@code kind} is {@code "agent"}).
+     *
+     * @param scopes      what the user is asked to allow (never a risky scope)
+     * @param riskyScopes what the agent will ask about each time, never allowed here
+     * @param durations   the choices, shortest first: {@code 1h}, {@code 1d}, {@code 7d}
+     */
+    record AgentConsentView(String kind, String requestId, String agentName, String ownerEmail,
+            List<ScopeView> scopes, List<ScopeView> riskyScopes, List<String> durations) {
     }
 
     /** One scope with its plain-word description. */
     record ScopeView(String name, String description) {
     }
 
-    /** The user's answer. */
-    record ConsentDecision(String requestId, String decision) {
+    /**
+     * The user's answer.
+     *
+     * @param duration for an agent only: {@code 1h}, {@code 1d} or {@code 7d}
+     */
+    record ConsentDecision(String requestId, String decision, String duration) {
     }
 
     /** Where the browser goes next: back to the app. */

@@ -7,21 +7,48 @@ export interface ConsentScope {
   description: string
 }
 
-export interface ConsentRequest {
+/** An app asks to log the user in. */
+export interface AppConsent {
+  kind: 'app'
   /** Sent back with the answer, so it applies to the request shown on screen. */
   requestId: string
   clientName: string
   scopes: ConsentScope[]
 }
 
+/** An AI agent asks to act for the user, for a while (FR-11). */
+export interface AgentConsent {
+  kind: 'agent'
+  requestId: string
+  agentName: string
+  /** Who answers for the agent; null if that account is gone. */
+  ownerEmail: string | null
+  /** What the user is asked to allow. Never a risky action. */
+  scopes: ConsentScope[]
+  /** Actions the agent asks about every single time; they cannot be allowed here. */
+  riskyScopes: ConsentScope[]
+  /** Shortest first, e.g. ["1h", "1d", "7d"]. */
+  durations: string[]
+}
+
+export type ConsentRequest = AppConsent | AgentConsent
+
 export type ConsentDecision = 'allow' | 'deny'
 
-/** 401 not_logged_in; 404 no_pending_request. */
+/** 401 not_logged_in; 404 no_pending_request; 409 agent_unavailable. */
 export function getConsent(): Promise<ConsentRequest> {
   return apiGet('/api/consent')
 }
 
-/** 200 with the app URL to go to; 404 no_pending_request; 409 consent_changed. */
-export function decideConsent(requestId: string, decision: ConsentDecision): Promise<{ redirect: string }> {
-  return apiPost('/api/consent', { requestId, decision })
+/**
+ * 200 with the URL to go to; 400 invalid_duration (agents); 404 no_pending_request; 409 consent_changed.
+ *
+ * @param duration for an agent: one of the offered durations
+ */
+export function decideConsent(
+  requestId: string,
+  decision: ConsentDecision,
+  duration?: string,
+): Promise<{ redirect: string }> {
+  return apiPost('/api/consent', duration === undefined ? { requestId, decision } : { requestId, decision, duration })
 }
