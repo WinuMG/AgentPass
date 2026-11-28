@@ -1,5 +1,7 @@
 package lk.agentpass.agents;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -8,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lk.agentpass.admin.ClientRules;
 import lk.agentpass.authn.User;
@@ -20,6 +23,8 @@ import lk.agentpass.oauth.ScopeDescriptions;
 public final class AgentRules {
 
     static final int MAX_NAME_LENGTH = 100;
+    static final int MAX_RESOURCES = 5;
+    private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
     /** An agent's permission always ends, and never more than a year ahead: the owner must renew it. */
     static final Duration MAX_LIFETIME = Duration.ofDays(365);
 
@@ -29,16 +34,18 @@ public final class AgentRules {
     /**
      * A registration as the console sends it; ids and times are text so a bad value becomes a field error.
      *
-     * @param ownerUserId the owner's account id
-     * @param expiresAt   ISO-8601 instant, for example {@code 2027-01-31T18:29:59Z}
+     * @param ownerUserId      the owner's account id
+     * @param expiresAt        ISO-8601 instant, for example {@code 2027-01-31T18:29:59Z}
+     * @param allowedResources the APIs it may get delegated tokens for, e.g. {@code https://mcp.medibot.local}
      */
     public record Registration(String name, String ownerUserId, List<String> allowedScopes, List<String> riskyScopes,
-            List<String> redirectUris, String expiresAt) {
+            List<String> redirectUris, String expiresAt, List<String> allowedResources) {
 
         public Registration {
             allowedScopes = allowedScopes == null ? List.of() : List.copyOf(allowedScopes);
             riskyScopes = riskyScopes == null ? List.of() : List.copyOf(riskyScopes);
             redirectUris = redirectUris == null ? List.of() : List.copyOf(redirectUris);
+            allowedResources = allowedResources == null ? List.of() : List.copyOf(allowedResources);
         }
 
         Optional<UUID> owner() {
@@ -113,6 +120,21 @@ public final class AgentRules {
             }
         }
 
+        List<String> resources = registration.allowedResources();
+        if (resources.isEmpty()) {
+            errors.put("allowedResources", "At least one: the API the agent calls for users");
+        } else if (resources.size() > MAX_RESOURCES) {
+            errors.put("allowedResources", "At most " + MAX_RESOURCES);
+        } else if (new HashSet<>(resources).size() != resources.size()) {
+            errors.put("allowedResources", "No duplicates");
+        }
+        for (int i = 0; i < resources.size(); i++) {
+            String problem = resourceProblem(resources.get(i));
+            if (problem != null) {
+                errors.put("allowedResources[" + i + "]", problem);
+            }
+        }
+
         Optional<Instant> expiry = registration.expiry();
         if (expiry.isEmpty()) {
             errors.put("expiresAt", "Choose when the agent's permission ends");
@@ -122,5 +144,35 @@ public final class AgentRules {
             errors.put("expiresAt", "At most one year from now");
         }
         return errors;
+    }
+
+    /**
+     * Why this API resource (RFC 8707) is not acceptable, or {@code null}: one exact absolute URL on https (plain
+     * http only for this computer), without a #fragment, user name or wildcard.
+     */
+    static String resourceProblem(String value) {
+        if (value == null || value.isBlank() || value.contains("*")) {
+            return "Must be one exact URL (no wildcards)";
+        }
+        URI uri;
+        try {
+            uri = new URI(value);
+        } catch (URISyntaxException e) {
+            return "Not a valid URL";
+        }
+        if (!uri.isAbsolute() || uri.getHost() == null) {
+            return "Must be a full URL such as https://mcp.medibot.local";
+        }
+        if (uri.getRawFragment() != null) {
+            return "Must not contain a #fragment";
+        }
+        if (uri.getRawUserInfo() != null) {
+            return "Must not contain a user name or password";
+        }
+        boolean loopbackHttp = "http".equals(uri.getScheme()) && LOOPBACK.contains(uri.getHost());
+        if (!"https".equals(uri.getScheme()) && !loopbackHttp) {
+            return "Must use https (plain http only for localhost)";
+        }
+        return null;
     }
 }

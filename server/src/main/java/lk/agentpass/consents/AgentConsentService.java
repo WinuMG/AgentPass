@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lk.agentpass.agents.Agent;
 import lk.agentpass.audit.AuditEvent;
 import lk.agentpass.audit.AuditService;
@@ -22,11 +23,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class AgentConsentService {
 
     private final ConsentRepository consents;
+    private final ConsentRevocations revocations;
     private final AuditService audit;
     private final Clock clock;
 
-    public AgentConsentService(ConsentRepository consents, AuditService audit, Clock clock) {
+    public AgentConsentService(ConsentRepository consents, ConsentRevocations revocations, AuditService audit,
+            Clock clock) {
         this.consents = consents;
+        this.revocations = revocations;
         this.audit = audit;
         this.clock = clock;
     }
@@ -64,6 +68,9 @@ public class AgentConsentService {
         Instant now = clock.instant();
         Instant wanted = now.plus(duration.length());
         Instant expiresAt = wanted.isAfter(agent.getExpiresAt()) ? agent.getExpiresAt() : wanted;
+        // The consent it replaces stops its tokens at once, like a revocation.
+        revocations.closeAfterCommit(consents.findOpen(userId, agent.getId()).stream()
+                .collect(Collectors.toMap(Consent::getId, Consent::getExpiresAt)));
         consents.revokeOpen(userId, agent.getId(), now);
         Consent consent = consents.saveAndFlush(new Consent(userId, agent.getId(), scopes, expiresAt, now));
         audit.record(AuditEvent.of(AuditType.CONSENT_GRANTED)

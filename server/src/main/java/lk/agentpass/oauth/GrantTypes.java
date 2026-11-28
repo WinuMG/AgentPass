@@ -17,12 +17,16 @@ public final class GrantTypes {
     /** OpenID CIBA: the user approves one risky action on their own device. */
     public static final String CIBA = "urn:openid:params:grant-type:ciba";
 
-    public static final List<String> SUPPORTED = List.of(AUTHORIZATION_CODE, REFRESH_TOKEN, CLIENT_CREDENTIALS);
+    /** What {@code /token} implements, and what discovery publishes. CIBA joins when it is built. */
+    public static final List<String> SUPPORTED =
+            List.of(AUTHORIZATION_CODE, REFRESH_TOKEN, CLIENT_CREDENTIALS, TOKEN_EXCHANGE);
+
+    /** What an app (Apps page, ClientRules) may have: never the agent-only grants. */
+    public static final List<String> APP_GRANTS = List.of(AUTHORIZATION_CODE, REFRESH_TOKEN, CLIENT_CREDENTIALS);
 
     /**
-     * Stored on agents' clients only. Not in {@link #SUPPORTED} until {@code /token} implements them: until then
-     * discovery does not publish them, {@code /token} answers {@code unsupported_grant_type}, and the Apps page
-     * (ClientRules) never accepts them.
+     * Stored on agents' clients only; the Apps page never accepts them. CIBA is not in {@link #SUPPORTED} yet, so
+     * {@code /token} answers {@code unsupported_grant_type} for it.
      */
     public static final List<String> AGENT_ONLY = List.of(TOKEN_EXCHANGE, CIBA);
 

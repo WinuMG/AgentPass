@@ -72,8 +72,8 @@ public final class ClientRules {
 
         if (grantTypes.isEmpty()) {
             errors.put("grantTypes", "At least one grant type");
-        } else if (!GrantTypes.SUPPORTED.containsAll(grantTypes)) {
-            errors.put("grantTypes", "Allowed: " + String.join(", ", GrantTypes.SUPPORTED));
+        } else if (!GrantTypes.APP_GRANTS.containsAll(grantTypes)) {
+            errors.put("grantTypes", "Allowed: " + String.join(", ", GrantTypes.APP_GRANTS));
         } else if (grantTypes.contains(GrantTypes.AUTHORIZATION_CODE) && redirectUris.isEmpty()) {
             errors.put("redirectUris", "authorization_code needs at least one redirect URI");
         } else if (grantTypes.contains(GrantTypes.CLIENT_CREDENTIALS) && !confidential) {

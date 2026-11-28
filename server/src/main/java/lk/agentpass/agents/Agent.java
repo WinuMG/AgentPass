@@ -43,6 +43,11 @@ public class Agent {
     @Column(name = "risky_scopes", nullable = false)
     private String[] riskyScopes;
 
+    /** The APIs a delegated token may be addressed to ({@code aud}, Token Exchange). */
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(name = "allowed_resources", nullable = false)
+    private String[] allowedResources = new String[0];
+
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
@@ -89,6 +94,15 @@ public class Agent {
         status = next;
     }
 
+    void allowResources(List<String> resources) {
+        allowedResources = resources.toArray(String[]::new);
+    }
+
+    /** Whether a delegated token may be addressed to this API (exact match, no normalising). */
+    public boolean allowsResource(String resource) {
+        return List.of(allowedResources).contains(resource);
+    }
+
     public UUID getId() {
         return id;
     }
@@ -111,6 +125,10 @@ public class Agent {
 
     public List<String> getRiskyScopes() {
         return List.of(riskyScopes);
+    }
+
+    public List<String> getAllowedResources() {
+        return List.of(allowedResources);
     }
 
     public Instant getExpiresAt() {

@@ -166,9 +166,11 @@ An agent such as MediBot has its own identity (FR-10): an owner, the scopes it c
 console's **Agents** page or with `POST /admin/api/agents`.
 
 - Every agent is also a confidential client (`agent-<name>-<4 letters>`), with grant types `authorization_code`
-  (PKCE always), `client_credentials`, Token Exchange and CIBA. The last two are stored but not offered by `/token` or
-  discovery until they are built. There is no `refresh_token`, so no token outlives a user's permission. The secret
-  is shown once.
+  (PKCE always), `client_credentials`, Token Exchange and CIBA (stored, not offered until it is built). There is no
+  `refresh_token`, so no token outlives a user's permission. The secret is shown once.
+- Each agent has its own **API resources** (for example `https://mcp.medibot.local`, 1–5 exact https URLs): its
+  delegated tokens are only ever addressed to these. Agents registered before this was added have none and must be
+  registered again before they can exchange tokens.
 - The end date is required and at most one year away. Risky scopes must be allowed scopes, and `openid`, `profile`
   and `email` are never risky (the database checks the first rule too).
 - A suspended, revoked or expired agent, or one whose owner's account is disabled, stops at once: client
@@ -185,6 +187,32 @@ duration: 1 hour (default), 1 day or 7 days. The consent is saved in `consents` 
 than the agent's own end date. A new consent replaces the open one. While a consent covers what is asked, the agent
 gets a code without the page. Tokens from a consent never outlive it. Registering, suspending, activating, deleting
 an agent, rotating its secret, and each Allow or Deny are written to `audit_events`.
+
+**Token Exchange** (FR-12, RFC 8693): to act for Kasun, MediBot calls `/token` with its client credentials,
+`grant_type` = `urn:ietf:params:oauth:grant-type:token-exchange`, and:
+
+| Field | Value |
+|---|---|
+| `subject_token` | Kasun's access token, the one MediBot got when Kasun logged in to it (`subject_token_type` = `urn:ietf:params:oauth:token-type:access_token`) |
+| `actor_token` | MediBot's own `client_credentials` token (`actor_token_type` the same) |
+| `resource` | one of the agent's API resources; it becomes the new token's `aud` |
+| `scope` | optional; without it, everything the next rule allows |
+
+The new token holds only scopes that Kasun allowed (consent) **and** the admin allowed (the agent) **and** MediBot
+asks for now. A risky scope is refused with `invalid_scope` "use CIBA for payments:write". The token has
+`sub` = Kasun, `act` = `{"sub": "<agent client id>"}`, `cid` = the consent id, and lives at most 15 minutes
+(`agentpass.delegated-token-ttl`) and never past the consent, the agent, or Kasun's own token. There is no refresh
+token; MediBot exchanges again. Refusals: missing or wrong fields `invalid_request`, an API the agent may not use
+`invalid_target`, a token that is not genuine, not this agent's, not a person's, already delegated or without a
+consent in force `invalid_grant`, a suspended agent `invalid_client`. Each exchange is audited (`token.exchanged`).
+
+**Revoking** (FR-11): Kasun sees every agent that may act for him on **Connected agents** (`/account/agents`, linked
+from the account page) and can revoke one at any moment; admins can do the same on the console's **Consents** page.
+Revoking ends the consent and every token that carries it (`cid`) at once: `/introspect` says `active: false` and
+`/userinfo` answers 401 right away, not when the token expires, and the next exchange is refused. Redis keeps
+`revoked-consent:<id>` (and a 30-second memo of open consents) so this costs no database query on every request;
+the database still decides, so losing Redis data never brings a revoked consent back. A new consent that replaces
+an old one, and deleting an agent, stop the old tokens the same way. Each revocation is audited (`consent.revoked`).
 
 ## Build and test
 

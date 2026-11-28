@@ -23,6 +23,7 @@ class AgentRulesTest {
     private static final Instant NOW = Instant.parse("2026-11-30T10:00:00Z");
     private static final UUID OWNER = UUID.randomUUID();
     private static final List<String> ALLOWED = List.of("openid", "doctors:read", "payments:write");
+    private static final List<String> RESOURCES = List.of("https://mcp.medibot.local");
 
     @Test
     void aGoodRegistrationHasNoProblems() {
@@ -32,7 +33,7 @@ class AgentRulesTest {
     @Test
     void riskyScopesMustBeAmongTheAllowedOnes() {
         Registration r = new Registration("MediBot", OWNER.toString(), List.of("doctors:read"),
-                List.of("payments:write"), List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)));
+                List.of("payments:write"), List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), RESOURCES);
 
         assertThat(check(r, owner(false))).containsKey("riskyScopes");
     }
@@ -41,7 +42,7 @@ class AgentRulesTest {
     @ValueSource(strings = {"openid", "profile", "email"})
     void aScopeThatMeansAPersonIsNeverRisky(String scope) {
         Registration r = new Registration("MediBot", OWNER.toString(), List.of(scope, "doctors:read"),
-                List.of(scope), List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)));
+                List.of(scope), List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), RESOURCES);
 
         assertThat(check(r, owner(false))).containsKey("riskyScopes");
     }
@@ -61,7 +62,7 @@ class AgentRulesTest {
         assertThat(check(registration(), Optional.empty())).containsEntry("ownerUserId", "No such account");
         assertThat(check(registration(), owner(true))).containsEntry("ownerUserId", "This account is disabled");
         Registration notAnId = new Registration("MediBot", "kasun@example.com", ALLOWED, List.of(),
-                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)));
+                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), RESOURCES);
         assertThat(check(notAnId, owner(false))).containsKey("ownerUserId");
     }
 
@@ -77,20 +78,36 @@ class AgentRulesTest {
     @Test
     void redirectUrisFollowTheAppRulesLineByLine() {
         Registration none = new Registration("MediBot", OWNER.toString(), ALLOWED, List.of(), List.of(),
-                in(Duration.ofDays(30)));
+                in(Duration.ofDays(30)), RESOURCES);
         Registration bad = new Registration("MediBot", OWNER.toString(), ALLOWED, List.of(),
-                List.of("http://localhost:3000/callback", "http://medibot.example.com/cb"), in(Duration.ofDays(30)));
+                List.of("http://localhost:3000/callback", "http://medibot.example.com/cb"), in(Duration.ofDays(30)), RESOURCES);
 
         assertThat(check(none, owner(false))).containsKey("redirectUris");
         assertThat(check(bad, owner(false))).containsKey("redirectUris[1]").doesNotContainKey("redirectUris[0]");
     }
 
     @Test
+    void apiResourcesAreNeededAndExact() {
+        Registration none = withResources(List.of());
+        Registration bad = withResources(List.of("https://mcp.medibot.local", "http://api.example.com",
+                "https://*.medibot.local", "https://mcp.medibot.local#x", "mcp.medibot.local"));
+        Registration local = withResources(List.of("http://localhost:8443/mcp"));
+
+        assertThat(check(none, owner(false))).containsKey("allowedResources");
+        assertThat(check(bad, owner(false))).doesNotContainKey("allowedResources[0]")
+                .containsKeys("allowedResources[1]", "allowedResources[2]", "allowedResources[3]",
+                        "allowedResources[4]");
+        assertThat(check(local, owner(false))).isEmpty();
+        assertThat(check(withResources(List.of("https://a.example", "https://a.example")), owner(false)))
+                .containsEntry("allowedResources", "No duplicates");
+    }
+
+    @Test
     void theNameIsNeededAndShort() {
         Registration blank = new Registration("  ", OWNER.toString(), ALLOWED, List.of(),
-                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)));
+                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), RESOURCES);
         Registration tooLong = new Registration("x".repeat(101), OWNER.toString(), ALLOWED, List.of(),
-                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)));
+                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), RESOURCES);
 
         assertThat(check(blank, owner(false))).containsKey("name");
         assertThat(check(tooLong, owner(false))).containsKey("name");
@@ -102,17 +119,22 @@ class AgentRulesTest {
 
     private static Registration registration() {
         return new Registration("MediBot", OWNER.toString(), ALLOWED, List.of("payments:write"),
-                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)));
+                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), RESOURCES);
     }
 
     private static Registration withExpiry(String expiresAt) {
         return new Registration("MediBot", OWNER.toString(), ALLOWED, List.of(),
-                List.of("http://localhost:3000/callback"), expiresAt);
+                List.of("http://localhost:3000/callback"), expiresAt, RESOURCES);
     }
 
     private static Registration withScopes(List<String> scopes) {
         return new Registration("MediBot", OWNER.toString(), scopes, List.of(),
-                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)));
+                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), RESOURCES);
+    }
+
+    private static Registration withResources(List<String> resources) {
+        return new Registration("MediBot", OWNER.toString(), ALLOWED, List.of(),
+                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), resources);
     }
 
     private static String in(Duration duration) {

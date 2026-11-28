@@ -5,6 +5,7 @@ export const ROUTES = {
   signup: '/signup',
   account: '/account',
   totpSetup: '/account/totp',
+  connectedAgents: '/account/agents',
   mfa: '/mfa',
   consent: '/consent',
   oauthError: '/oauth/error',

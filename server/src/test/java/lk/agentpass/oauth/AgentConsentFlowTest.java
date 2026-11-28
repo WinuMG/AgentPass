@@ -256,7 +256,7 @@ class AgentConsentFlowTest {
     private Registered register(Duration lifetime) {
         return agentService.register(owner, new Registration("MediBot", owner.getId().toString(),
                 List.of("openid", "doctors:read", "appointments:book", "payments:write"), List.of("payments:write"),
-                List.of(CALLBACK), Instant.now().plus(lifetime).toString()), "127.0.0.1");
+                List.of(CALLBACK), Instant.now().plus(lifetime).toString(), List.of("https://mcp.medibot.local")), "127.0.0.1");
     }
 
     /** GET /authorize as Kasun; the redirect it answers with. */

@@ -32,6 +32,7 @@ import java.util.function.Consumer;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.config.MasterKey;
 import lk.agentpass.config.WebAuthnSettings;
+import lk.agentpass.consents.ConsentRevocations;
 import lk.agentpass.keys.KeyService;
 import lk.agentpass.keys.PublicKeySource;
 import lk.agentpass.oauth.AccessTokenVerification.Rejected;
@@ -48,6 +49,7 @@ class AccessTokenVerifierTest {
     private static final Instant NOW = Instant.parse("2026-11-16T10:00:00Z");
 
     private final RevokedAccessTokens revoked = mock(RevokedAccessTokens.class);
+    private final ConsentRevocations consents = mock(ConsentRevocations.class);
     private ECKey signingKey;
     private KeyService keyService;
     private AccessTokenVerifier verifier;
@@ -136,7 +138,7 @@ class AccessTokenVerifierTest {
     @Test
     void unknownKidsReloadTheKeysAtMostOncePerInterval() throws Exception {
         MovableClock clock = new MovableClock(NOW);
-        AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked,
+        AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents,
                 clock, properties());
         String unknown = sign(header(JWSAlgorithm.ES256, "unknown-kid", "at+jwt"), claims(builder -> { }));
 
@@ -156,7 +158,7 @@ class AccessTokenVerifierTest {
     @Test
     void aKeyAddedLaterIsFoundAfterTheInterval() throws Exception {
         MovableClock clock = new MovableClock(NOW);
-        AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked,
+        AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents,
                 clock, properties());
         movable.verify(token(claims -> { }));
         ECKey nextKey = new ECKeyGenerator(Curve.P_256).keyID("kid-2").generate();
@@ -264,7 +266,7 @@ class AccessTokenVerifierTest {
 
     private AccessTokenVerifier verifierAt(Instant now) {
         Clock clock = Clock.fixed(now, ZoneOffset.UTC);
-        return new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, clock, properties());
+        return new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents, clock, properties());
     }
 
     private void assertRejected(String token) {

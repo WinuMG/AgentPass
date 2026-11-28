@@ -53,7 +53,7 @@ public class AdminClientController {
                 .map(scope -> new ScopeOption(scope, ScopeDescriptions.describe(scope),
                         ScopeDescriptions.USER_ONLY.contains(scope)))
                 .toList();
-        return new Options(scopes, GrantTypes.SUPPORTED);
+        return new Options(scopes, GrantTypes.APP_GRANTS);
     }
 
     @GetMapping("/admin/api/clients")

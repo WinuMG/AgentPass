@@ -96,6 +96,7 @@ describe('New agent', () => {
       within(screen.getByRole('group', { name: /Risky scopes/ })).getByRole('checkbox', { name: /^payments:write/ }),
     )
     fireEvent.change(screen.getByLabelText('Redirect URIs'), { target: { value: ' http://localhost:3000/callback \n' } })
+    fireEvent.change(screen.getByLabelText('API resources'), { target: { value: '\n https://mcp.medibot.local \n' } })
     fireEvent.change(screen.getByLabelText('Permission ends on'), { target: { value: '2026-12-31' } })
     await user.click(screen.getByRole('button', { name: 'Register agent' }))
 
@@ -109,6 +110,7 @@ describe('New agent', () => {
       allowedScopes: ['openid', 'doctors:read', 'payments:write'],
       riskyScopes: ['payments:write'],
       redirectUris: ['http://localhost:3000/callback'],
+      allowedResources: ['https://mcp.medibot.local'],
     })
     expect(new Date(body.expiresAt as string).getTime()).toBe(new Date(2026, 11, 31, 23, 59, 59).getTime())
   })
@@ -140,11 +142,15 @@ describe('New agent', () => {
           ownerUserId: 'Choose the owner’s account',
           'redirectUris[0]': 'Must use https (plain http only for localhost)',
           expiresAt: 'At most one year from now',
+          'allowedResources[1]': 'Must use https (plain http only for localhost)',
         },
       }),
     )
     const { user } = await openForm()
     fireEvent.change(screen.getByLabelText('Redirect URIs'), { target: { value: '\nhttp://medibot.example.com/cb' } })
+    fireEvent.change(screen.getByLabelText('API resources'), {
+      target: { value: 'https://mcp.medibot.local\n\n\nhttp://api.example.com' },
+    })
 
     await user.click(screen.getByRole('button', { name: 'Register agent' }))
 
@@ -156,6 +162,7 @@ describe('New agent', () => {
       /Risky scopes must be among the allowed scopes/,
     )
     expect(screen.getByLabelText('Permission ends on')).toHaveAccessibleDescription(/At most one year from now/)
+    expect(screen.getByLabelText('API resources')).toHaveAccessibleDescription(/Line 4: Must use https/)
   })
 
   it('never sends the form twice', async () => {

@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * The checked content of an access token. Holds no token text, so it is safe to log.
@@ -16,9 +17,12 @@ import java.util.Set;
  * @param issuedAt  when the token was made
  * @param expiresAt when the token stops being valid
  * @param audience  who the token is for ({@code aud})
+ * @param actor     for a delegated token (Token Exchange): the agent acting for {@code subject} ({@code act.sub});
+ *                  otherwise {@code null}
+ * @param consentId the agent consent the token stands on ({@code cid}), or {@code null}
  */
 public record VerifiedAccessToken(String subject, String clientId, Set<String> scopes, String jti, Instant issuedAt,
-        Instant expiresAt, List<String> audience) {
+        Instant expiresAt, List<String> audience, String actor, UUID consentId) {
 
     public VerifiedAccessToken {
         // Keeps the token's order: introspection answers echo the scope string as it was issued.
@@ -28,5 +32,15 @@ public record VerifiedAccessToken(String subject, String clientId, Set<String> s
 
     public boolean hasScope(String scope) {
         return scopes.contains(scope);
+    }
+
+    /** A token an agent got by Token Exchange to act for someone. */
+    public boolean isDelegated() {
+        return actor != null;
+    }
+
+    /** A client's token for itself (client credentials): the subject is the client. */
+    public boolean isMachine() {
+        return subject.equals(clientId);
     }
 }

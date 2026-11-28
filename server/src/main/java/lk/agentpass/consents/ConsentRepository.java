@@ -24,4 +24,17 @@ public interface ConsentRepository extends JpaRepository<Consent, UUID> {
     int revokeOpen(UUID userId, UUID agentId, Instant now);
 
     List<Consent> findByUserIdAndAgentId(UUID userId, UUID agentId);
+
+    /** The not-revoked consents of this user for this agent (expired ones included). */
+    @Query("select c from Consent c where c.userId = :userId and c.agentId = :agentId and c.revokedAt is null")
+    List<Consent> findOpen(UUID userId, UUID agentId);
+
+    /** Every not-revoked consent users gave this agent. */
+    @Query("select c from Consent c where c.agentId = :agentId and c.revokedAt is null")
+    List<Consent> findOpenByAgent(UUID agentId);
+
+    /** A user's consents in force now, newest first (the Connected agents page). */
+    @Query("select c from Consent c where c.userId = :userId and c.revokedAt is null and c.expiresAt > :now"
+            + " order by c.createdAt desc")
+    List<Consent> findActiveByUser(UUID userId, Instant now);
 }

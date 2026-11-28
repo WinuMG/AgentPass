@@ -93,7 +93,10 @@ public class IntrospectionController {
         answer.put("iat", accessToken.issuedAt().getEpochSecond());
         answer.put("exp", accessToken.expiresAt().getEpochSecond());
         answer.put("jti", accessToken.jti());
-        // TODO(week 4): add "act" for delegated agent tokens (RFC 8693).
+        if (accessToken.isDelegated()) {
+            // RFC 8693, Section 4.4: who is acting for the subject.
+            answer.put("act", Map.of("sub", accessToken.actor()));
+        }
         return OAuthResponses.ok(answer);
     }
 

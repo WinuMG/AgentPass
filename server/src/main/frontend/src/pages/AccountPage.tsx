@@ -130,6 +130,14 @@ export default function AccountPage() {
             onChange={(totpEnabled) => setState({ kind: 'ready', account: { ...state.account, totpEnabled } })}
           />
 
+          <section aria-labelledby="agents-heading">
+            <h2 id="agents-heading">Connected agents</h2>
+            <p>
+              AI agents you allowed to act for you, and for how long.{' '}
+              <Link to={ROUTES.connectedAgents}>See and revoke them</Link>
+            </p>
+          </section>
+
           <h2>Passkeys</h2>
           {notice !== undefined && (
             <Alert tone={notice.tone}>

@@ -19,6 +19,7 @@ export function agent(overrides: Partial<AgentView> = {}): AgentView {
     ownerEmail: 'kasun@example.com',
     allowedScopes: ['openid', 'doctors:read', 'payments:write'],
     riskyScopes: ['payments:write'],
+    allowedResources: ['https://mcp.medibot.local'],
     redirectUris: ['http://localhost:3000/callback'],
     expiresAt: '2026-12-31T18:29:59Z',
     status: 'active',

@@ -13,6 +13,8 @@ export interface AgentView {
   allowedScopes: string[]
   /** Actions the user approves one at a time; always among allowedScopes. */
   riskyScopes: string[]
+  /** The APIs it may get delegated tokens for (Token Exchange). */
+  allowedResources: string[]
   redirectUris: string[]
   /** ISO-8601 */
   expiresAt: string
@@ -47,6 +49,7 @@ export interface NewAgent {
   redirectUris: string[]
   /** ISO-8601 instant */
   expiresAt: string
+  allowedResources: string[]
 }
 
 const path = (id: string) => `/agents/${encodeURIComponent(id)}`

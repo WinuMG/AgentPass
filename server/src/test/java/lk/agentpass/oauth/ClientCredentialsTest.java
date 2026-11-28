@@ -133,12 +133,13 @@ class ClientCredentialsTest {
     }
 
     @Test
-    void discoveryListsAllThreeGrants() throws Exception {
+    void discoveryListsEveryGrant() throws Exception {
         String body = mvc.perform(get("/.well-known/openid-configuration"))
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(JsonPath.<List<String>>read(body, "$.grant_types_supported"))
-                .containsExactly("authorization_code", "refresh_token", "client_credentials");
+                .containsExactly("authorization_code", "refresh_token", "client_credentials",
+                        "urn:ietf:params:oauth:grant-type:token-exchange");
     }
 
     private String machineClient(List<String> scopes, List<String> grantTypes) {

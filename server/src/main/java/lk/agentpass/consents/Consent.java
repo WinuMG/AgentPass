@@ -56,6 +56,13 @@ public class Consent {
         this.createdAt = createdAt;
     }
 
+    /** Ends the consent now; a consent revoked earlier keeps its first revocation time. */
+    void revoke(Instant now) {
+        if (revokedAt == null) {
+            revokedAt = now;
+        }
+    }
+
     /** Whether this consent allows all of {@code wanted}. */
     public boolean covers(Collection<String> wanted) {
         return List.of(scopes).containsAll(wanted);

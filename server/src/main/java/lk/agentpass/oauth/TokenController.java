@@ -5,7 +5,6 @@ import static lk.agentpass.oauth.OAuthResponses.error;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.servlet.http.HttpServletRequest;
-import java.time.Clock;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -16,6 +15,7 @@ import lk.agentpass.agents.Agent;
 import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
+import lk.agentpass.delegation.TokenExchangeHandler;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
 import lk.agentpass.oauth.ClientAuthentication.Failed;
 import lk.agentpass.oauth.RefreshResult.Reason;
@@ -34,11 +34,12 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * {@code POST /token} (RFC 6749, Section 3.2) with three grants:
+ * {@code POST /token} (RFC 6749, Section 3.2) with four grants:
  * <ul>
  *   <li>{@code authorization_code} (+ PKCE): the app swaps a one-time code for tokens;</li>
  *   <li>{@code refresh_token}: the app swaps its refresh token for new tokens (FR-05);</li>
- *   <li>{@code client_credentials}: a program gets a token for itself, no person involved (FR-06).</li>
+ *   <li>{@code client_credentials}: a program gets a token for itself, no person involved (FR-06);</li>
+ *   <li>Token Exchange (RFC 8693): an AI agent gets a token to act for a user ({@link TokenExchangeHandler}).</li>
  * </ul>
  * The client is always checked first, then whether it may use the grant, then the grant itself. Answers follow
  * {@link OAuthResponses}.
@@ -60,18 +61,18 @@ public class TokenController {
     private final RefreshTokenService refreshTokens;
     private final UserRepository users;
     private final AgentAccess agents;
-    private final Clock clock;
+    private final TokenExchangeHandler tokenExchange;
 
     public TokenController(ClientAuthenticator clientAuthenticator, AuthorizationCodeStore codes,
             TokenService tokens, RefreshTokenService refreshTokens, UserRepository users, AgentAccess agents,
-            Clock clock) {
+            TokenExchangeHandler tokenExchange) {
         this.clientAuthenticator = clientAuthenticator;
         this.codes = codes;
         this.tokens = tokens;
         this.refreshTokens = refreshTokens;
         this.users = users;
         this.agents = agents;
-        this.clock = clock;
+        this.tokenExchange = tokenExchange;
     }
 
     @PostMapping(path = "/token", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
@@ -106,6 +107,7 @@ public class TokenController {
             case GrantTypes.AUTHORIZATION_CODE -> authorizationCodeGrant(client, form);
             case GrantTypes.REFRESH_TOKEN -> refreshTokenGrant(client, form);
             case GrantTypes.CLIENT_CREDENTIALS -> clientCredentialsGrant(client, form);
+            case GrantTypes.TOKEN_EXCHANGE -> tokenExchange.exchange(client, form, request.getRemoteAddr());
             default -> throw new IllegalStateException("unreachable: " + grantType);
         };
     }
@@ -133,7 +135,7 @@ public class TokenController {
         }
         AuthorizationCode grant = saved.get();
         // An agent code is good only while the user's consent lasts (its end is stored with the code).
-        if (grant.notAfter() != null && !grant.notAfter().isAfter(clock.instant())) {
+        if (!tokens.isStillValid(grant.notAfter())) {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
         }
 
