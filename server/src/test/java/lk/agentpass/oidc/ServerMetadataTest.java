@@ -34,14 +34,17 @@ class ServerMetadataTest {
 
         assertThat(document.get("grant_types_supported"))
                 .isEqualTo(List.of("authorization_code", "refresh_token", "client_credentials",
-                        "urn:ietf:params:oauth:grant-type:token-exchange"));
+                        "urn:ietf:params:oauth:grant-type:token-exchange", "urn:openid:params:grant-type:ciba"));
         assertThat(document.get("response_types_supported")).isEqualTo(List.of("code"));
         assertThat(document.get("code_challenge_methods_supported")).isEqualTo(List.of("S256"));
         assertThat(document.get("revocation_endpoint")).isEqualTo("https://id.example.com/revoke");
         assertThat(document.get("introspection_endpoint")).isEqualTo("https://id.example.com/introspect");
         assertThat(document.get("authorization_response_iss_parameter_supported")).isEqualTo(true);
-        assertThat(document).doesNotContainKeys("registration_endpoint", "end_session_endpoint",
-                "backchannel_authentication_endpoint");
+        assertThat(document.get("backchannel_authentication_endpoint"))
+                .isEqualTo("https://id.example.com/bc-authorize");
+        assertThat(document.get("backchannel_token_delivery_modes_supported")).isEqualTo(List.of("poll"));
+        assertThat(document.get("backchannel_user_code_parameter_supported")).isEqualTo(false);
+        assertThat(document).doesNotContainKeys("registration_endpoint", "end_session_endpoint");
     }
 
     @Test

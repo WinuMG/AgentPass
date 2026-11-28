@@ -2,8 +2,8 @@ package lk.agentpass.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -112,17 +112,17 @@ class AdminAgentApiTest {
     }
 
     @Test
-    void cibaIsNotUsableAtTheTokenEndpointYet() throws Exception {
+    void cibaIsOfferedAndThePollNeedsATicket() throws Exception {
         Map<String, String> agent = registered();
 
         mvc.perform(post("/token").with(httpBasic(agent.get("clientId"), agent.get("secret")))
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .formField("grant_type", "urn:openid:params:grant-type:ciba"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("unsupported_grant_type"));
+                .andExpect(jsonPath("$.error").value("invalid_request"));
         mvc.perform(get("/.well-known/openid-configuration"))
-                .andExpect(jsonPath("$.grant_types_supported")
-                        .value(not(hasItem("urn:openid:params:grant-type:ciba"))));
+                .andExpect(jsonPath("$.grant_types_supported").value(hasItem("urn:openid:params:grant-type:ciba")))
+                .andExpect(jsonPath("$.backchannel_authentication_endpoint").value(endsWith("/bc-authorize")));
     }
 
     @Test

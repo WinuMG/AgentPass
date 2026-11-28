@@ -40,11 +40,13 @@ public class SecurityConfig {
                         .requestMatchers(SpaPages.ROUTES.toArray(String[]::new)).permitAll()
                         .requestMatchers("/index.html", "/assets/**", "/favicon.svg").permitAll()
                         // JSON API behind the pages; the controllers check the AgentPass session themselves.
-                        .requestMatchers("/api/auth/**", "/api/account", "/api/account/**", "/api/consent").permitAll()
+                        .requestMatchers("/api/auth/**", "/api/account", "/api/account/**", "/api/consent",
+                                "/api/approvals", "/api/approvals/**").permitAll()
                         // Admin API: admin.AdminGuard checks the session, the admin flag and a strong login.
                         .requestMatchers("/admin/api/**").permitAll()
                         // OAuth endpoints check the request, the session, the client or the bearer token themselves.
-                        .requestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect").permitAll()
+                        .requestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize")
+                        .permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll())
                 // Single-page app CSRF: the token is in the XSRF-TOKEN cookie, and the React app sends it back in
@@ -53,7 +55,7 @@ public class SecurityConfig {
                 // The OAuth endpoints below use client credentials or a bearer token, never our cookies, so CSRF
                 // does not apply there, and only there.
                 .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository)
-                        .ignoringRequestMatchers("/token", "/userinfo", "/revoke", "/introspect"))
+                        .ignoringRequestMatchers("/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize"))
                 .cors(cors -> cors.configurationSource(publicEndpointsCors()))
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(

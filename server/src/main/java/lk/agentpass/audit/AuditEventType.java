@@ -22,7 +22,7 @@ public enum AuditEventType {
     TOTP_DISABLED("totp.disabled", Set.of()),
 
     // Tokens
-    TOKEN_ISSUED("token.issued", Set.of("grant_type")),
+    TOKEN_ISSUED("token.issued", Set.of("grant_type", "request_id")),
     /** kind: refresh or access. */
     TOKEN_REVOKED("token.revoked", Set.of("kind")),
     REFRESH_TOKEN_REUSE_DETECTED("refresh_token.reuse_detected", Set.of("family_id")),
@@ -39,6 +39,12 @@ public enum AuditEventType {
     TOKEN_EXCHANGED("token.exchanged", Set.of("consent_id", "resource", "expires_at")),
     /** error: the OAuth error code; reason: a short fixed word saying which rule refused it. */
     TOKEN_EXCHANGE_DENIED("token.exchange_denied", Set.of("error", "reason", "resource")),
+
+    // CIBA: a risky action the user approves on their own device
+    CIBA_REQUESTED("ciba.requested", Set.of("request_id", "resource", "binding_message", "expires_at")),
+    CIBA_REQUEST_DENIED("ciba.request_denied", Set.of("error", "reason", "resource")),
+    CIBA_APPROVED("ciba.approved", Set.of("request_id", "binding_message", "method")),
+    CIBA_DENIED("ciba.denied", Set.of("request_id", "binding_message")),
 
     // Admins (user_id is the account acted on; admin_id says who acted)
     ADMIN_CLIENT_CREATED("admin.client_created", Set.of("admin_id")),
