@@ -167,7 +167,7 @@ An agent such as MediBot has its own identity (FR-10): an owner, the scopes it c
 console's **Agents** page or with `POST /admin/api/agents`.
 
 - Every agent is also a confidential client (`agent-<name>-<4 letters>`), with grant types `authorization_code`
-  (PKCE always), `client_credentials`, Token Exchange and CIBA (stored, not offered until it is built). There is no
+  (PKCE always), `client_credentials`, Token Exchange and CIBA. There is no
   `refresh_token`, so no token outlives a user's permission. The secret is shown once.
 - Each agent has its own **API resources** (for example `https://mcp.medibot.local`, 1–5 exact https URLs): its
   delegated tokens are only ever addressed to these. Agents registered before this was added have none and must be
@@ -232,6 +232,50 @@ Revoking ends the consent and every token that carries it (`cid`) at once: `/int
 `revoked-consent:<id>` (and a 30-second memo of open consents) so this costs no database query on every request;
 the database still decides, so losing Redis data never brings a revoked consent back. A new consent that replaces
 an old one, and deleting an agent, stop the old tokens the same way. Each revocation is audited (`consent.revoked`).
+
+**CIBA: approving one risky action** (FR-13, OpenID CIBA, poll mode). Token Exchange never gives out a risky
+scope such as `payments:write`; MediBot asks Kasun instead, and Kasun approves on his phone.
+
+1. MediBot asks (client authentication as at `/token`):
+
+   ```bash
+   curl -u "$CLIENT_ID:$CLIENT_SECRET" http://localhost:8080/bc-authorize      -d login_hint=kasun@example.com -d scope=payments:write      --data-urlencode "binding_message=Pay LKR 2,500 to City Pharmacy"
+   # {"auth_req_id":"...","expires_in":120,"interval":5}
+   ```
+
+   - `binding_message` is required: the exact words Kasun approves. At most 100 letters, digits, spaces and
+     `. , : ; ! ? ' ( ) - / & % + # @`. Anything else (HTML, quotes, line breaks, invisible characters) is
+     refused with `invalid_binding_message`, never cleaned up.
+   - `resource` is optional when the agent has one API.
+   - At least one scope must be risky (the rest is Token Exchange's job). Every scope must be allowed for the agent,
+     and every non-risky one must be in Kasun's consent, which must be in force.
+   - An unknown email and a user who never allowed this agent get the same `unknown_user_id`, so an agent cannot
+     find out who has an account.
+   - At most 5 requests wait per user. A request lives 2 minutes (`agentpass.ciba-request-ttl`).
+2. Kasun opens **`/approve`** (linked from his account page). The list refreshes every 5 seconds. He taps the
+   request and sees "MediBot (acting for you) asks: Pay LKR 2,500 to City Pharmacy", the permission and the time
+   left.
+   - **Approve** asks for his passkey every time (`/api/auth/passkey/confirm/*`). It offers only his own passkeys,
+     never changes who is logged in, and is good for one approval within 5 minutes. An account without a passkey
+     is told to add one.
+   - **Deny** needs no passkey.
+3. MediBot polls `/token` with `grant_type=urn:openid:params:grant-type:ciba` and `auth_req_id`:
+   - `authorization_pending` while Kasun decides;
+   - `slow_down` when it polls sooner than `interval` (which then grows by 5 s);
+   - `access_denied` once after a Deny;
+   - `expired_token` for an unknown, expired or already collected request.
+
+   After Approve it gets the token **once**: `sub` = Kasun, `act` = MediBot, `aud` = the API, `cid` = the consent,
+   only the approved scopes, for 5 minutes (`agentpass.ciba-token-ttl`), with no refresh or ID token. If the
+   consent was revoked, or the agent stopped, after the approval, the answer is `access_denied`.
+
+Redis keeps each request under the SHA-256 of its `auth_req_id`, so the ticket itself is never stored or logged.
+The audit log gets `ciba.requested`, `ciba.request_denied`, `ciba.approved` and `ciba.denied`, each with the
+exact message, and `token.issued` (grant type `ciba`).
+
+**On a real phone:** passkeys need HTTPS, so open AgentPass through a tunnel (for example `cloudflared tunnel
+--url http://localhost:8080`). Start the server with `AGENTPASS_ISSUER`, `AGENTPASS_WEBAUTHN_RP_ID` (the tunnel's
+host name) and `AGENTPASS_WEBAUTHN_ORIGINS` set to the tunnel's URL, and add a passkey on the phone first.
 
 ### Audit log
 
