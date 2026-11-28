@@ -61,6 +61,7 @@ public class PasskeyService {
 
     static final String REGISTRATION_PREFIX = "passkey-reg:";
     static final String LOGIN_PREFIX = "passkey-login:";
+    static final String CONFIRM_PREFIX = "passkey-confirm:";
 
     private static final Logger LOG = LoggerFactory.getLogger(PasskeyService.class);
     private static final UUID NO_AAGUID = new UUID(0, 0);
@@ -216,9 +217,47 @@ public class PasskeyService {
     /** Checks the device's signature; on success records the use and returns who logged in. */
     @Transactional
     public Login finishLogin(HttpSession session, String credentialJson) {
-        Optional<String> saved = ceremonies.take(session, SessionKeys.PASSKEY_LOGIN, LOGIN_PREFIX);
+        return finishAssertion(session, SessionKeys.PASSKEY_LOGIN, LOGIN_PREFIX, credentialJson);
+    }
+
+    // Confirming who you are (a logged-in user, before a risky approval)
+
+    /**
+     * Starts a check that the logged-in user is at the device: only this user's passkeys are offered.
+     *
+     * @return the options for {@code navigator.credentials.get}, or empty when the user has no passkey
+     */
+    public Optional<JsonNode> startConfirm(HttpSession session, UUID userId) {
+        if (passkeys.countByUserId(userId) == 0) {
+            return Optional.empty();
+        }
+        AssertionRequest request = relyingParty.startAssertion(StartAssertionOptions.builder()
+                .userHandle(UserHandles.of(userId))
+                .userVerification(UserVerificationRequirement.REQUIRED)
+                .timeout(settings.ceremonyTimeout().toMillis())
+                .build());
+        try {
+            ceremonies.start(session, SessionKeys.PASSKEY_CONFIRM, CONFIRM_PREFIX, request.toJson());
+            return Optional.of(browserOptions(request.toCredentialsGetJson()));
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot serialise the passkey confirm options", e);
+        }
+    }
+
+    /**
+     * Checks the device's signature like a login, but changes nothing about the session: it only says whether a
+     * passkey of {@code userId} itself answered (a passkey of any other account never confirms).
+     */
+    @Transactional
+    public boolean finishConfirm(HttpSession session, UUID userId, String credentialJson) {
+        return finishAssertion(session, SessionKeys.PASSKEY_CONFIRM, CONFIRM_PREFIX, credentialJson)
+                instanceof Login.LoggedIn confirmed && confirmed.userId().equals(userId);
+    }
+
+    private Login finishAssertion(HttpSession session, String sessionKey, String prefix, String credentialJson) {
+        Optional<String> saved = ceremonies.take(session, sessionKey, prefix);
         if (saved.isEmpty()) {
-            return new Login.Failed("no login in progress");
+            return new Login.Failed("no ceremony in progress");
         }
         PublicKeyCredential<AuthenticatorAssertionResponse, ClientAssertionExtensionOutputs> credential;
         try {
