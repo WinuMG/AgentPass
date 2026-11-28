@@ -34,6 +34,12 @@ class SpaPagesTest {
     }
 
     @Test
+    void anApprovalLinkServesTheReactAppForOneSegmentOnly() throws Exception {
+        mvc.perform(get("/approve/Qk3x9_aZ-1")).andExpect(status().isOk()).andExpect(forwardedUrl("/index.html"));
+        mvc.perform(get("/approve/a/b")).andExpect(status().isForbidden());
+    }
+
+    @Test
     void otherPathsStayLockedDown() throws Exception {
         mvc.perform(get("/not-a-page")).andExpect(status().isForbidden());
     }
