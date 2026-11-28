@@ -89,11 +89,22 @@ public class TokenService {
      */
     public AccessToken issueDelegatedToken(UUID userId, String agentClientId, String resource, List<String> scopes,
             UUID consentId, Instant authTime, Instant notAfter) {
+        return issueDelegatedToken(userId, agentClientId, resource, scopes, consentId, authTime, notAfter,
+                delegatedTokenTtl);
+    }
+
+    /**
+     * The same, with its own lifetime: a CIBA token for one approved risky action lives only minutes.
+     *
+     * @param lifetime how long the token lives at most (still never past {@code notAfter})
+     */
+    public AccessToken issueDelegatedToken(UUID userId, String agentClientId, String resource, List<String> scopes,
+            UUID consentId, Instant authTime, Instant notAfter, Duration lifetime) {
         JWTClaimsSet.Builder claims = baseClaims(userId.toString(), agentClientId, scopes, authTime)
                 .audience(resource)
                 .claim(ACTOR, Map.of("sub", agentClientId))
                 .claim(CONSENT_ID, consentId.toString());
-        return sign(claims, delegatedTokenTtl, notAfter, String.join(" ", scopes));
+        return sign(claims, lifetime, notAfter, String.join(" ", scopes));
     }
 
     /**
