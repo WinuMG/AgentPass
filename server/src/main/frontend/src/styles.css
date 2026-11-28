@@ -783,3 +783,155 @@ button.danger {
   padding: 0 4px;
   font-weight: 600;
 }
+
+/* Approvals (CIBA, FR-13): made for a phone held in one hand */
+.approval-list {
+  list-style: none;
+  margin: 8px 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.approval-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 64px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.approval-item:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.approval-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 4px var(--ring);
+}
+
+.approval-agent {
+  font-weight: 600;
+}
+
+.approval-message {
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}
+
+.approval-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.time-left {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.time-left.soon {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.approval-lead {
+  margin: 8px 0;
+  font-size: 1.05rem;
+}
+
+.binding-message {
+  margin: 0 0 20px;
+  padding: 16px 18px;
+  border-left: 4px solid var(--brand);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--brand-soft);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.approval-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  margin: 0 0 8px;
+}
+
+.approval-facts dt {
+  color: var(--muted);
+}
+
+.approval-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-facts .plain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.risky-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 8px;
+  border: 1px solid var(--error-line);
+  border-radius: 999px;
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.approval-actions button {
+  min-height: 56px;
+  font-size: 1.05rem;
+}
+
+.approval-done {
+  margin: 16px 0;
+  padding: 20px;
+  border: 1px solid var(--ok-line);
+  border-radius: var(--radius);
+  background: var(--ok-bg);
+  text-align: center;
+}
+
+.approval-done svg {
+  width: 40px;
+  height: 40px;
+  color: var(--ok);
+}
+
+.approval-done h2 {
+  margin: 8px 0 4px;
+}
+
+.approval-done h2:focus {
+  outline: none;
+}
+
+@media (max-width: 480px) {
+  .approval-facts {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .approval-facts dd + dt {
+    margin-top: 10px;
+  }
+}

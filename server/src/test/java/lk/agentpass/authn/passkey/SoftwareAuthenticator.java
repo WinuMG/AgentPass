@@ -25,7 +25,7 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>The public fields are knobs to break one thing at a time.
  */
-final class SoftwareAuthenticator {
+public final class SoftwareAuthenticator {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -47,12 +47,12 @@ final class SoftwareAuthenticator {
     byte[] userHandleOverride;
     boolean corruptSignature;
 
-    final byte[] credentialId = random(16);
+    public final byte[] credentialId = random(16);
     private final KeyPair keys = newKeyPair();
     private byte[] userHandle;
 
     /** Answers registration options: creates the credential, like {@code navigator.credentials.create}. */
-    String register(String optionsJson) {
+    public String register(String optionsJson) {
         JsonNode options = JSON.readTree(optionsJson);
         userHandle = base64UrlDecode(options.get("user").get("id").asString());
         byte[] clientData = clientData("webauthn.create", options.get("challenge").asString());
@@ -75,7 +75,7 @@ final class SoftwareAuthenticator {
     }
 
     /** Answers login options: signs the challenge, like {@code navigator.credentials.get}. */
-    String login(String optionsJson) {
+    public String login(String optionsJson) {
         JsonNode options = JSON.readTree(optionsJson);
         byte[] clientData = clientData("webauthn.get", options.get("challenge").asString());
         byte[] authData = concat(rpIdHash(), new byte[] {flags(false)}, counter());
@@ -230,7 +230,7 @@ final class SoftwareAuthenticator {
         return bytes;
     }
 
-    static String base64Url(byte[] value) {
+    public static String base64Url(byte[] value) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(value);
     }
 

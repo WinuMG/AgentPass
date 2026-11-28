@@ -27,6 +27,15 @@ public final class SessionKeys {
     /** Id of the passkey login in progress ({@link String}); the ceremony itself is in Redis. */
     public static final String PASSKEY_LOGIN = "agentpass.passkeyLogin";
 
+    /** Id of the passkey confirmation in progress ({@link String}); the ceremony itself is in Redis. */
+    public static final String PASSKEY_CONFIRM = "agentpass.passkeyConfirm";
+
+    /**
+     * When the logged-in user last confirmed with their own passkey ({@link java.time.Instant}). A risky approval
+     * needs one no older than 5 minutes, and uses it up.
+     */
+    public static final String PASSKEY_CONFIRMED_AT = "agentpass.passkeyConfirmedAt";
+
     /** A login waiting for its TOTP code ({@link MfaPending}); the session is not logged in meanwhile. */
     public static final String MFA_PENDING = "agentpass.mfaPending";
 

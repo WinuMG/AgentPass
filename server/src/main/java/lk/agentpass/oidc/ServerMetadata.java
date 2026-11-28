@@ -60,6 +60,10 @@ public class ServerMetadata {
         // RFC 9207: every answer from /authorize carries iss, so an app can tell which server answered.
         metadata.put("authorization_response_iss_parameter_supported", true);
         metadata.put("claims_supported", CLAIMS_SUPPORTED);
+        // OpenID CIBA, poll mode only: the agent polls /token; the user approves on the /approve page.
+        metadata.put("backchannel_authentication_endpoint", issuer + "/bc-authorize");
+        metadata.put("backchannel_token_delivery_modes_supported", List.of("poll"));
+        metadata.put("backchannel_user_code_parameter_supported", false);
         return Collections.unmodifiableMap(metadata);
     }
 }

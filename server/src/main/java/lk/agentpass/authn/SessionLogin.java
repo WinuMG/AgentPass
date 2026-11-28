@@ -45,6 +45,7 @@ public class SessionLogin {
     public String login(HttpServletRequest request, HttpServletResponse response, UUID userId, String loginMethod) {
         HttpSession session = freshSession(request);
         session.removeAttribute(SessionKeys.MFA_PENDING);
+        forgetConfirmation(session);
         session.setAttribute(SessionKeys.USER_ID, userId);
         session.setAttribute(SessionKeys.AUTH_TIME, clock.instant());
         session.setAttribute(SessionKeys.LOGIN_METHOD, loginMethod);
@@ -65,9 +66,16 @@ public class SessionLogin {
         session.removeAttribute(SessionKeys.USER_ID);
         session.removeAttribute(SessionKeys.AUTH_TIME);
         session.removeAttribute(SessionKeys.LOGIN_METHOD);
+        forgetConfirmation(session);
         session.setAttribute(SessionKeys.MFA_PENDING, new MfaPending(userId, normalizedEmail, clock.instant(), 0));
         csrfTokens.rotate(request, response);
         return MFA_PAGE;
+    }
+
+    /** A passkey confirmation belongs to whoever gave it; it never carries over to the next login. */
+    private static void forgetConfirmation(HttpSession session) {
+        session.removeAttribute(SessionKeys.PASSKEY_CONFIRM);
+        session.removeAttribute(SessionKeys.PASSKEY_CONFIRMED_AT);
     }
 
     /** A new session id stops session fixation: an id an attacker planted before login is now useless. */

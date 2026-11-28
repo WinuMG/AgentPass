@@ -138,6 +138,14 @@ export default function AccountPage() {
             </p>
           </section>
 
+          <section aria-labelledby="approvals-heading">
+            <h2 id="approvals-heading">Approvals</h2>
+            <p>
+              When an agent needs your OK for something risky, such as a payment, it waits here.{' '}
+              <Link to={ROUTES.approve}>Open approvals</Link>
+            </p>
+          </section>
+
           <h2>Passkeys</h2>
           {notice !== undefined && (
             <Alert tone={notice.tone}>

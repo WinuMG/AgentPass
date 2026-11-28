@@ -20,6 +20,7 @@ import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
+import lk.agentpass.ciba.CibaTokenHandler;
 import lk.agentpass.delegation.TokenExchangeHandler;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
 import lk.agentpass.oauth.ClientAuthentication.Failed;
@@ -39,12 +40,13 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * {@code POST /token} (RFC 6749, Section 3.2) with four grants:
+ * {@code POST /token} (RFC 6749, Section 3.2) with five grants:
  * <ul>
  *   <li>{@code authorization_code} (+ PKCE): the app swaps a one-time code for tokens;</li>
  *   <li>{@code refresh_token}: the app swaps its refresh token for new tokens (FR-05);</li>
  *   <li>{@code client_credentials}: a program gets a token for itself, no person involved (FR-06);</li>
- *   <li>Token Exchange (RFC 8693): an AI agent gets a token to act for a user ({@link TokenExchangeHandler}).</li>
+ *   <li>Token Exchange (RFC 8693): an AI agent gets a token to act for a user ({@link TokenExchangeHandler});</li>
+ *   <li>CIBA: an AI agent collects the token for one risky action the user approved ({@link CibaTokenHandler}).</li>
  * </ul>
  * The client is always checked first, then whether it may use the grant, then the grant itself. Answers follow
  * {@link OAuthResponses}.
@@ -68,10 +70,11 @@ public class TokenController {
     private final UserRepository users;
     private final AgentAccess agents;
     private final TokenExchangeHandler tokenExchange;
+    private final CibaTokenHandler ciba;
 
     public TokenController(ClientAuthenticator clientAuthenticator, AuthorizationCodeStore codes,
             TokenService tokens, RefreshTokenService refreshTokens, UserRepository users, AgentAccess agents,
-            TokenExchangeHandler tokenExchange, AuditService audit) {
+            TokenExchangeHandler tokenExchange, CibaTokenHandler ciba, AuditService audit) {
         this.clientAuthenticator = clientAuthenticator;
         this.codes = codes;
         this.tokens = tokens;
@@ -79,6 +82,7 @@ public class TokenController {
         this.users = users;
         this.agents = agents;
         this.tokenExchange = tokenExchange;
+        this.ciba = ciba;
         this.audit = audit;
     }
 
@@ -115,6 +119,7 @@ public class TokenController {
             case GrantTypes.REFRESH_TOKEN -> refreshTokenGrant(client, form);
             case GrantTypes.CLIENT_CREDENTIALS -> clientCredentialsGrant(client, form);
             case GrantTypes.TOKEN_EXCHANGE -> tokenExchange.exchange(client, form, request.getRemoteAddr());
+            case GrantTypes.CIBA -> ciba.poll(client, form);
             default -> throw new IllegalStateException("unreachable: " + grantType);
         };
     }

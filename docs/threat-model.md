@@ -22,6 +22,13 @@
 - [x] Too many login attempts are rate limited (`LoginTest`)
 - [x] A revoked access token is refused by `/userinfo` and reported inactive by `/introspect`
   (`RevocationAndIntrospectionTest`)
+- [x] A risky action needs the user's own approval with their passkey, each time, and its token is collected once
+  (`CibaFlowTest.approvedWithAPasskeyTheAgentCollectsOneShortTokenForThatActionOnce`,
+  `CibaFlowTest.approvingNeedsAFreshConfirmationWithKasunsOwnPasskeyEachTime`)
+- [x] An approval message with HTML, line breaks or invisible characters is refused, never shown
+  (`BindingMessagesTest`, `CibaFlowTest.eachBadRequestSaysWhatIsWrong`)
+- [x] An agent cannot find out which emails have accounts through CIBA
+  (`CibaFlowTest.anUnknownEmailAndAUserWhoNeverAllowedTheAgentGetTheSameAnswer`)
 - [x] The audit log cannot be changed or emptied, and never holds a token, secret or code
   (`AuditTrailTest.theLogCannotBeChangedOrEmptied`, `AuditTrailTest.theWholeStoryIsInTheLogAndNoSecretEverIs`)
 

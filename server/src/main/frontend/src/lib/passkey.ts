@@ -1,4 +1,4 @@
-// Passkeys (WebAuthn) in the browser: add one to the account, or sign in with one.
+// Passkeys (WebAuthn) in the browser: add one to the account, sign in with one, or confirm it's you.
 //
 // The server sends the options as JSON with binary values in base64url; the browser needs ArrayBuffers. New
 // browsers convert with PublicKeyCredential.parse*OptionsFromJSON and credential.toJSON(); older ones (Safari
@@ -89,6 +89,24 @@ export async function signInWithPasskey({
     throw new PasskeyError('Cancelled or timed out', true)
   }
   return apiPost<{ next: string }>('/api/auth/passkey/login/finish', { credential: credentialJson(credential) })
+}
+
+/**
+ * "Confirm it's you" for a user who is already logged in, before a risky approval: only this account's passkeys
+ * are offered, and who is logged in never changes. The server may answer 409 no_passkey (an ApiError).
+ */
+export async function confirmWithPasskey(): Promise<void> {
+  const options = await apiPost<Json>('/api/auth/passkey/confirm/start')
+  let credential: Credential | null
+  try {
+    credential = await navigator.credentials.get({ publicKey: requestOptions(options) })
+  } catch (error) {
+    throw friendly(error)
+  }
+  if (!(credential instanceof PublicKeyCredential)) {
+    throw new PasskeyError('Cancelled or timed out', true)
+  }
+  await apiPost<void>('/api/auth/passkey/confirm/finish', { credential: credentialJson(credential) })
 }
 
 function friendly(error: unknown): PasskeyError {
