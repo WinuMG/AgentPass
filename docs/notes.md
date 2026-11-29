@@ -60,7 +60,22 @@
   addressed to that MCP server (`aud`), which must refuse tokens meant for anyone else.
 - MCP servers publish RFC 9728 protected resource metadata, answer 401 with `WWW-Authenticate: Bearer
   resource_metadata=...`, and 403 `insufficient_scope` with the scopes needed (step-up).
-- Still missing in AgentPass, due before the MCP server days: **`resource` in the authorization code flow** (app
-  tokens are still addressed to the client id; only Token Exchange and CIBA tokens are addressed to an API), and
-  **Client ID Metadata Documents** (outbound fetches need SSRF guards, size and time limits, and caching).
+- Still missing in AgentPass: **Client ID Metadata Documents** (outbound fetches need SSRF guards, size and time
+  limits, and caching). `resource` in the authorization code flow was added on Day 38.
+
+## Week 6 so far (14–17 Dec 2026): tokens bound to one API, and the MediBot tool server
+
+- Learned: `aud` is what makes a stolen token useless elsewhere. With `resource` (RFC 8707) every token names one
+  API, holds only that API's scopes, and every API refuses tokens that do not name it.
+- Learned: a new feature can open a side door. Letting an agent ask for an API token at login would have given it a
+  token for the tools with no `act` claim, skipping delegation; `/authorize` refuses `resource` for agents.
+- Learned: in MCP SDK 2 `FastMCP` is `MCPServer`. Its bearer middleware and `get_access_token()` were reused, but the
+  401/403 answers are our own, so the 401 can point at where the server really runs (`PUBLIC_URL`) while `aud`
+  keeps its stable name (`RESOURCE`).
+- Hard: a resource server must check the scope of the tool being called, which is inside the JSON-RPC body. The gate
+  reads the body, checks every `tools/call` (a batch cannot hide one), then hands the same bytes on; each tool checks
+  again.
+- Hard: a key cache must not become an amplifier. Random key ids could make the server download AgentPass's keys on
+  every request; an unknown id now refreshes at most once a minute, and a failed download refuses tokens rather than
+  letting them in.
 

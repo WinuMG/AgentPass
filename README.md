@@ -333,6 +333,47 @@ or `http://[::1]` redirect URI, `/authorize` accepts any port (OAuth 2.1, Sectio
 query must still match exactly, and `/token` must name the very same URI. `localhost` and https URIs are always
 compared letter by letter.
 
+### Tokens for one API (`resource`, RFC 8707)
+
+A token can be made for one API, and then works nowhere else (FR-14). The APIs are listed in `agentpass.resources`
+(`application.yml`), each with its name and the scopes it accepts:
+
+```yaml
+agentpass:
+  resources:
+    - uri: https://mcp.medibot.local
+      name: MediBot tools
+      scopes: [doctors:read, appointments:book, medicine:order, payments:write, records:read]
+```
+
+- **`resource` on `/authorize`:**
+  - the app names the API, which must be one of the list (`invalid_target`);
+  - the consent page shows "… wants to use **MediBot tools** (https://mcp.medibot.local) to: …";
+  - a scope the API doesn't accept is refused (`invalid_scope` "https://mcp.medibot.local does not accept: X"),
+    never quietly dropped;
+  - `openid`, `profile` and `email` are about the login, so they go into the ID token but never into a token for
+    an API.
+- **`/token`:**
+  - the access token's `aud` is that API, and it holds only scopes the API accepts;
+  - `resource` there may be left out, or must be the same API: asking for another one is `invalid_target`;
+  - the refresh token remembers its API, so refreshed tokens are for it too;
+  - `client_credentials` also takes `resource` (for an agent, only one of its own APIs).
+- **Token Exchange and CIBA:** the agent's API must also be in the list, and their tokens hold only scopes that
+  API accepts.
+- **Agents never get an API token at login.** `/authorize` refuses `resource` from an AI agent (`invalid_target`).
+  Otherwise its login token could call the tools as the user with no `act` claim, skipping delegation. Agents get
+  API tokens through Token Exchange or CIBA only.
+- An agent's APIs must be in the list when it is registered (the console offers them as checkboxes).
+- Without `resource` nothing changes: the token is for the app (`aud` = its client id).
+- Every API must accept only tokens whose `aud` is its own name. The MediBot MCP server does
+  ([`medibot/mcp-server`](medibot/mcp-server)): it checks signature, `iss`, `aud`, `exp` and each tool's scope.
+
+**Try it:** start the MCP server against your AgentPass
+(`cd medibot/mcp-server && AUTHORIZATION_SERVER=http://localhost:8080 uv run python server.py`), then run
+`uv run tests/scripts/delegation.py --client-id agent-medibot-xxxx --login-hint you@example.com --mcp-url
+http://localhost:8000/mcp --skip-ciba`. With the delegated token it searches doctors, then books the first free
+slot for you, with MediBot recorded as `booked_by`.
+
 ### Audit log
 
 Every security event is one row in `audit_events` (FR-15): time, event, user, agent, client, scopes, IP, result

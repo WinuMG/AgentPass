@@ -16,6 +16,8 @@
 6. A risky action (CIBA, FR-13): the agent asks you to approve one payment, you approve it on your phone at
    /approve with your passkey, and the agent polls /token until it gets a short, single-use token for that payment.
    --skip-ciba stops after step 5.
+With --mcp-url (the MediBot MCP server, e.g. http://localhost:8000/mcp), step 5 is followed by real tool calls with
+the delegated token: search_doctors, then book_appointment on the first free slot.
 Any failed step or check exits non-zero.
 
     uv run tests/scripts/delegation.py --client-id agent-medibot-xxxx --login-hint kasun@example.com
@@ -85,6 +87,7 @@ def parse_args() -> argparse.Namespace:
         "--exchange-scope", default=None, help="what the agent asks for in the exchange (default: all you allowed)"
     )
     parser.add_argument("--skip-ciba", action="store_true", help="stop after the exchange (no payment approval)")
+    parser.add_argument("--mcp-url", help="the MediBot MCP endpoint to call with the delegated token")
     parser.add_argument("--login-hint", help="your email, for the approval request (asked for when missing)")
     parser.add_argument("--ciba-scope", default="payments:write", help="the risky scope to ask approval for")
     parser.add_argument(
@@ -196,6 +199,8 @@ def run(http: httpx.Client, args: argparse.Namespace, secret: str) -> int:
         ("typ is at+jwt", str(header.get("typ", "")).lower() == "at+jwt"),
     ]
     failed = report(checks)
+    if args.mcp_url:
+        failed += use_tools(http, args.mcp_url, delegated, granted)
     if args.skip_ciba:
         return finish(failed)
     return finish(failed + ciba(http, metadata, auth, args, issuer, subject_claims.get("sub")))
@@ -305,6 +310,62 @@ def introspect_twice(
         ("the first introspection says active", answers[0] is True),
         ("every later introspection says inactive (one payment only)", answers[1] is False),
     ]
+
+
+def use_tools(http: httpx.Client, url: str, token_value: str, scopes: set[str]) -> int:
+    """The delegated token at work: the MCP server checks it and runs the tools for you."""
+    step(5, "The agent uses the MediBot tools with the delegated token")
+    found = tool_call(http, url, token_value, "search_doctors", {"date": next_weekday(0)})
+    if "error" in found:
+        print(f"    search_doctors refused: {found['error']}")
+        return 1
+    doctors = found.get("result", found)
+    free = [(d["id"], slot) for d in doctors for slot in d.get("free_slots", [])]
+    print(f"    search_doctors: {len(doctors)} doctors, {len(free)} free slots on {next_weekday(0)}")
+    if "appointments:book" not in scopes:
+        print("    (no appointments:book in the token, so no booking is tried)")
+        return 0
+    if not free:
+        print("    no free slot to book")
+        return 1
+    doctor_id, slot = free[0]
+    booked = tool_call(
+        http, url, token_value, "book_appointment", {"doctor_id": doctor_id, "date_time": f"{next_weekday(0)}T{slot}"}
+    )
+    if "error" in booked:
+        print(f"    book_appointment refused: {booked['error']}")
+        return 1
+    print(
+        f"    booked {booked['doctor']} at {booked['starts_at']}: patient={booked['patient']}, "
+        f"booked_by={booked['booked_by']}"
+    )
+    return 0
+
+
+def tool_call(http: httpx.Client, url: str, token_value: str, tool: str, arguments: dict) -> dict:
+    """One MCP tools/call over Streamable HTTP; {"error": ...} when it is refused."""
+    response = http.post(
+        url,
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
+        headers={"Authorization": f"Bearer {token_value}", "Accept": "application/json, text/event-stream"},
+    )
+    if response.status_code in (401, 403):
+        return {"error": f"HTTP {response.status_code} {response.headers.get('www-authenticate', '')}"}
+    if response.status_code != 200:
+        return {"error": f"HTTP {response.status_code}"}
+    result = body_of(response).get("result", {})
+    text = result.get("content", [{}])[0].get("text", "") if result.get("content") else ""
+    if result.get("isError"):
+        return {"error": text}
+    structured = result.get("structuredContent")
+    return structured if structured is not None else json.loads(text or "{}")
+
+
+def next_weekday(weekday: int) -> str:
+    """The next date (YYYY-MM-DD, not today) that falls on this weekday (0 = Monday)."""
+    today = time.localtime()
+    days = (weekday - today.tm_wday) % 7 or 7
+    return time.strftime("%Y-%m-%d", time.localtime(time.time() + days * 86400))
 
 
 def report(checks: list[tuple[str, bool]]) -> int:

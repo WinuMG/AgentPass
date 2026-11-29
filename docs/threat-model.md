@@ -34,6 +34,14 @@
 - [x] A self-registered app cannot get risky scopes, machine grants or a redirect to an http site
   (`RegistrationTest.eachBadRegistrationSaysWhatIsWrong`)
 - [x] A loopback redirect may change its port but nothing else (`RedirectUrisTest`)
+- [x] A token for one API is refused by another (`ResourceIndicatorTest.aTokenForTheMediBotToolsWorksThereAndNowhereElse`,
+  MediBot: `test_auth.py::test_a_token_for_another_api_is_refused`)
+- [x] An agent cannot get an API token from the user's login and skip delegation
+  (`ResourceIndicatorTest.anAgentCannotSkipDelegationByAskingForTheApiAtLogin`)
+- [x] The MCP server refuses tokens that are unsigned, HS256-forged, ID tokens, expired or from another issuer
+  (`medibot/mcp-server/tests/test_auth.py`)
+- [x] A tool needs its own scope (403 `insufficient_scope`), and a program's own token cannot book for anyone
+  (`medibot/mcp-server/tests/test_server.py`)
 - [x] The audit log cannot be changed or emptied, and never holds a token, secret or code
   (`AuditTrailTest.theLogCannotBeChangedOrEmptied`, `AuditTrailTest.theWholeStoryIsInTheLogAndNoSecretEverIs`)
 
