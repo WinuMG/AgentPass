@@ -213,7 +213,7 @@ and so is each refusal after the agent has authenticated (`token.exchange_denied
 **Try it end to end** with [`tests/scripts/delegation.py`](tests/scripts/delegation.py) (needs [uv](https://docs.astral.sh/uv/)):
 
 ```bash
-uv run tests/scripts/delegation.py --client-id agent-medibot-xxxx    # asks for the agent's secret, without echo
+uv run tests/scripts/delegation.py --client-id agent-medibot-xxxx --login-hint kasun@example.com
 ```
 
 It prints a login URL. Open it, log in as the agent's user and allow it; the browser then lands on the redirect URI
@@ -224,6 +224,15 @@ scopes only what was asked, at most 15 minutes, no refresh token). It exits non-
 Options: `--base` (default `http://localhost:8080`), `--redirect-uri`, `--scope`, `--resource`,
 `--exchange-scope` (for example `doctors:read medicine:order` to see a refusal) and `--show-tokens` (raw tokens are
 hidden by default). The secret can also come from `AGENTPASS_CLIENT_SECRET`, and the redirect URL from stdin.
+
+It then goes on to the risky part (Milestone 3; `--skip-ciba` stops before it). The agent asks you to approve
+"Pay LKR 2,500 to City Pharmacy" (`--binding-message`, `--ciba-scope`, default `payments:write`) and prints
+"Approve on your phone now". It polls `/token` at the server's interval, waiting 5 s longer on `slow_down`, until
+you approve on `/approve`. Then it checks the payment token: `act`, `aud`, exactly the approved scope,
+`single_use: true`, and at most 5 minutes. With `--introspect-client-id medibot-api` (secret from
+`AGENTPASS_INTROSPECT_SECRET`) it also introspects the token twice, to show "active" the first time and "inactive"
+after. The audit log then holds, in order: `agent.registered` → `consent.granted` → `token.exchanged` →
+`ciba.requested` → `ciba.approved` → `token.issued`.
 
 **Revoking** (FR-11): Kasun sees every agent that may act for him on **Connected agents** (`/account/agents`, linked
 from the account page) and can revoke one at any moment; admins can do the same on the console's **Consents** page.
@@ -268,6 +277,10 @@ scope such as `payments:write`; MediBot asks Kasun instead, and Kasun approves o
    After Approve it gets the token **once**: `sub` = Kasun, `act` = MediBot, `aud` = the API, `cid` = the consent,
    only the approved scopes, for 5 minutes (`agentpass.ciba-token-ttl`), with no refresh or ID token. If the
    consent was revoked, or the agent stopped, after the approval, the answer is `access_denied`.
+4. **One payment, once.** The token says `"single_use": true`. The first `/introspect` of it answers `active: true`
+   (with `single_use: true`); every later one answers `active: false`. Redis keeps `used-jti:<jti>` (set only if
+   absent, so two APIs asking at the same moment cannot both hear "active") until the token expires. An API that
+   only checks the JWT locally cannot enforce this, so the MediBot pay tool always introspects.
 
 Redis keeps each request under the SHA-256 of its `auth_req_id`, so the ticket itself is never stored or logged.
 The audit log gets `ciba.requested`, `ciba.request_denied`, `ciba.approved` and `ciba.denied`, each with the
@@ -276,6 +289,49 @@ exact message, and `token.issued` (grant type `ciba`).
 **On a real phone:** passkeys need HTTPS, so open AgentPass through a tunnel (for example `cloudflared tunnel
 --url http://localhost:8080`). Start the server with `AGENTPASS_ISSUER`, `AGENTPASS_WEBAUTHN_RP_ID` (the tunnel's
 host name) and `AGENTPASS_WEBAUTHN_ORIGINS` set to the tunnel's URL, and add a passkey on the phone first.
+
+**Phone notification (optional):** set `AGENTPASS_CIBA_NTFY_TOPIC` to a long random topic (letters, digits, `-`,
+`_`) and subscribe to it in the [ntfy](https://ntfy.sh) app. Each new request then pushes "An AI agent is waiting
+for your approval", with a tap-through link to `/approve`. ntfy.sh is public, so the push never carries the message,
+the email or any name; those are shown only after you log in. `AGENTPASS_CIBA_NTFY_URL` points to a self-hosted
+ntfy instead. It is sent in the background; if ntfy is down, only a warning is logged.
+
+### Apps that register themselves (`POST /register`)
+
+MCP clients and other apps can get a `client_id` without an admin (OAuth Dynamic Client Registration, RFC 7591;
+FR-14). Discovery lists it as `registration_endpoint`.
+
+```bash
+curl -X POST http://localhost:8080/register -H "Content-Type: application/json" -d '{
+  "client_name": "Desktop MCP client", "application_type": "native",
+  "redirect_uris": ["http://127.0.0.1:9999/callback"], "token_endpoint_auth_method": "none",
+  "scope": "openid email doctors:read"}'
+# 201 {"client_id":"dyn-...","client_id_issued_at":...,"grant_types":["authorization_code"],...}
+```
+
+Nobody checked who registered, so a self-registered app gets less than one an admin adds:
+
+- **Code flow only, always with PKCE.** `grant_types` may be `authorization_code` and `refresh_token`. Never
+  `client_credentials`, Token Exchange or CIBA: there are no machine or agent identities without an admin.
+  `token_endpoint_auth_method` is `none` (public, the usual choice for MCP clients), `client_secret_basic` or
+  `client_secret_post` (the secret is shown once and stored only as a hash).
+- **Low-risk scopes only:** `openid profile email doctors:read appointments:book` (default `openid`). Asking for
+  anything else, such as `payments:write` or `records:read`, is refused with `invalid_client_metadata`.
+- **Redirect URIs** follow the same rule as admin-added apps (`invalid_redirect_uri`): exact https URLs, or plain
+  http only for `localhost`, `127.0.0.1` and `[::1]`. An `application_type` of `web` (the default) may not use
+  loopback addresses; a desktop or CLI client registers as `native`.
+- **The name is plain text** (at most 100 letters, digits, spaces and simple punctuation). The consent page shows a
+  warning that the app registered itself and nobody checked who made it, and where it will send the user back.
+- At most **10 registration requests per IP address per hour** (429 `rate_limited`). Unknown fields are ignored;
+  `jwks`, `jwks_uri` and `software_statement` are refused.
+- Admins see these apps on the **Apps** page with a "Self-registered" badge (filter: All / Added by an admin /
+  Self-registered) and the address they came from, and can delete or edit them; they can never turn PKCE off. The
+  app cannot update or delete itself (RFC 7592 is not offered). Each registration is audited (`client.registered`).
+
+**Loopback redirect ports.** A desktop app listens on whatever port is free, so for a registered `http://127.0.0.1`
+or `http://[::1]` redirect URI, `/authorize` accepts any port (OAuth 2.1, Section 8.4.2). Scheme, host, path and
+query must still match exactly, and `/token` must name the very same URI. `localhost` and https URIs are always
+compared letter by letter.
 
 ### Audit log
 

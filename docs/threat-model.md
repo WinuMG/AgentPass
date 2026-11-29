@@ -29,11 +29,20 @@
   (`BindingMessagesTest`, `CibaFlowTest.eachBadRequestSaysWhatIsWrong`)
 - [x] An agent cannot find out which emails have accounts through CIBA
   (`CibaFlowTest.anUnknownEmailAndAUserWhoNeverAllowedTheAgentGetTheSameAnswer`)
+- [x] A payment token works once: the second introspection says inactive
+  (`CibaFlowTest.thePaymentTokenIsActiveForItsFirstIntrospectionOnly`)
+- [x] A self-registered app cannot get risky scopes, machine grants or a redirect to an http site
+  (`RegistrationTest.eachBadRegistrationSaysWhatIsWrong`)
+- [x] A loopback redirect may change its port but nothing else (`RedirectUrisTest`)
 - [x] The audit log cannot be changed or emptied, and never holds a token, secret or code
   (`AuditTrailTest.theLogCannotBeChangedOrEmptied`, `AuditTrailTest.theWholeStoryIsInTheLogAndNoSecretEverIs`)
 
 Known gap: revoking a refresh token family (through `/revoke` or reuse detection) does not deny-list the access
 tokens already issued from it, because their `jti` is not recorded. They stay valid for at most 15 minutes.
+
+Known gap: anyone can register an app (rate limited per IP). Its name is unchecked, so the consent page warns
+that it registered itself and shows where the user will be sent back. Old unused self-registered apps are not yet
+cleaned up automatically.
 
 Known gap: the audit log records the address of the connection. Behind a reverse proxy that is the proxy's address
 until `X-Forwarded-For` is trusted from that proxy only (planned with the deployment work).

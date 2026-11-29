@@ -31,3 +31,36 @@
 - Learned: a JWT can be stopped early if it names its consent (`cid`): introspection checks a Redis mark first and the database decides, so losing Redis data never brings a revoked consent back.
 - Hard: the Redis mark must be set only after the database commits (`afterCommit`); otherwise a rolled-back revocation would still stop tokens, or a committed one might not.
 - Hard: Token Exchange has many ways to be wrong (an actor token of another agent, a subject token given to another client, an already delegated token). Each needed its own test and its own reason in the log.
+
+## Week 5 (7–13 Dec 2026): the audit trail and risky actions
+
+- Learned: an audit row for a failure must be written in its own transaction. Otherwise the rollback of the work it
+  describes takes the evidence with it.
+- Learned: CIBA is two users of one ticket. The agent polls with a bearer secret (only its hash is stored); the
+  person decides on a page that never sees that secret. Lua scripts keep "approve", "deny", "poll" and "collect"
+  from ever interleaving.
+- Learned: "approve with a fresh passkey" must not reuse login. A login can switch the session to whoever's passkey
+  answered; a confirmation offers only this user's passkeys and is used up by one approval.
+- Hard: a single-use token only works where someone counts its uses. A JWT checked offline cannot know it was used,
+  so the first `/introspect` records it, and payment APIs must introspect.
+- Hard: tests that need Docker cannot run when Docker is off. Code that "compiles and looks right" is not tested
+  code; the CIBA tests were only proven on the catch-up day.
+
+## What MCP asks of an authorization server (spec 2026-07-28)
+
+- OAuth 2.1 for public and confidential clients (done), and one of RFC 8414 metadata or OpenID Connect discovery
+  (both served). RFC 9207 `iss` in every authorization response (done) and
+  `authorization_response_iss_parameter_supported: true` (done).
+- Client registration, in the client's order of preference: pre-registered, then **Client ID Metadata Documents**
+  (SHOULD: the `client_id` is an https URL the server fetches, checks and caches; advertised as
+  `client_id_metadata_document_supported`), then **Dynamic Client Registration** (MAY, deprecated but kept for at
+  least a year; `registration_endpoint`). Clients must send `application_type` (`native` for desktop and CLI).
+- PKCE S256 always (done). Loopback redirect URIs with any port (done, OAuth 2.1 Section 8.4.2).
+- Resource indicators (RFC 8707): MCP clients send `resource` on `/authorize` and `/token`, and the token must be
+  addressed to that MCP server (`aud`), which must refuse tokens meant for anyone else.
+- MCP servers publish RFC 9728 protected resource metadata, answer 401 with `WWW-Authenticate: Bearer
+  resource_metadata=...`, and 403 `insufficient_scope` with the scopes needed (step-up).
+- Still missing in AgentPass, due before the MCP server days: **`resource` in the authorization code flow** (app
+  tokens are still addressed to the client id; only Token Exchange and CIBA tokens are addressed to an API), and
+  **Client ID Metadata Documents** (outbound fetches need SSRF guards, size and time limits, and caching).
+
