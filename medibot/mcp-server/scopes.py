@@ -1,7 +1,12 @@
 """Tool-to-scope mapping and protected resource metadata (project documentation, Sections 7.5 and 8.1)."""
 
-RESOURCE = "https://mcp.medibot.local"
-AUTHORIZATION_SERVER = "https://agentpass.local"
+from __future__ import annotations
+
+from settings import Settings
+
+_DEFAULTS = Settings.from_env()
+RESOURCE = _DEFAULTS.resource
+AUTHORIZATION_SERVER = _DEFAULTS.authorization_server
 
 # Every MCP tool and the one scope its access token must carry.
 TOOL_SCOPES: dict[str, str] = {
@@ -13,12 +18,15 @@ TOOL_SCOPES: dict[str, str] = {
 }
 
 
-def protected_resource_metadata() -> dict:
+def protected_resource_metadata(settings: Settings | None = None) -> dict:
     """Body of GET /.well-known/oauth-protected-resource (RFC 9728)."""
+    settings = settings or _DEFAULTS
     return {
-        "resource": RESOURCE,
-        "authorization_servers": [AUTHORIZATION_SERVER],
+        "resource": settings.resource,
+        "authorization_servers": [settings.authorization_server],
         "scopes_supported": sorted(set(TOOL_SCOPES.values())),
+        "bearer_methods_supported": ["header"],
+        "resource_name": "MediBot tools",
     }
 
 
