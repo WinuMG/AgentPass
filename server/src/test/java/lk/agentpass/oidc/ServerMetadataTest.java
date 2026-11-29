@@ -44,7 +44,8 @@ class ServerMetadataTest {
                 .isEqualTo("https://id.example.com/bc-authorize");
         assertThat(document.get("backchannel_token_delivery_modes_supported")).isEqualTo(List.of("poll"));
         assertThat(document.get("backchannel_user_code_parameter_supported")).isEqualTo(false);
-        assertThat(document).doesNotContainKeys("registration_endpoint", "end_session_endpoint");
+        assertThat(document.get("registration_endpoint")).isEqualTo("https://id.example.com/register");
+        assertThat(document).doesNotContainKeys("end_session_endpoint", "client_id_metadata_document_supported");
     }
 
     @Test

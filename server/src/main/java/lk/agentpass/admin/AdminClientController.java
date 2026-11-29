@@ -2,6 +2,7 @@ package lk.agentpass.admin;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lk.agentpass.admin.AdminClientService.ClientView;
@@ -76,6 +77,9 @@ public class AdminClientController {
             errors.put("id", "This id is reserved; choose another");
         } else if (body.id().startsWith(ClientRules.AGENT_ID_PREFIX)) {
             errors.put("id", "Ids starting with \"" + ClientRules.AGENT_ID_PREFIX + "\" are for AI agents");
+        } else if (body.id().startsWith(ClientRules.DYNAMIC_ID_PREFIX)) {
+            errors.put("id", "Ids starting with \"" + ClientRules.DYNAMIC_ID_PREFIX
+                    + "\" are for self-registered apps");
         }
         if (!errors.isEmpty()) {
             return ApiProblems.validation(errors);
@@ -105,8 +109,11 @@ public class AdminClientController {
         if (body.type() != null && !body.type().equals(current.type())) {
             return ApiProblems.validation(Map.of("type", "The type of an app cannot change; create a new app"));
         }
-        Map<String, String> errors = ClientRules.check(body.name(), current.type(), body.uris(), body.scopes(),
-                body.grants(), body.pkceRequired());
+        Map<String, String> errors = new LinkedHashMap<>(ClientRules.check(body.name(), current.type(), body.uris(),
+                body.scopes(), body.grants(), body.pkceRequired()));
+        if (current.dynamic() && !body.pkceRequired()) {
+            errors.putIfAbsent("requirePkce", "A self-registered app always needs PKCE");
+        }
         if (!errors.isEmpty()) {
             return ApiProblems.validation(errors);
         }

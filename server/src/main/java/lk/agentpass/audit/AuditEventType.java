@@ -46,6 +46,9 @@ public enum AuditEventType {
     CIBA_APPROVED("ciba.approved", Set.of("request_id", "binding_message", "method")),
     CIBA_DENIED("ciba.denied", Set.of("request_id", "binding_message")),
 
+    // Apps that registered themselves (POST /register; client_id says which, ip where from)
+    CLIENT_REGISTERED("client.registered", Set.of("client_name", "auth_method", "grant_types")),
+
     // Admins (user_id is the account acted on; admin_id says who acted)
     ADMIN_CLIENT_CREATED("admin.client_created", Set.of("admin_id")),
     ADMIN_CLIENT_UPDATED("admin.client_updated", Set.of("admin_id")),

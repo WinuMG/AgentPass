@@ -53,6 +53,14 @@ public class Client {
     @Column(name = "require_pkce", nullable = false)
     private boolean requirePkce = true;
 
+    /** Registered itself through {@code POST /register} (V10): no admin checked it. */
+    @Column(nullable = false, updatable = false)
+    private boolean dynamic;
+
+    /** Where a self-registration came from; {@code null} for admin-added apps. */
+    @Column(name = "registered_ip", length = 45, updatable = false)
+    private String registeredIp;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -83,6 +91,21 @@ public class Client {
         return new Client(id, name, TYPE_PUBLIC, null, redirectUris, allowedScopes, grantTypes);
     }
 
+    /**
+     * An app that registered itself (RFC 7591). It always needs PKCE, even when confidential.
+     *
+     * @param secretHash the secret's hash for a confidential app, {@code null} for a public one
+     * @param ip         the address the registration came from
+     */
+    public static Client selfRegistered(String id, String name, String secretHash, List<String> redirectUris,
+            List<String> allowedScopes, List<String> grantTypes, String ip) {
+        Client client = new Client(id, name, secretHash == null ? TYPE_PUBLIC : TYPE_CONFIDENTIAL, secretHash,
+                redirectUris, allowedScopes, grantTypes);
+        client.dynamic = true;
+        client.registeredIp = ip;
+        return client;
+    }
+
     @PrePersist
     void onCreate() {
         createdAt = Instant.now();
@@ -101,11 +124,15 @@ public class Client {
     /**
      * Turns "Require PKCE" on or off.
      *
-     * @throws IllegalArgumentException when turning it off for a public client: PKCE is all a public client has
+     * @throws IllegalArgumentException when turning it off for a public client (PKCE is all it has) or a
+     *         self-registered one
      */
     public void changeRequirePkce(boolean required) {
         if (!required && !isConfidential()) {
             throw new IllegalArgumentException("A public client always needs PKCE");
+        }
+        if (!required && dynamic) {
+            throw new IllegalArgumentException("A self-registered app always needs PKCE");
         }
         requirePkce = required;
     }
@@ -176,6 +203,15 @@ public class Client {
     /** Whether {@code /authorize} needs a PKCE challenge; always true for a public client. */
     public boolean requiresPkce() {
         return requirePkce;
+    }
+
+    /** Registered itself through {@code POST /register}: no admin checked who made it. */
+    public boolean isDynamic() {
+        return dynamic;
+    }
+
+    public String getRegisteredIp() {
+        return registeredIp;
     }
 
     public Instant getCreatedAt() {

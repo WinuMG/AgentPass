@@ -312,10 +312,18 @@ class TokenEndpointTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"password", "implicit", "urn:openid:params:grant-type:ciba"})
+    @ValueSource(strings = {"password", "implicit"})
     void otherGrantTypesAreUnsupported(String grantType) throws Exception {
         refused(mvc.perform(post("/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .formField("grant_type", grantType).with(httpBasic(appA, SECRET_A))), 400, "unsupported_grant_type");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"urn:openid:params:grant-type:ciba", "urn:ietf:params:oauth:grant-type:token-exchange"})
+    void agentGrantsAreRefusedToAnApp(String grantType) throws Exception {
+        // Supported by the server, but only AI agents are ever registered with them.
+        refused(mvc.perform(post("/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .formField("grant_type", grantType).with(httpBasic(appA, SECRET_A))), 400, "unauthorized_client");
     }
 
     @Test

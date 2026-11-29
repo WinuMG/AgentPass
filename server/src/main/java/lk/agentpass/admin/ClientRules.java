@@ -23,6 +23,8 @@ public final class ClientRules {
     static final Set<String> RESERVED_IDS = Set.of("options");
     /** Client ids of AI agents start with this; apps may not, so an app can never pass for an agent. */
     public static final String AGENT_ID_PREFIX = "agent-";
+    /** Client ids of self-registered apps ({@code POST /register}) start with this; admins may not use it. */
+    public static final String DYNAMIC_ID_PREFIX = "dyn-";
     static final int MAX_NAME_LENGTH = 200;
     public static final int MAX_REDIRECT_URIS = 10;
 

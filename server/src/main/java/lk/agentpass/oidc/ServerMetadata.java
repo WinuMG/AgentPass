@@ -44,6 +44,8 @@ public class ServerMetadata {
         metadata.put("jwks_uri", issuer + "/jwks.json");
         metadata.put("revocation_endpoint", issuer + "/revoke");
         metadata.put("introspection_endpoint", issuer + "/introspect");
+        // RFC 7591: apps (MCP clients) may register themselves, with a reduced set of scopes and grants.
+        metadata.put("registration_endpoint", issuer + "/register");
         metadata.put("scopes_supported", ScopeDescriptions.supported());
         metadata.put("response_types_supported", List.of("code"));
         metadata.put("response_modes_supported", List.of("query"));

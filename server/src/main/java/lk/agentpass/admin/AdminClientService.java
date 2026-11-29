@@ -140,15 +140,22 @@ public class AdminClientService {
      * @param requirePkce whether {@code /authorize} needs PKCE (always true for a public app)
      * @param agent       the client of an AI agent: shown, but managed on the Agents page
      */
+    /**
+     * An app as the console shows it.
+     *
+     * @param dynamic      it registered itself ({@code POST /register}); no admin checked it
+     * @param registeredIp where that registration came from, or {@code null}
+     */
     public record ClientView(String id, String name, String type, List<String> redirectUris,
             List<String> allowedScopes, List<String> grantTypes, boolean requirePkce, boolean agent,
-            Instant createdAt) {
+            boolean dynamic, String registeredIp, Instant createdAt) {
 
         static ClientView of(Client client, boolean agent) {
             return new ClientView(client.getId(), client.getName(),
                     client.isConfidential() ? Client.TYPE_CONFIDENTIAL : Client.TYPE_PUBLIC,
                     client.getRedirectUris(), client.getAllowedScopes(), client.getGrantTypes(),
-                    client.requiresPkce(), agent, client.getCreatedAt());
+                    client.requiresPkce(), agent, client.isDynamic(), client.getRegisteredIp(),
+                    client.getCreatedAt());
         }
     }
 
