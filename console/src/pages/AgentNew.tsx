@@ -77,7 +77,10 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
   const [allowed, setAllowed] = useState<string[]>([])
   const [risky, setRisky] = useState<string[]>([])
   const [uris, setUris] = useState('')
-  const [resources, setResources] = useState('')
+  // With one known API (the usual case) it is ticked already.
+  const [apis, setApis] = useState<string[]>(() =>
+    options.resources.length === 1 ? [options.resources[0]!.uri] : [],
+  )
   const [expiry, setExpiry] = useState(() => localDate(DEFAULT_DAYS))
   const [errors, setErrors] = useState<FieldErrors<Field>>({})
   const [formError, setFormError] = useState<string | null>(null)
@@ -110,7 +113,6 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
       return
     }
     const { values, lines } = redirectLines(uris)
-    const apis = redirectLines(resources)
     const order = options.scopes.map((scope) => scope.name)
     saving.current = true
     setBusy(true)
@@ -124,12 +126,12 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
           allowedScopes: order.filter((scope) => allowed.includes(scope)),
           riskyScopes: order.filter((scope) => risky.includes(scope) && allowed.includes(scope)),
           redirectUris: values,
-          allowedResources: apis.values,
+          allowedResources: options.resources.map((api) => api.uri).filter((uri) => apis.includes(uri)),
           expiresAt: endOfLocalDay(expiry),
         }),
       )
     } catch (error) {
-      const mapped = problemToFields(error, FIELDS, { redirectUris: lines, allowedResources: apis.lines })
+      const mapped = problemToFields(error, FIELDS, { redirectUris: lines })
       setErrors(mapped.fields)
       setFormError(mapped.message)
       setFocusRequest((count) => count + 1)
@@ -262,29 +264,37 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
         {errorFor('redirectUris')}
       </div>
 
-      <div className="field">
-        <label htmlFor={`${ids}-resources`}>API resources</label>
-        <textarea
-          id={`${ids}-resources`}
-          ref={(element) => {
-            targets.current.allowedResources = element
-          }}
-          value={resources}
-          onChange={(event) => setResources(event.target.value)}
-          rows={2}
-          maxLength={5 * 2048}
-          spellCheck={false}
-          autoComplete="off"
-          placeholder="https://mcp.medibot.local"
-          aria-invalid={errors.allowedResources ? true : undefined}
-          aria-describedby={describedBy('allowedResources', true)}
-        />
+      <fieldset aria-describedby={describedBy('allowedResources', true)}>
+        <legend>APIs (what its delegated tokens can be for)</legend>
+        {options.resources.length === 0 && (
+          <p className="muted">No API is configured on the server (agentpass.resources), so no agent can be added.</p>
+        )}
+        {options.resources.map((api, index) => (
+          <label className="check" key={api.uri}>
+            <input
+              type="checkbox"
+              ref={(element) => {
+                if (index === 0) {
+                  targets.current.allowedResources = element
+                }
+              }}
+              checked={apis.includes(api.uri)}
+              onChange={(event) =>
+                setApis((current) =>
+                  event.target.checked ? [...current.filter((uri) => uri !== api.uri), api.uri]
+                    : current.filter((uri) => uri !== api.uri),
+                )
+              }
+            />
+            <span>{api.name}</span>
+            <code className="muted">{api.uri}</code>
+          </label>
+        ))}
         <p className="hint" id={`${ids}-allowedResources-hint`}>
-          The APIs the agent calls for users, one per line, up to 5. Its delegated tokens are only ever addressed
-          to these.
+          Its delegated tokens are only ever addressed to these APIs, and hold only scopes they accept.
         </p>
         {errorFor('allowedResources')}
-      </div>
+      </fieldset>
 
       <div className="field">
         <label htmlFor={`${ids}-expiry`}>Permission ends on</label>

@@ -18,6 +18,10 @@ export interface AppConsent {
   dynamic: boolean
   /** For such an app: where the user is sent back to ("127.0.0.1:51234"), which the name cannot fake. */
   returnHost: string | null
+  /** The API the app's token will be for (RFC 8707), e.g. "https://mcp.medibot.local"; null for the app itself. */
+  resource: string | null
+  /** That API's name for people, e.g. "MediBot tools". */
+  resourceName: string | null
 }
 
 /** An AI agent asks to act for the user, for a while (FR-11). */

@@ -15,6 +15,8 @@ const CONSENT = {
   ],
   dynamic: false,
   returnHost: null,
+  resource: null,
+  resourceName: null,
 }
 
 const AGENT_CONSENT = {
@@ -53,6 +55,15 @@ describe('ConsentPage', () => {
     expect(await screen.findByRole('heading', { name: 'This app registered itself' })).toBeInTheDocument()
     expect(screen.getByRole('note')).toHaveTextContent('the name above proves nothing')
     expect(screen.getByText('127.0.0.1:51234')).toBeInTheDocument()
+  })
+
+  it('names the API the token will be for', async () => {
+    mockFetch(jsonResponse(200, { ...CONSENT, resource: 'https://mcp.medibot.local', resourceName: 'MediBot tools' }))
+
+    renderApp('/consent')
+
+    expect(await screen.findByText('MediBot tools')).toBeInTheDocument()
+    expect(screen.getByText('https://mcp.medibot.local')).toBeInTheDocument()
   })
 
   it('shows no warning for an app an admin added', async () => {

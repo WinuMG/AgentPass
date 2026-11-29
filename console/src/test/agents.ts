@@ -8,6 +8,13 @@ export const AGENT_OPTIONS: AgentOptions = {
     { name: 'appointments:book', description: 'Book appointments for you', userOnly: false, canBeRisky: true },
     { name: 'payments:write', description: 'Make payments for you', userOnly: false, canBeRisky: true },
   ],
+  resources: [
+    {
+      uri: 'https://mcp.medibot.local',
+      name: 'MediBot tools',
+      scopes: ['doctors:read', 'appointments:book', 'payments:write'],
+    },
+  ],
 }
 
 export function agent(overrides: Partial<AgentView> = {}): AgentView {

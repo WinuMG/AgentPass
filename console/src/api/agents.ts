@@ -37,8 +37,18 @@ export interface AgentScopeOption {
   canBeRisky: boolean
 }
 
+/** An API AgentPass issues tokens for (agentpass.resources on the server). */
+export interface ResourceOption {
+  uri: string
+  /** For people, e.g. "MediBot tools". */
+  name: string
+  scopes: string[]
+}
+
 export interface AgentOptions {
   scopes: AgentScopeOption[]
+  /** The APIs an agent's delegated tokens can be for. */
+  resources: ResourceOption[]
 }
 
 export interface NewAgent {

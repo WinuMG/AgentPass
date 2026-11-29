@@ -107,7 +107,14 @@ function AppConsentView({ consent, error, sending, onDecide }: ViewProps<AppCons
         </div>
       )}
       <p>
-        <strong>{consent.clientName}</strong> wants to:
+        <strong>{consent.clientName}</strong> wants to
+        {consent.resource && (
+          <>
+            {' '}
+            use <strong>{consent.resourceName ?? consent.resource}</strong> (<code>{consent.resource}</code>) to
+          </>
+        )}
+        :
       </p>
       <ul className="scopes">
         {consent.scopes.map((scope) => (
