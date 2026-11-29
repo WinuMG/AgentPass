@@ -91,6 +91,21 @@ function AppConsentView({ consent, error, sending, onDecide }: ViewProps<AppCons
   return (
     <AuthLayout title={`Allow ${consent.clientName}?`}>
       {error !== undefined && <Alert tone="error">{error}</Alert>}
+      {consent.dynamic && (
+        <div className="unverified" role="note">
+          <h2>This app registered itself</h2>
+          <p>
+            AgentPass has not checked who made it, so the name above proves nothing. Allow it only if you just started
+            signing in to it yourself.
+            {consent.returnHost && (
+              <>
+                {' '}
+                After this you go back to <code>{consent.returnHost}</code>.
+              </>
+            )}
+          </p>
+        </div>
+      )}
       <p>
         <strong>{consent.clientName}</strong> wants to:
       </p>

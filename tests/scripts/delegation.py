@@ -12,9 +12,13 @@
 3. The agent gets its own token with client credentials (the actor token).
 4. The agent exchanges both for a short token for one API: it says who you are (sub) and who acts (act).
 5. The new token's signature is checked against jwks_uri, its header and claims are printed, and a checklist says
-   whether the rules held. Any failed step or check exits non-zero.
+   whether the rules held.
+6. A risky action (CIBA, FR-13): the agent asks you to approve one payment, you approve it on your phone at
+   /approve with your passkey, and the agent polls /token until it gets a short, single-use token for that payment.
+   --skip-ciba stops after step 5.
+Any failed step or check exits non-zero.
 
-    uv run tests/scripts/delegation.py --client-id agent-medibot-xxxx
+    uv run tests/scripts/delegation.py --client-id agent-medibot-xxxx --login-hint kasun@example.com
 
 The client secret comes from AGENTPASS_CLIENT_SECRET or is asked for without echo; it is never printed. Raw tokens
 are printed only with --show-tokens. The redirect URL is read from stdin, so it can be piped in.
@@ -40,6 +44,9 @@ import jwt
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 MAX_LIFETIME_SECONDS = 15 * 60
+CIBA_GRANT = "urn:openid:params:grant-type:ciba"
+MAX_CIBA_LIFETIME_SECONDS = 5 * 60
+SLOW_DOWN_SECONDS = 5
 
 
 class Failed(Exception):
@@ -76,6 +83,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--resource", default="https://mcp.medibot.local", help="the API the new token is for")
     parser.add_argument(
         "--exchange-scope", default=None, help="what the agent asks for in the exchange (default: all you allowed)"
+    )
+    parser.add_argument("--skip-ciba", action="store_true", help="stop after the exchange (no payment approval)")
+    parser.add_argument("--login-hint", help="your email, for the approval request (asked for when missing)")
+    parser.add_argument("--ciba-scope", default="payments:write", help="the risky scope to ask approval for")
+    parser.add_argument(
+        "--binding-message", default="Pay LKR 2,500 to City Pharmacy", help="the exact words you will approve"
+    )
+    parser.add_argument(
+        "--introspect-client-id",
+        help="an API allowed to introspect (e.g. medibot-api), secret from AGENTPASS_INTROSPECT_SECRET; "
+        "shows that the payment token is active once only",
     )
     parser.add_argument("--show-tokens", action="store_true", help="also print the raw tokens (careful)")
     return parser.parse_args()
@@ -177,12 +195,142 @@ def run(http: httpx.Client, args: argparse.Namespace, secret: str) -> int:
         ("no refresh token came with it", "refresh_token" not in exchanged),
         ("typ is at+jwt", str(header.get("typ", "")).lower() == "at+jwt"),
     ]
+    failed = report(checks)
+    if args.skip_ciba:
+        return finish(failed)
+    return finish(failed + ciba(http, metadata, auth, args, issuer, subject_claims.get("sub")))
+
+
+def ciba(
+    http: httpx.Client,
+    metadata: dict[str, Any],
+    auth: tuple[str, str],
+    args: argparse.Namespace,
+    issuer: str,
+    person: str | None,
+) -> int:
+    """Steps 6 to 8: one risky action, approved by the person on their phone. Returns the number of failed checks."""
+    step(6, "The agent asks you to approve one payment (CIBA)")
+    endpoint = metadata.get("backchannel_authentication_endpoint")
+    if not endpoint or CIBA_GRANT not in metadata.get("grant_types_supported", []):
+        raise Failed("this server does not offer CIBA")
+    login_hint = args.login_hint
+    if not login_hint:
+        print("Your email, so AgentPass knows whom to ask:", flush=True)
+        login_hint = sys.stdin.readline().strip()
+    if not login_hint:
+        raise Failed("no email for the approval request")
+    form = {
+        "login_hint": login_hint,
+        "scope": args.ciba_scope,
+        "binding_message": args.binding_message,
+        "resource": args.resource,
+    }
+    response = http.post(endpoint, data=form, auth=auth)
+    asked = body_of(response)
+    if response.status_code != 200 or "auth_req_id" not in asked:
+        raise Failed(f"the approval request was refused: {oauth_error(response, asked)}")
+    ticket = asked["auth_req_id"]
+    interval = int(asked.get("interval", 5))
+    deadline = time.monotonic() + int(asked.get("expires_in", 120))
+    print(f"    {args.binding_message!r} ({args.ciba_scope})")
+    print(f"\nApprove on your phone now: {issuer}/approve  ({asked.get('expires_in')} seconds)\n", flush=True)
+
+    step(7, "The agent waits for your answer (polling /token)")
+    while True:
+        time.sleep(interval)
+        if time.monotonic() > deadline + interval:
+            raise Failed("the approval request ended without an answer")
+        response = http.post(
+            metadata["token_endpoint"], data={"grant_type": CIBA_GRANT, "auth_req_id": ticket}, auth=auth
+        )
+        answer = body_of(response)
+        if response.status_code == 200 and "access_token" in answer:
+            break
+        error = answer.get("error")
+        if error == "authorization_pending":
+            print(f"    not yet ({max(0, int(deadline - time.monotonic()))} s left)", flush=True)
+        elif error == "slow_down":
+            interval += SLOW_DOWN_SECONDS
+            print(f"    slow down: now every {interval} s", flush=True)
+        elif error == "access_denied":
+            raise Failed("you denied the payment (or the permission ended)")
+        elif error == "expired_token":
+            raise Failed("the approval request expired")
+        else:
+            raise Failed(f"polling failed: {oauth_error(response, answer)}")
+
+    payment = answer["access_token"]
+    print(f"    approved: scope={answer.get('scope')!r}  expires_in={answer.get('expires_in')}s")
+    show(args, "payment token", payment)
+
+    step(8, "Check the payment token")
+    header = jwt.get_unverified_header(payment)
+    claims = verify(http, metadata, payment, issuer, args.resource)
+    print("Claims (signature checked against jwks_uri):")
+    print(indent(json.dumps(claims, indent=2)))
+    lifetime = int(claims.get("exp", 0)) - int(claims.get("iat", 0))
+    act = claims.get("act")
+    checks = [
+        ("act names the agent", isinstance(act, dict) and act.get("sub") == args.client_id),
+        ("sub is you", person is not None and claims.get("sub") == person),
+        (f"aud is the resource ({args.resource})", audience(claims) == [args.resource]),
+        (f"scope is exactly what you approved ({args.ciba_scope})", claims.get("scope") == args.ciba_scope),
+        ("single_use is true", claims.get("single_use") is True),
+        (f"lifetime is at most 5 minutes ({lifetime}s)", 0 < lifetime <= MAX_CIBA_LIFETIME_SECONDS),
+        ("no refresh token came with it", "refresh_token" not in answer),
+        ("typ is at+jwt", str(header.get("typ", "")).lower() == "at+jwt"),
+    ]
+    if args.introspect_client_id:
+        checks += introspect_twice(http, metadata, args.introspect_client_id, payment)
+    return report(checks)
+
+
+def introspect_twice(
+    http: httpx.Client, metadata: dict[str, Any], client_id: str, token_value: str
+) -> list[tuple[str, bool]]:
+    """The API's view: the payment token is active the first time it asks, and never again."""
+    secret = os.environ.get("AGENTPASS_INTROSPECT_SECRET") or getpass.getpass(f"Client secret for {client_id}: ")
+    endpoint = metadata.get("introspection_endpoint")
+    if not endpoint:
+        raise Failed("discovery has no introspection_endpoint")
+    answers = []
+    for _ in range(2):
+        response = http.post(endpoint, data={"token": token_value}, auth=(client_id, secret))
+        if response.status_code != 200:
+            raise Failed(f"introspection was refused: {oauth_error(response, body_of(response))}")
+        answers.append(body_of(response).get("active"))
+    print(f"    introspection: first active={answers[0]}, second active={answers[1]}")
+    return [
+        ("the first introspection says active", answers[0] is True),
+        ("every later introspection says inactive (one payment only)", answers[1] is False),
+    ]
+
+
+def report(checks: list[tuple[str, bool]]) -> int:
     print("Checklist:")
     for label, passed in checks:
         print(f"    [{'ok' if passed else 'FAIL'}] {label}")
-    failed = sum(1 for _, passed in checks if not passed)
+    return sum(1 for _, passed in checks if not passed)
+
+
+def finish(failed: int) -> int:
     print("\nAll checks passed." if not failed else f"\n{failed} check(s) failed.")
     return 0 if not failed else 1
+
+
+def body_of(response: httpx.Response) -> dict[str, Any]:
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def oauth_error(response: httpx.Response, body: dict[str, Any]) -> str:
+    error = body.get("error", f"HTTP {response.status_code}")
+    description = body.get("error_description")
+    return f"{error}" + (f" ({description})" if description else "")
 
 
 def discovery(http: httpx.Client, base: str) -> dict[str, Any]:

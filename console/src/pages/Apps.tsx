@@ -1,12 +1,22 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { messageOf } from '../api/client.ts'
 import { deleteClient, listClients, type ClientView } from '../api/clients.ts'
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
 
-/** Apps (OAuth clients): list, and from here new / edit / delete (FR-09). */
+type Source = 'all' | 'admin' | 'dynamic'
+const SOURCES: { value: Source; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'admin', label: 'Added by an admin' },
+  { value: 'dynamic', label: 'Self-registered' },
+]
+
+/** Apps (OAuth clients): list, and from here new / edit / delete (FR-09); self-registered ones are marked (FR-14). */
 export default function Apps() {
+  const [params, setParams] = useSearchParams()
+  const sourceParam = params.get('source')
+  const source: Source = sourceParam === 'admin' || sourceParam === 'dynamic' ? sourceParam : 'all'
   const [apps, setApps] = useState<ClientView[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [message, setMessage] = useState<AlertMessage | null>(null)
@@ -41,6 +51,9 @@ export default function Apps() {
     setReloads((count) => count + 1)
   }
 
+  const shown = apps?.filter((app) => source === 'all' || (source === 'dynamic') === app.dynamic) ?? null
+  const selfRegistered = apps?.filter((app) => app.dynamic).length ?? 0
+
   return (
     <section>
       <header className="page-header with-action">
@@ -55,9 +68,36 @@ export default function Apps() {
 
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
 
+      <div className="toolbar">
+        <fieldset className="segmented">
+          <legend className="visually-hidden">Show</legend>
+          {SOURCES.map((option) => (
+            <label className="check" key={option.value}>
+              <input
+                type="radio"
+                name="source"
+                checked={source === option.value}
+                onChange={() => setParams(option.value === 'all' ? {} : { source: option.value }, { replace: true })}
+              />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </fieldset>
+        {apps !== null && selfRegistered > 0 && (
+          <span className="muted">
+            {selfRegistered === 1 ? '1 app registered itself' : `${selfRegistered} apps registered themselves`}
+          </span>
+        )}
+      </div>
+
       {apps === null && !failed && <p className="muted">Loading…</p>}
       {apps !== null && apps.length === 0 && <p className="muted">No apps yet.</p>}
-      {apps !== null && apps.length > 0 && (
+      {shown !== null && apps !== null && apps.length > 0 && shown.length === 0 && (
+        <p className="muted">
+          {source === 'dynamic' ? 'No app has registered itself.' : 'Every app here registered itself.'}
+        </p>
+      )}
+      {shown !== null && shown.length > 0 && (
         <div className="table-wrap">
           <table>
             <thead>
@@ -75,7 +115,7 @@ export default function Apps() {
               </tr>
             </thead>
             <tbody>
-              {apps.map((app) => (
+              {shown.map((app) => (
                 <tr key={app.id}>
                   <th scope="row">{app.name}</th>
                   <td>
@@ -84,6 +124,14 @@ export default function Apps() {
                   <td>
                     {app.type}
                     {app.agent && <span className="badge">AI agent</span>}
+                    {app.dynamic && (
+                      <span
+                        className="badge risky"
+                        title={app.registeredIp ? `Registered from ${app.registeredIp}` : undefined}
+                      >
+                        Self-registered
+                      </span>
+                    )}
                     {!app.requirePkce && <span className="badge off">PKCE optional</span>}
                   </td>
                   <td>

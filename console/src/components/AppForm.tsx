@@ -34,6 +34,8 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
   const [scopes, setScopes] = useState<string[]>(initial?.allowedScopes ?? [])
   const [grants, setGrants] = useState<string[]>(initial?.grantTypes ?? ['authorization_code'])
   const [requirePkce, setRequirePkce] = useState(initial?.requirePkce ?? true)
+  // A self-registered app (POST /register) always needs PKCE, whatever its type.
+  const selfRegistered = initial?.dynamic ?? false
   const [errors, setErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -76,7 +78,7 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
       // In the server's order, whatever order they were ticked in.
       allowedScopes: options.scopes.map((scope) => scope.name).filter((scope) => scopes.includes(scope)),
       grantTypes: options.grantTypes.filter((grant) => grants.includes(grant)),
-      requirePkce: isPublic || requirePkce,
+      requirePkce: isPublic || selfRegistered || requirePkce,
     }
     saving.current = true
     setBusy(true)
@@ -267,19 +269,20 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
 
       <fieldset aria-describedby={describedBy('requirePkce')}>
         <legend>Security</legend>
-        <label className={`check${isPublic ? ' disabled' : ''}`}>
+        <label className={`check${isPublic || selfRegistered ? ' disabled' : ''}`}>
           <input
             type="checkbox"
             ref={(element) => {
               focusTargets.current.requirePkce = element
             }}
-            checked={isPublic || requirePkce}
-            disabled={isPublic}
+            checked={isPublic || selfRegistered || requirePkce}
+            disabled={isPublic || selfRegistered}
             onChange={(event) => setRequirePkce(event.target.checked)}
           />
           <span>
             Require PKCE
             {isPublic && <span className="muted"> — always on for public apps</span>}
+            {!isPublic && selfRegistered && <span className="muted"> — always on for self-registered apps</span>}
           </span>
         </label>
         {!isPublic && !requirePkce && (

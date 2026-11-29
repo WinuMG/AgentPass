@@ -45,7 +45,8 @@ public class SecurityConfig {
                         // Admin API: admin.AdminGuard checks the session, the admin flag and a strong login.
                         .requestMatchers("/admin/api/**").permitAll()
                         // OAuth endpoints check the request, the session, the client or the bearer token themselves.
-                        .requestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize")
+                        .requestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize",
+                                "/register")
                         .permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll())
@@ -55,7 +56,8 @@ public class SecurityConfig {
                 // The OAuth endpoints below use client credentials or a bearer token, never our cookies, so CSRF
                 // does not apply there, and only there.
                 .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository)
-                        .ignoringRequestMatchers("/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize"))
+                        .ignoringRequestMatchers("/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize",
+                                "/register"))
                 .cors(cors -> cors.configurationSource(publicEndpointsCors()))
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(

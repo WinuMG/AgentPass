@@ -29,6 +29,9 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>Only the APIs listed in {@code agentpass.introspection-clients} may ask, with their client secret: the answer
  * reveals who a token belongs to. Everything that is not a live access token gets {@code {"active": false}}, with
  * no further detail.
+ *
+ * <p>A single-use token (CIBA, {@code "single_use": true}) is active for its first introspection only: the API that
+ * asks first may do the one approved action, and every later answer is inactive ({@link UsedTokens}).
  */
 @RestController
 public class IntrospectionController {
@@ -41,13 +44,15 @@ public class IntrospectionController {
     private final String issuer;
     private final AccountStatus accounts;
     private final AgentAccess agents;
+    private final UsedTokens usedTokens;
 
     public IntrospectionController(ClientAuthenticator clientAuthenticator, AccessTokenVerifier verifier,
-            AgentPassProperties properties, AccountStatus accounts, AgentAccess agents) {
+            AgentPassProperties properties, AccountStatus accounts, AgentAccess agents, UsedTokens usedTokens) {
         this.clientAuthenticator = clientAuthenticator;
         this.verifier = verifier;
         this.accounts = accounts;
         this.agents = agents;
+        this.usedTokens = usedTokens;
         this.trustedClients = Set.copyOf(properties.introspectionClients());
         this.issuer = properties.issuer();
     }
@@ -81,6 +86,10 @@ public class IntrospectionController {
             return OAuthResponses.ok(INACTIVE);
         }
         VerifiedAccessToken accessToken = verified.token();
+        // Last, when everything else says active: a single-use token is used up by this answer.
+        if (accessToken.singleUse() && !usedTokens.useOnce(accessToken.jti(), accessToken.expiresAt())) {
+            return OAuthResponses.ok(INACTIVE);
+        }
         Map<String, Object> answer = new LinkedHashMap<>();
         answer.put("active", true);
         answer.put("token_type", "Bearer");
@@ -96,6 +105,9 @@ public class IntrospectionController {
         if (accessToken.isDelegated()) {
             // RFC 8693, Section 4.4: who is acting for the subject.
             answer.put("act", Map.of("sub", accessToken.actor()));
+        }
+        if (accessToken.singleUse()) {
+            answer.put("single_use", true);
         }
         return OAuthResponses.ok(answer);
     }

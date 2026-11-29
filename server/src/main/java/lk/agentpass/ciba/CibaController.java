@@ -73,15 +73,17 @@ public class CibaController {
     private final AgentConsentService consents;
     private final CibaRequests requests;
     private final AuditService audit;
+    private final CibaNotifier notifier;
 
     public CibaController(ClientAuthenticator clientAuthenticator, AgentAccess agents, UserRepository users,
-            AgentConsentService consents, CibaRequests requests, AuditService audit) {
+            AgentConsentService consents, CibaRequests requests, AuditService audit, CibaNotifier notifier) {
         this.clientAuthenticator = clientAuthenticator;
         this.agents = agents;
         this.users = users;
         this.consents = consents;
         this.requests = requests;
         this.audit = audit;
+        this.notifier = notifier;
     }
 
     @PostMapping(path = "/bc-authorize", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
@@ -209,6 +211,7 @@ public class CibaController {
                 .withIp(attempt.ip())
                 .withDetails(Map.of("request_id", ticket.requestId(), "resource", resource,
                         "binding_message", ticket.bindingMessage(), "expires_at", ticket.expiresAt().toString())));
+        notifier.requested();
         return OAuthResponses.ok(new BackchannelResponse(created.get().authReqId(), created.get().expiresIn(),
                 created.get().interval()));
     }

@@ -21,6 +21,8 @@ export function app(overrides: Partial<ClientView> = {}): ClientView {
     grantTypes: ['authorization_code', 'refresh_token'],
     requirePkce: true,
     agent: false,
+    dynamic: false,
+    registeredIp: null,
     createdAt: '2026-11-01T10:00:00Z',
     ...overrides,
   }

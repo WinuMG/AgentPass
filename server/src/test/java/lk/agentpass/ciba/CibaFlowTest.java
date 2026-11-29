@@ -51,11 +51,13 @@ import org.springframework.test.web.servlet.ResultActions;
  * approval page, MediBot collects a 5-minute token for it. The poll interval is 1 second here instead of 5.
  */
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest(properties = "agentpass.ciba-poll-interval=1s")
+@SpringBootTest(properties = {"agentpass.ciba-poll-interval=1s", "agentpass.introspection-clients=medibot-api"})
 @AutoConfigureMockMvc
 class CibaFlowTest {
 
     private static final String MESSAGE = "Pay LKR 2,500 to City Pharmacy";
+    private static final String API = "medibot-api";
+    private static final String API_SECRET = "medibot-api-secret";
     private static final Duration INTERVAL = Duration.ofMillis(1100);
 
     @Autowired
@@ -90,6 +92,10 @@ class CibaFlowTest {
         medibot = fixture.registerMediBot(owner);
         // Kasun allowed MediBot to see doctors (never payments: that is risky, asked each time).
         fixture.subjectToken(kasunSession, medibot, "openid doctors:read", "1h");
+        if (!clients.existsById(API)) {
+            clients.save(Client.confidential(API, "MediBot MCP", ClientSecrets.hash(API_SECRET), List.of(),
+                    List.of(), List.of()));
+        }
     }
 
     // Day 32: the agent asks
@@ -367,7 +373,85 @@ class CibaFlowTest {
         assertThat(approvalIds(kasunSession)).isEmpty();
     }
 
+    // Day 35: one payment, one use
+
+    @Test
+    void thePaymentTokenIsActiveForItsFirstIntrospectionOnly() throws Exception {
+        String token = approvedPaymentToken();
+        JWTClaimsSet claims = SignedJWT.parse(token).getJWTClaimsSet();
+        assertThat(claims.getBooleanClaim("single_use")).isTrue();
+
+        introspect(token)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(true))
+                .andExpect(jsonPath("$.single_use").value(true))
+                .andExpect(jsonPath("$.scope").value("payments:write"))
+                .andExpect(jsonPath("$.act.sub").value(medibot.agent().clientId()));
+        introspect(token).andExpect(jsonPath("$.active").value(false)).andExpect(jsonPath("$.scope").doesNotExist());
+        introspect(token).andExpect(jsonPath("$.active").value(false));
+        assertThat(redis.getExpire("used-jti:" + claims.getJWTID())).isBetween(1L, 5L * 60 + 60);
+    }
+
+    @Test
+    void aTokenThatIsNotActiveForAnotherReasonIsNotUsedUp() throws Exception {
+        String token = approvedPaymentToken();
+        jdbc.update("update users set disabled = true where id = ?", kasun.getId());
+
+        introspect(token).andExpect(jsonPath("$.active").value(false));
+        assertThat(redis.hasKey("used-jti:" + SignedJWT.parse(token).getJWTClaimsSet().getJWTID())).isFalse();
+    }
+
+    @Test
+    void exchangeTokensAreNotSingleUse() throws Exception {
+        String subject = fixture.subjectToken(kasunSession, medibot, "openid doctors:read", "1h");
+        String delegated = fixture.delegatedToken(medibot, subject, "doctors:read");
+
+        assertThat(SignedJWT.parse(delegated).getJWTClaimsSet().getClaim("single_use")).isNull();
+        introspect(delegated).andExpect(jsonPath("$.active").value(true));
+        introspect(delegated).andExpect(jsonPath("$.active").value(true))
+                .andExpect(jsonPath("$.single_use").doesNotExist());
+    }
+
+    // Day 36: Milestone 3
+
+    @Test
+    void theWholeAgentStoryIsInTheLogInOrder() throws Exception {
+        String subject = fixture.subjectToken(kasunSession, medibot, "openid doctors:read", "1h");
+        fixture.delegatedToken(medibot, subject, "doctors:read");
+        introspect(approvedPaymentToken()).andExpect(jsonPath("$.active").value(true));
+
+        List<String> story = jdbc.queryForList("select case when event_type = 'token.issued' then event_type || ':'"
+                + " || (details->>'grant_type') else event_type end from audit_events where agent_id = ? order by id",
+                String.class, medibot.agent().id());
+        List<String> wanted = List.of("agent.registered", "consent.granted", "token.exchanged", "ciba.requested",
+                "ciba.approved", "token.issued:" + GrantTypes.CIBA);
+        int next = 0;
+        for (String event : story) {
+            if (next < wanted.size() && event.equals(wanted.get(next))) {
+                next++;
+            }
+        }
+        assertThat(next).as("in this order within " + story).isEqualTo(wanted.size());
+    }
+
     // Helpers
+
+    /** The whole CIBA flow for one payment; returns the access token. */
+    private String approvedPaymentToken() throws Exception {
+        String ticket = ticket();
+        String id = onlyApprovalId(kasunSession);
+        confirm(kasunSession, addPasskey(kasunSession)).andExpect(status().isNoContent());
+        decide(kasunSession, id, "approve").andExpect(status().isOk());
+        Thread.sleep(INTERVAL.toMillis());
+        return JsonPath.read(poll(medibot, ticket).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.access_token");
+    }
+
+    private ResultActions introspect(String token) throws Exception {
+        return mvc.perform(post("/introspect").with(httpBasic(API, API_SECRET))
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .formField("token", token));
+    }
 
     private ResultActions ask(Registered agent, String email, String scope, String message) throws Exception {
         Map<String, String> form = new LinkedHashMap<>();

@@ -42,8 +42,8 @@
         <frontend-plugin.version>2.0.2</frontend-plugin.version>
         <frontend.node.version>v24.22.2</frontend.node.version>
 
-        <!-- Raise to true once core packages reach the 70% target (NFR: code quality) -->
-        <jacoco.haltOnFailure>false</jacoco.haltOnFailure>
+        <!-- Coverage below 70% (whole project, and the agent packages delegation/ciba) fails the build -->
+        <jacoco.haltOnFailure>true</jacoco.haltOnFailure>
     </properties>
 
     <dependencies>
@@ -267,6 +267,21 @@
                             <rules>
                                 <rule>
                                     <element>BUNDLE</element>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.70</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                                <!-- The agent rules (Token Exchange, CIBA) are where a gap costs the most. -->
+                                <rule>
+                                    <element>PACKAGE</element>
+                                    <includes>
+                                        <include>lk.agentpass.delegation</include>
+                                        <include>lk.agentpass.ciba</include>
+                                    </includes>
                                     <limits>
                                         <limit>
                                             <counter>LINE</counter>

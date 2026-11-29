@@ -13,6 +13,8 @@ const CONSENT = {
     { name: 'openid', description: 'Confirm who you are' },
     { name: 'email', description: 'See your email address' },
   ],
+  dynamic: false,
+  returnHost: null,
 }
 
 const AGENT_CONSENT = {
@@ -41,6 +43,25 @@ describe('ConsentPage', () => {
     expect(await screen.findByRole('heading', { name: 'Allow Test App?' })).toBeInTheDocument()
     expect(screen.getByText('See your email address')).toBeInTheDocument()
     expect(screen.getByText('Confirm who you are')).toBeInTheDocument()
+  })
+
+  it('warns that a self-registered app proves nothing by its name, and shows where it sends you back', async () => {
+    mockFetch(jsonResponse(200, { ...CONSENT, clientName: 'Google', dynamic: true, returnHost: '127.0.0.1:51234' }))
+
+    renderApp('/consent')
+
+    expect(await screen.findByRole('heading', { name: 'This app registered itself' })).toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent('the name above proves nothing')
+    expect(screen.getByText('127.0.0.1:51234')).toBeInTheDocument()
+  })
+
+  it('shows no warning for an app an admin added', async () => {
+    mockFetch(jsonResponse(200, CONSENT))
+
+    renderApp('/consent')
+
+    await screen.findByRole('heading', { name: 'Allow Test App?' })
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 
   it('sends Allow with the request id and goes back to the app', async () => {

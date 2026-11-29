@@ -56,9 +56,10 @@ public class AuthorizeRequestValidator {
             return new ShowError(Reason.UNKNOWN_CLIENT);
         }
 
-        // b) exact, letter-by-letter match with a registered return address: no prefix or normalised match
+        // b) exact, letter-by-letter match with a registered return address: no prefix or normalised match (only the
+        //    port of a loopback IP may differ, OAuth 2.1 Section 8.4.2: see RedirectUris)
         Optional<String> redirectUri = single(params, "redirect_uri");
-        if (redirectUri.isEmpty() || !client.get().getRedirectUris().contains(redirectUri.get())) {
+        if (redirectUri.isEmpty() || !RedirectUris.matches(client.get().getRedirectUris(), redirectUri.get())) {
             return new ShowError(Reason.INVALID_REDIRECT_URI);
         }
 

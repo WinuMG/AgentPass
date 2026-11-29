@@ -4,12 +4,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.UUID;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.config.AgentPassProperties.LoginRateLimit;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.RedisScript;
+import lk.agentpass.web.FixedWindowCounter;
 import org.springframework.stereotype.Component;
 
 /**
@@ -22,23 +20,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class LoginRateLimiter {
 
-    /**
-     * Adds one to a counter and, only when the counter is new, starts its expiry. One atomic script, so a counter
-     * can never exist without an expiry (which would block an account forever).
-     */
-    private static final RedisScript<Long> INCREMENT_WITH_EXPIRY = RedisScript.of("""
-            local count = redis.call('INCR', KEYS[1])
-            if count == 1 then
-                redis.call('PEXPIRE', KEYS[1], ARGV[1])
-            end
-            return count
-            """, Long.class);
-
-    private final StringRedisTemplate redis;
+    private final FixedWindowCounter counters;
     private final LoginRateLimit limits;
 
-    public LoginRateLimiter(StringRedisTemplate redis, AgentPassProperties properties) {
-        this.redis = redis;
+    public LoginRateLimiter(FixedWindowCounter counters, AgentPassProperties properties) {
+        this.counters = counters;
         this.limits = properties.loginRateLimit();
     }
 
@@ -67,7 +53,7 @@ public class LoginRateLimiter {
     }
 
     public void clearTotp(UUID userId) {
-        redis.delete(totpKey(userId));
+        counters.clear(totpKey(userId));
     }
 
     private static String totpKey(UUID userId) {
@@ -89,16 +75,15 @@ public class LoginRateLimiter {
      * attacker could reset it by logging in to their own account between guesses at other accounts.
      */
     public void clearEmail(String normalizedEmail) {
-        redis.delete(emailKey(normalizedEmail));
+        counters.clear(emailKey(normalizedEmail));
     }
 
     private void increment(String key) {
-        redis.execute(INCREMENT_WITH_EXPIRY, List.of(key), Long.toString(limits.window().toMillis()));
+        counters.increment(key, limits.window());
     }
 
     private long count(String key) {
-        String value = redis.opsForValue().get(key);
-        return value == null ? 0 : Long.parseLong(value);
+        return counters.count(key);
     }
 
     /** The email is hashed, so raw addresses never end up in Redis. */

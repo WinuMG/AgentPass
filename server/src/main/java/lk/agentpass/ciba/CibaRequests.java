@@ -15,6 +15,7 @@ import java.util.UUID;
 import lk.agentpass.ciba.CibaRequest.Status;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.oauth.ClientSecrets;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -104,6 +105,8 @@ public class CibaRequests {
     private final Duration interval;
     private final int maxPendingPerUser;
 
+    /** For Spring; the other constructor is for tests with a short lifetime or a hand-moved clock. */
+    @Autowired
     public CibaRequests(StringRedisTemplate redis, Clock clock, AgentPassProperties properties,
             @Value("${agentpass.ciba-poll-interval:5s}") Duration interval,
             @Value("${agentpass.ciba-max-pending:5}") int maxPendingPerUser) {

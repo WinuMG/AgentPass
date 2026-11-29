@@ -2,6 +2,7 @@ package lk.agentpass.oauth;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import java.net.URI;
 import java.util.List;
 import java.util.Optional;
 import lk.agentpass.agents.Agent;
@@ -88,8 +89,12 @@ public class ConsentController {
                     agents.ownerEmail(agent.get()), views(offered), views(agent.get().getRiskyScopes()),
                     ConsentDuration.choices()));
         }
+        // A self-registered app's name was chosen by whoever registered it: the page says so, and shows where the
+        // user will be sent back to, which the name cannot fake.
+        boolean dynamic = client.get().isDynamic();
         return ResponseEntity.ok(new ConsentView("app", pending.id(), client.get().getName(),
-                views(pending.request().scopes())));
+                views(pending.request().scopes()), dynamic,
+                dynamic ? URI.create(pending.request().redirectUri()).getAuthority() : null));
     }
 
     @PostMapping("/api/consent")
@@ -197,8 +202,14 @@ public class ConsentController {
                 "This agent may not act right now. Go back to the agent and try again later.");
     }
 
-    /** What the consent page shows for an app ({@code kind} is {@code "app"}). */
-    record ConsentView(String kind, String requestId, String clientName, List<ScopeView> scopes) {
+    /**
+     * What the consent page shows for an app ({@code kind} is {@code "app"}).
+     *
+     * @param dynamic    the app registered itself ({@code POST /register}); nobody checked who made it
+     * @param returnHost for such an app, where the user is sent back to (host and port); otherwise {@code null}
+     */
+    record ConsentView(String kind, String requestId, String clientName, List<ScopeView> scopes, boolean dynamic,
+            String returnHost) {
     }
 
     /**

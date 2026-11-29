@@ -14,6 +14,10 @@ export interface ClientView {
   requirePkce: boolean
   /** An AI agent's client: managed on the Agents page, never edited or deleted here. */
   agent: boolean
+  /** It registered itself (POST /register): no admin checked who made it. Always needs PKCE. */
+  dynamic: boolean
+  /** Where that self-registration came from; null for apps an admin added. */
+  registeredIp: string | null
   /** ISO-8601 */
   createdAt: string
 }
