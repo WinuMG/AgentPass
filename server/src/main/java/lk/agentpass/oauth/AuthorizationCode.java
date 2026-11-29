@@ -19,6 +19,8 @@ import java.util.UUID;
  *                      for apps (the normal lifetime)
  * @param consentId     the agent consent behind the code, carried in the token as {@code cid} so revoking the
  *                      consent stops the token at once; {@code null} for apps
+ * @param resource      the API the access token is for (RFC 8707), or {@code null}: its {@code aud}, and the token
+ *                      endpoint refuses any other
  */
 public record AuthorizationCode(
         String clientId,
@@ -29,7 +31,8 @@ public record AuthorizationCode(
         String nonce,
         Instant authTime,
         Instant notAfter,
-        UUID consentId) {
+        UUID consentId,
+        String resource) {
 
     public AuthorizationCode {
         scopes = List.copyOf(scopes);
@@ -37,13 +40,13 @@ public record AuthorizationCode(
 
     static AuthorizationCode of(AuthorizationRequest request, UUID userId, Instant authTime) {
         return new AuthorizationCode(request.clientId(), userId, request.scopes(), request.redirectUri(),
-                request.codeChallenge(), request.nonce(), authTime, null, null);
+                request.codeChallenge(), request.nonce(), authTime, null, null, request.resource());
     }
 
     /** A code for an agent, bound to the user's consent: it ends when the consent ends, and dies with it. */
     static AuthorizationCode forConsent(AuthorizationRequest request, UUID userId, Instant authTime,
             UUID consentId, Instant consentEnd) {
         return new AuthorizationCode(request.clientId(), userId, request.scopes(), request.redirectUri(),
-                request.codeChallenge(), request.nonce(), authTime, consentEnd, consentId);
+                request.codeChallenge(), request.nonce(), authTime, consentEnd, consentId, request.resource());
     }
 }

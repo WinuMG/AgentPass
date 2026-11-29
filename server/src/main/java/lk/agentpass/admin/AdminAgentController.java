@@ -11,6 +11,7 @@ import lk.agentpass.agents.AgentService;
 import lk.agentpass.agents.AgentService.AgentView;
 import lk.agentpass.agents.AgentService.Outcome;
 import lk.agentpass.agents.AgentService.Registered;
+import lk.agentpass.config.ResourceServers;
 import lk.agentpass.oauth.ScopeDescriptions;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.http.CacheControl;
@@ -42,8 +43,11 @@ public class AdminAgentController {
 
     private final AgentService service;
 
-    public AdminAgentController(AgentService service) {
+    private final ResourceServers resources;
+
+    public AdminAgentController(AgentService service, ResourceServers resources) {
         this.service = service;
+        this.resources = resources;
     }
 
     @GetMapping("/admin/api/agents/options")
@@ -51,7 +55,9 @@ public class AdminAgentController {
         return new Options(ScopeDescriptions.supported().stream()
                 .map(scope -> new ScopeOption(scope, ScopeDescriptions.describe(scope),
                         ScopeDescriptions.USER_ONLY.contains(scope), !ScopeDescriptions.USER_ONLY.contains(scope)))
-                .toList());
+                .toList(),
+                resources.resources().stream().map(api -> new ResourceOption(api.uri(), api.name(), api.scopes()))
+                        .toList());
     }
 
     @GetMapping("/admin/api/agents")
@@ -107,7 +113,15 @@ public class AdminAgentController {
     }
 
     /** The scopes for the agent form. */
-    record Options(List<ScopeOption> scopes) {
+    /**
+     * What the "New agent" form can offer.
+     *
+     * @param resources the APIs AgentPass knows ({@code agentpass.resources}); an agent's APIs must be among them
+     */
+    record Options(List<ScopeOption> scopes, List<ResourceOption> resources) {
+    }
+
+    record ResourceOption(String uri, String name, List<String> scopes) {
     }
 
     /**

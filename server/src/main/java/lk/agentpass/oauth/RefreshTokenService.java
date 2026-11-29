@@ -61,10 +61,19 @@ public class RefreshTokenService {
     /** The first refresh token of a new family, issued when a code is swapped for tokens. */
     @Transactional
     public IssuedRefreshToken issue(UUID userId, String clientId, List<String> scopes, Instant authTime) {
+        return issue(userId, clientId, scopes, authTime, null);
+    }
+
+    /**
+     * @param resource the API every access token of the family is for (RFC 8707), or {@code null} for the app
+     */
+    @Transactional
+    public IssuedRefreshToken issue(UUID userId, String clientId, List<String> scopes, Instant authTime,
+            String resource) {
         Instant now = clock.instant();
         String plain = newToken();
         RefreshToken row = tokens.save(RefreshToken.firstOfFamily(
-                ClientSecrets.hash(plain), userId, clientId, scopes, authTime, now, now.plus(ttl)));
+                ClientSecrets.hash(plain), userId, clientId, scopes, authTime, now, now.plus(ttl), resource));
         return new IssuedRefreshToken(plain, row);
     }
 
@@ -79,6 +88,16 @@ public class RefreshTokenService {
      */
     @Transactional
     public RefreshResult rotate(String plainToken, Client client, Set<String> requestedScopes) {
+        return rotate(plainToken, client, requestedScopes, null);
+    }
+
+    /**
+     * @param requestedResource the API the client names ({@code resource}, already resolved to its registered name),
+     *                          or {@code null}: it must be the family's own API, checked before the token is used up
+     */
+    @Transactional
+    public RefreshResult rotate(String plainToken, Client client, Set<String> requestedScopes,
+            String requestedResource) {
         Instant now = clock.instant();
         // The row lock makes a second request with the same token wait here until this one has committed.
         Optional<RefreshToken> found = tokens.findByTokenHash(ClientSecrets.hash(plainToken));
@@ -110,6 +129,9 @@ public class RefreshTokenService {
         }
         if (!users.existsByIdAndDisabledFalse(old.getUserId())) {
             return new Rejected(Reason.USER_GONE);
+        }
+        if (requestedResource != null && !requestedResource.equals(old.getResource())) {
+            return new Rejected(Reason.WRONG_RESOURCE);
         }
         // The app's CURRENT settings win: a scope an admin took away is gone at the next refresh, for good (the
         // new token of the family carries only what is left, so adding the scope back later does not revive it).

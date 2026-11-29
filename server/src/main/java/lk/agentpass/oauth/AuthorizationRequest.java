@@ -14,6 +14,8 @@ import java.util.List;
  * @param codeChallenge PKCE S256 challenge, checked by the token endpoint; {@code null} only for a confidential app
  *                      with "Require PKCE" off that sent none (then {@code nonce} is set)
  * @param nonce         OIDC nonce for the ID token; {@code null} if the app sent none
+ * @param resource      the API the access token is for (RFC 8707), as listed in {@code agentpass.resources};
+ *                      {@code null} when the app asked for none (the token is then for the app itself)
  */
 public record AuthorizationRequest(
         String clientId,
@@ -21,7 +23,8 @@ public record AuthorizationRequest(
         List<String> scopes,
         String state,
         String codeChallenge,
-        String nonce) implements Serializable {
+        String nonce,
+        String resource) implements Serializable {
 
     @Serial
     private static final long serialVersionUID = 1L;

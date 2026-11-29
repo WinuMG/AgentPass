@@ -49,6 +49,6 @@ class AuthorizeRedirectsTest {
 
     private static AuthorizationRequest request(String redirectUri, String state) {
         return new AuthorizationRequest("test-app", redirectUri, List.of("openid"), state,
-                AuthorizeRequestValidatorTest.CHALLENGE, null);
+                AuthorizeRequestValidatorTest.CHALLENGE, null, null);
     }
 }

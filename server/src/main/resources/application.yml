@@ -56,6 +56,12 @@ agentpass:
   refresh-token-ttl: 30d
   authorization-code-ttl: 60s
   ciba-request-ttl: 2m
+  # The APIs AgentPass issues tokens for (RFC 8707 "resource"): a token's aud is one of these names, and it holds only
+  # the scopes listed for it. Every API must refuse tokens whose aud is not its own name.
+  resources:
+    - uri: https://mcp.medibot.local
+      name: MediBot tools
+      scopes: [doctors:read, appointments:book, medicine:order, payments:write, records:read]
   ciba:
     # Optional phone push for new approval requests (ntfy). Empty = off. The topic is a secret: anyone who knows it
     # can read the pushes, which therefore never carry the request's details.

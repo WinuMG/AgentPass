@@ -9,6 +9,7 @@ import lk.agentpass.agents.Agent;
 import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.SessionKeys;
+import lk.agentpass.config.ResourceServers;
 import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.consents.Consent;
 import lk.agentpass.consents.ConsentDuration;
@@ -52,10 +53,11 @@ public class ConsentController {
     private final AccountStatus accounts;
     private final AgentAccess agents;
     private final AgentConsentService agentConsents;
+    private final ResourceServers resources;
 
     public ConsentController(ClientRepository clients, AppConsentStore consents, AuthorizationCodeStore codes,
             AuthorizeRedirects redirects, AccountStatus accounts, AgentAccess agents,
-            AgentConsentService agentConsents) {
+            AgentConsentService agentConsents, ResourceServers resources) {
         this.accounts = accounts;
         this.clients = clients;
         this.consents = consents;
@@ -63,6 +65,7 @@ public class ConsentController {
         this.redirects = redirects;
         this.agents = agents;
         this.agentConsents = agentConsents;
+        this.resources = resources;
     }
 
     @GetMapping("/api/consent")
@@ -92,9 +95,13 @@ public class ConsentController {
         // A self-registered app's name was chosen by whoever registered it: the page says so, and shows where the
         // user will be sent back to, which the name cannot fake.
         boolean dynamic = client.get().isDynamic();
+        // The API the token will be for (RFC 8707), so the user sees what the app may use it on.
+        String resource = pending.request().resource();
+        String resourceName = resource == null ? null
+                : resources.find(resource).map(ResourceServers.Api::name).orElse(resource);
         return ResponseEntity.ok(new ConsentView("app", pending.id(), client.get().getName(),
                 views(pending.request().scopes()), dynamic,
-                dynamic ? URI.create(pending.request().redirectUri()).getAuthority() : null));
+                dynamic ? URI.create(pending.request().redirectUri()).getAuthority() : null, resource, resourceName));
     }
 
     @PostMapping("/api/consent")
@@ -174,7 +181,8 @@ public class ConsentController {
             }
         }
         AuthorizationRequest granted = new AuthorizationRequest(authorization.clientId(), authorization.redirectUri(),
-                offered, authorization.state(), authorization.codeChallenge(), authorization.nonce());
+                offered, authorization.state(), authorization.codeChallenge(), authorization.nonce(),
+                authorization.resource());
         String code = codes.issue(AuthorizationCode.forConsent(granted, signedIn.userId(), signedIn.authTime(),
                 consent.getId(), consent.getExpiresAt()));
         return ResponseEntity.ok(new ConsentResult(redirects.code(granted, code)));
@@ -207,9 +215,11 @@ public class ConsentController {
      *
      * @param dynamic    the app registered itself ({@code POST /register}); nobody checked who made it
      * @param returnHost for such an app, where the user is sent back to (host and port); otherwise {@code null}
+     * @param resource   the API the app's token will be for (RFC 8707), or {@code null} for the app itself
+     * @param resourceName that API's name for people ("MediBot tools")
      */
     record ConsentView(String kind, String requestId, String clientName, List<ScopeView> scopes, boolean dynamic,
-            String returnHost) {
+            String returnHost, String resource, String resourceName) {
     }
 
     /**

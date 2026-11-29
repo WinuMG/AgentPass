@@ -69,12 +69,22 @@ public class TokenService {
      * carries the consent id ({@code cid}) so revoking the consent stops it at once.
      */
     public AccessToken issueAccessToken(AuthorizationCode code) {
-        JWTClaimsSet.Builder claims = baseClaims(code.userId().toString(), code.clientId(), code.scopes(),
-                code.authTime());
+        return issueAccessToken(code, code.scopes());
+    }
+
+    /**
+     * The same, with the scopes the token may really hold: for a code bound to an API ({@code resource}) only the
+     * scopes that API accepts ({@link ApiScopes}), and its {@code aud} is that API instead of the app.
+     */
+    public AccessToken issueAccessToken(AuthorizationCode code, List<String> scopes) {
+        JWTClaimsSet.Builder claims = baseClaims(code.userId().toString(), code.clientId(), scopes, code.authTime());
+        if (code.resource() != null) {
+            claims.audience(code.resource());
+        }
         if (code.consentId() != null) {
             claims.claim(CONSENT_ID, code.consentId().toString());
         }
-        return sign(claims, accessTokenTtl, code.notAfter(), String.join(" ", code.scopes()));
+        return sign(claims, accessTokenTtl, code.notAfter(), String.join(" ", scopes));
     }
 
     /** Whether a token limited by {@code notAfter} (the end of a consent) can still be issued now. */
@@ -132,8 +142,19 @@ public class TokenService {
      */
     public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime,
             Instant notAfter) {
-        return sign(baseClaims(subject, clientId, scopes, authTime), accessTokenTtl, notAfter,
-                String.join(" ", scopes));
+        return issueAccessToken(subject, clientId, scopes, authTime, notAfter, null);
+    }
+
+    /**
+     * @param audience the API the token is for (RFC 8707, {@code aud}), or {@code null} for the app itself
+     */
+    public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime,
+            Instant notAfter, String audience) {
+        JWTClaimsSet.Builder claims = baseClaims(subject, clientId, scopes, authTime);
+        if (audience != null) {
+            claims.audience(audience);
+        }
+        return sign(claims, accessTokenTtl, notAfter, String.join(" ", scopes));
     }
 
     /** The claims every access token has; {@code aud} is the client unless the caller sets another. */

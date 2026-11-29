@@ -21,6 +21,8 @@ import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.ciba.CibaTokenHandler;
+import lk.agentpass.config.ResourceServers;
+import lk.agentpass.config.ResourceServers.Api;
 import lk.agentpass.delegation.TokenExchangeHandler;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
 import lk.agentpass.oauth.ClientAuthentication.Failed;
@@ -50,6 +52,10 @@ import org.springframework.web.bind.annotation.RestController;
  * </ul>
  * The client is always checked first, then whether it may use the grant, then the grant itself. Answers follow
  * {@link OAuthResponses}.
+ *
+ * <p>A token can be for one API ({@code resource}, RFC 8707, one of {@code agentpass.resources}): its {@code aud} is
+ * then that API and it holds only scopes the API accepts ({@link ApiScopes}). A code or refresh token bound to an API
+ * gives tokens for that API only; asking for another one is {@code invalid_target}.
  */
 @RestController
 public class TokenController {
@@ -71,10 +77,11 @@ public class TokenController {
     private final AgentAccess agents;
     private final TokenExchangeHandler tokenExchange;
     private final CibaTokenHandler ciba;
+    private final ResourceServers resources;
 
     public TokenController(ClientAuthenticator clientAuthenticator, AuthorizationCodeStore codes,
             TokenService tokens, RefreshTokenService refreshTokens, UserRepository users, AgentAccess agents,
-            TokenExchangeHandler tokenExchange, CibaTokenHandler ciba, AuditService audit) {
+            TokenExchangeHandler tokenExchange, CibaTokenHandler ciba, ResourceServers resources, AuditService audit) {
         this.clientAuthenticator = clientAuthenticator;
         this.codes = codes;
         this.tokens = tokens;
@@ -83,6 +90,7 @@ public class TokenController {
         this.agents = agents;
         this.tokenExchange = tokenExchange;
         this.ciba = ciba;
+        this.resources = resources;
         this.audit = audit;
     }
 
@@ -146,6 +154,25 @@ public class TokenController {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
         }
         AuthorizationCode grant = saved.get();
+        // RFC 8707: the token can only be for the API the user allowed (or, if the app named none, for the app).
+        String askedResource = form.getFirst("resource");
+        if (askedResource != null && !askedResource.isEmpty() && (grant.resource() == null
+                || !resources.find(askedResource).map(Api::uri).orElse("").equals(grant.resource()))) {
+            return error(HttpStatus.BAD_REQUEST, "invalid_target", "resource must be the API the user allowed");
+        }
+        List<String> accessScopes = grant.scopes();
+        if (grant.resource() != null) {
+            Optional<Api> api = resources.find(grant.resource());
+            if (api.isEmpty()) {
+                return error(HttpStatus.BAD_REQUEST, "invalid_target", "This API is no longer known");
+            }
+            switch (ApiScopes.limit(api.get(), grant.scopes())) {
+                case ApiScopes.Result.Refused refused -> {
+                    return error(HttpStatus.BAD_REQUEST, refused.error(), refused.description());
+                }
+                case ApiScopes.Result.Granted granted -> accessScopes = granted.scopes();
+            }
+        }
         // An agent code is good only while the user's consent lasts (its end is stored with the code).
         if (!tokens.isStillValid(grant.notAfter())) {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
@@ -157,17 +184,17 @@ public class TokenController {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
         }
 
-        AccessToken token = tokens.issueAccessToken(grant);
+        AccessToken token = tokens.issueAccessToken(grant, accessScopes);
         String idToken = grant.scopes().contains(ScopeDescriptions.OPENID)
                 ? tokens.issueIdToken(grant, user.get(), token.value())
                 : null;
         String refreshToken = null;
         if (client.getGrantTypes().contains(GrantTypes.REFRESH_TOKEN)) {
             IssuedRefreshToken issued = refreshTokens.issue(grant.userId(), client.getId(), grant.scopes(),
-                    grant.authTime());
+                    grant.authTime(), grant.resource());
             refreshToken = issued.token();
         }
-        issued(client, grant.userId(), grant.scopes(), GrantTypes.AUTHORIZATION_CODE);
+        issued(client, grant.userId(), accessScopes, GrantTypes.AUTHORIZATION_CODE);
         return ok(token, idToken, refreshToken);
     }
 
@@ -199,21 +226,50 @@ public class TokenController {
         if (refreshToken == null || refreshToken.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "invalid_request", "refresh_token is required");
         }
-        return switch (refreshTokens.rotate(refreshToken, client, scopes(form))) {
+        String askedResource = form.getFirst("resource");
+        String resource = null;
+        if (askedResource != null && !askedResource.isEmpty()) {
+            Optional<Api> api = resources.find(askedResource);
+            if (api.isEmpty()) {
+                return error(HttpStatus.BAD_REQUEST, "invalid_target", "Unknown resource");
+            }
+            resource = api.get().uri();
+        }
+        return switch (refreshTokens.rotate(refreshToken, client, scopes(form), resource)) {
             // RFC 6749, Section 6: asking for more than the token holds is invalid_scope; every other refusal
             // gets the same invalid_grant text.
             case Rejected rejected when rejected.reason() == Reason.SCOPE_EXCEEDED ->
                     error(HttpStatus.BAD_REQUEST, "invalid_scope", "The requested scope is not allowed");
+            case Rejected rejected when rejected.reason() == Reason.WRONG_RESOURCE ->
+                    error(HttpStatus.BAD_REQUEST, "invalid_target", "resource must be the API this login is for");
             case Rejected rejected -> error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_REFRESH_TOKEN);
             case Rotated rotated -> {
                 RefreshToken row = rotated.row();
+                List<String> accessScopes = forFamilyApi(row, rotated.accessTokenScopes());
+                if (accessScopes.isEmpty()) {
+                    yield error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_REFRESH_TOKEN);
+                }
                 AccessToken token = tokens.issueAccessToken(row.getUserId().toString(), client.getId(),
-                        rotated.accessTokenScopes(), row.getAuthTime());
+                        accessScopes, row.getAuthTime(), null, row.getResource());
                 // No ID token on refresh (OIDC Core 12.2 says "MAY"); the app got one at login.
-                issued(client, row.getUserId(), rotated.accessTokenScopes(), GrantTypes.REFRESH_TOKEN);
+                issued(client, row.getUserId(), accessScopes, GrantTypes.REFRESH_TOKEN);
                 yield ok(token, null, rotated.newToken());
             }
         };
+    }
+
+    /**
+     * For a family bound to an API: only the scopes that API (still) accepts, without the login scopes. The client
+     * did not ask for anything new here, so nothing is refused; an API that accepts none of them any more ends with
+     * an empty list (the refresh is then refused).
+     */
+    private List<String> forFamilyApi(RefreshToken row, List<String> scopes) {
+        if (row.getResource() == null) {
+            return scopes;
+        }
+        return resources.find(row.getResource())
+                .map(api -> scopes.stream().filter(api.scopes()::contains).toList())
+                .orElse(List.of());
     }
 
     private ResponseEntity<?> clientCredentialsGrant(Client client, MultiValueMap<String, String> form) {
@@ -223,9 +279,21 @@ public class TokenController {
                     "Only confidential clients may use client_credentials");
         }
         Set<String> requested = scopes(form);
+        Optional<Agent> agent = agents.agentOf(client.getId());
+        // RFC 8707: a machine token may be for one API; an agent only for one of its own APIs.
+        Optional<Api> api = Optional.empty();
+        String askedResource = form.getFirst("resource");
+        if (askedResource != null && !askedResource.isEmpty()) {
+            api = resources.find(askedResource)
+                    .filter(found -> agent.map(a -> a.allowsResource(found.uri())).orElse(true));
+            if (api.isEmpty()) {
+                return error(HttpStatus.BAD_REQUEST, "invalid_target", "This client may not get tokens for that"
+                        + " resource");
+            }
+        }
         // An agent acting as itself never gets its risky scopes: each risky action needs the user's own approval
         // (CIBA), and a token for the agent alone would skip it.
-        List<String> risky = agents.agentOf(client.getId()).map(Agent::getRiskyScopes).orElse(List.of());
+        List<String> risky = agent.map(Agent::getRiskyScopes).orElse(List.of());
         List<String> granted;
         if (requested.isEmpty()) {
             // No scope asked for: everything the client is allowed, except the scopes that mean "a person".
@@ -241,8 +309,21 @@ public class TokenController {
             }
             granted = client.getAllowedScopes().stream().filter(requested::contains).toList();
         }
+        if (api.isPresent()) {
+            if (requested.isEmpty()) {
+                // Nothing asked: everything above that the API accepts.
+                granted = granted.stream().filter(api.get().scopes()::contains).toList();
+            }
+            switch (ApiScopes.limit(api.get(), granted)) {
+                case ApiScopes.Result.Refused refused -> {
+                    return error(HttpStatus.BAD_REQUEST, refused.error(), refused.description());
+                }
+                case ApiScopes.Result.Granted forApi -> granted = forApi.scopes();
+            }
+        }
         // sub = the program itself; no auth_time, no refresh token (RFC 6749, Section 4.4.3), no ID token.
-        AccessToken token = tokens.issueAccessToken(client.getId(), client.getId(), granted, null);
+        AccessToken token = tokens.issueAccessToken(client.getId(), client.getId(), granted, null, null,
+                api.map(Api::uri).orElse(null));
         issued(client, null, granted, GrantTypes.CLIENT_CREDENTIALS);
         return ok(token, null, null);
     }

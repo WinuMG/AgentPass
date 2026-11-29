@@ -7,6 +7,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import lk.agentpass.agents.Agent;
 import lk.agentpass.agents.AgentAccess;
+import lk.agentpass.config.ResourceServers;
+import lk.agentpass.config.ResourceServers.Api;
 import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.oauth.AuthorizeValidation.Reason;
 import lk.agentpass.oauth.AuthorizeValidation.RedirectError;
@@ -35,14 +37,16 @@ public class AuthorizeRequestValidator {
     static final int MAX_STATE_OR_NONCE_LENGTH = 512;
 
     private static final List<String> SINGLE_VALUE_PARAMETERS = List.of(
-            "response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce");
+            "response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce", "resource");
 
     private final ClientRepository clients;
     private final AgentAccess agents;
+    private final ResourceServers resources;
 
-    public AuthorizeRequestValidator(ClientRepository clients, AgentAccess agents) {
+    public AuthorizeRequestValidator(ClientRepository clients, AgentAccess agents, ResourceServers resources) {
         this.clients = clients;
         this.agents = agents;
+        this.resources = resources;
     }
 
     /** Checks the query parameters of one {@code /authorize} request. */
@@ -124,6 +128,26 @@ public class AuthorizeRequestValidator {
             scopes.retainAll(offered);
         }
 
+        // f) the API the token is for (RFC 8707): one of agentpass.resources, and only scopes it accepts. An AI
+        //    agent never gets one here: a token for the API from the user's own login would let it act with no "act"
+        //    claim, skipping delegation. Agents get API tokens through Token Exchange (or CIBA) only.
+        String resource = null;
+        String askedResource = params.getFirst("resource");
+        if (askedResource != null) {
+            if (agent.isPresent()) {
+                return new RedirectError(uri, "invalid_target",
+                        "AI agents get tokens for an API through Token Exchange", state);
+            }
+            Optional<Api> api = resources.find(askedResource);
+            if (api.isEmpty()) {
+                return new RedirectError(uri, "invalid_target", "Unknown resource", state);
+            }
+            if (ApiScopes.limit(api.get(), scopes) instanceof ApiScopes.Result.Refused refused) {
+                return new RedirectError(uri, refused.error(), refused.description(), state);
+            }
+            resource = api.get().uri();
+        }
+
         // Without PKCE the OIDC nonce must bind the code to this login instead (OAuth 2.1, Section 7.5.1), and only
         // a confidential app (it proves who it is at /token) may get here.
         if (!pkceSent && (!scopes.contains(ScopeDescriptions.OPENID) || nonce == null || nonce.isEmpty())) {
@@ -132,7 +156,7 @@ public class AuthorizeRequestValidator {
         }
 
         return new Valid(new AuthorizationRequest(
-                client.get().getId(), uri, List.copyOf(scopes), state, codeChallenge, nonce));
+                client.get().getId(), uri, List.copyOf(scopes), state, codeChallenge, nonce, resource));
     }
 
     /** The value of a parameter given exactly once; a missing or repeated parameter gives empty. */

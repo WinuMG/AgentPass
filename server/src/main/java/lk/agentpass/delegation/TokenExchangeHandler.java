@@ -20,10 +20,14 @@ import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditResult;
 import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.UserRepository;
+import lk.agentpass.config.ResourceServers;
+import lk.agentpass.config.ResourceServers.Api;
 import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.consents.Consent;
 import lk.agentpass.oauth.AccessTokenVerification.Verified;
 import lk.agentpass.oauth.AccessTokenVerifier;
+import lk.agentpass.oauth.ApiScopes;
+import lk.agentpass.oauth.ApiScopes.Result.Refused;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.OAuthResponses;
 import lk.agentpass.oauth.ScopeDescriptions;
@@ -65,9 +69,10 @@ public class TokenExchangeHandler {
     private final TokenService tokens;
     private final AuditService audit;
     private final Clock clock;
+    private final ResourceServers resources;
 
     public TokenExchangeHandler(AccessTokenVerifier verifier, AgentAccess agents, AgentConsentService consents,
-            UserRepository users, TokenService tokens, AuditService audit, Clock clock) {
+            UserRepository users, TokenService tokens, AuditService audit, Clock clock, ResourceServers resources) {
         this.verifier = verifier;
         this.agents = agents;
         this.consents = consents;
@@ -75,6 +80,7 @@ public class TokenExchangeHandler {
         this.tokens = tokens;
         this.audit = audit;
         this.clock = clock;
+        this.resources = resources;
     }
 
     /**
@@ -128,6 +134,12 @@ public class TokenExchangeHandler {
             // The unknown resource is not written to the log: it is the caller's text.
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_target", "resource_not_allowed",
                     "This agent may not get tokens for that resource");
+        }
+        Optional<Api> api = resources.find(resource);
+        if (api.isEmpty()) {
+            // Registered for the agent before agentpass.resources listed its APIs, or since removed from it.
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_target", "resource_not_registered",
+                    "This API is not known to AgentPass");
         }
         attempt = attempt.forResource(resource);
 
@@ -184,8 +196,13 @@ public class TokenExchangeHandler {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "not_allowed_for_agent",
                     "The agent may not have: " + notForAgent.get());
         }
-        List<String> granted = List.copyOf(ScopePolicy.intersect(consent.get().getScopes(),
-                agent.getAllowedScopes(), requested));
+        if (!requested.isEmpty() && ApiScopes.limit(api.get(), requested) instanceof Refused refused) {
+            return refuse(attempt, HttpStatus.BAD_REQUEST, refused.error(), "not_accepted_by_api",
+                    refused.description());
+        }
+        // Only what the API accepts: the login scopes (openid, profile, email) never go into a token for an API.
+        List<String> granted = ScopePolicy.intersect(consent.get().getScopes(), agent.getAllowedScopes(), requested)
+                .stream().filter(api.get().scopes()::contains).toList();
         if (granted.isEmpty()) {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "no_scope_left",
                     "Nothing the user allowed is still allowed for this agent");

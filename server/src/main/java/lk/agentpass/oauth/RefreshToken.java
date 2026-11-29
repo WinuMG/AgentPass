@@ -62,12 +62,16 @@ public class RefreshToken {
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
+    /** The API every access token of this family is for (RFC 8707, V11), or {@code null} for the app itself. */
+    @Column(updatable = false)
+    private String resource;
+
     /** For JPA only. */
     protected RefreshToken() {
     }
 
     private RefreshToken(String tokenHash, UUID userId, String clientId, UUID familyId, UUID parentId,
-            List<String> scopes, Instant authTime, Instant createdAt, Instant expiresAt) {
+            List<String> scopes, Instant authTime, Instant createdAt, Instant expiresAt, String resource) {
         this.tokenHash = tokenHash;
         this.userId = userId;
         this.clientId = clientId;
@@ -77,18 +81,33 @@ public class RefreshToken {
         this.authTime = authTime;
         this.createdAt = createdAt;
         this.expiresAt = expiresAt;
+        this.resource = resource;
     }
 
     /** The first token of a new family, issued at login. */
     static RefreshToken firstOfFamily(String tokenHash, UUID userId, String clientId, List<String> scopes,
             Instant authTime, Instant now, Instant expiresAt) {
-        return new RefreshToken(tokenHash, userId, clientId, UUID.randomUUID(), null, scopes, authTime, now,
-                expiresAt);
+        return firstOfFamily(tokenHash, userId, clientId, scopes, authTime, now, expiresAt, null);
     }
 
-    /** The next token of this family: same user, client, login time and expiry; scopes are those still allowed. */
+    /** The first token of a family whose access tokens are for one API ({@code resource}). */
+    static RefreshToken firstOfFamily(String tokenHash, UUID userId, String clientId, List<String> scopes,
+            Instant authTime, Instant now, Instant expiresAt, String resource) {
+        return new RefreshToken(tokenHash, userId, clientId, UUID.randomUUID(), null, scopes, authTime, now,
+                expiresAt, resource);
+    }
+
+    /**
+     * The next token of this family: same user, client, login time, expiry and API; scopes are those still allowed.
+     */
     RefreshToken next(String tokenHash, List<String> nextScopes, Instant now) {
-        return new RefreshToken(tokenHash, userId, clientId, familyId, id, nextScopes, authTime, now, expiresAt);
+        return new RefreshToken(tokenHash, userId, clientId, familyId, id, nextScopes, authTime, now, expiresAt,
+                resource);
+    }
+
+    /** The API this family's access tokens are for, or {@code null} for the app itself. */
+    public String getResource() {
+        return resource;
     }
 
     void markUsed(Instant now) {

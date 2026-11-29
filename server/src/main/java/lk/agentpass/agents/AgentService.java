@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,6 +20,7 @@ import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
+import lk.agentpass.config.ResourceServers;
 import lk.agentpass.consents.Consent;
 import lk.agentpass.consents.ConsentRepository;
 import lk.agentpass.consents.ConsentRevocations;
@@ -65,10 +67,11 @@ public class AgentService {
     private final ConsentRepository consents;
     private final ConsentRevocations revocations;
     private final Clock clock;
+    private final ResourceServers resources;
     private final SecureRandom random = new SecureRandom();
 
     public AgentService(AgentRepository agents, ClientRepository clients, UserRepository users, AuditService audit,
-            ConsentRepository consents, ConsentRevocations revocations, Clock clock) {
+            ConsentRepository consents, ConsentRevocations revocations, Clock clock, ResourceServers resources) {
         this.agents = agents;
         this.clients = clients;
         this.users = users;
@@ -76,13 +79,30 @@ public class AgentService {
         this.consents = consents;
         this.revocations = revocations;
         this.clock = clock;
+        this.resources = resources;
     }
 
     /** The problems with a registration, by field; empty when it can be saved. */
     @Transactional(readOnly = true)
     public Map<String, String> check(Registration registration) {
         Optional<User> owner = registration.owner().flatMap(users::findById);
-        return AgentRules.check(registration, owner, clock.instant());
+        Map<String, String> errors = new LinkedHashMap<>(AgentRules.check(registration, owner, clock.instant()));
+        // An agent's APIs must be ones AgentPass knows (agentpass.resources): otherwise every exchange would fail.
+        List<String> asked = registration.allowedResources();
+        for (int i = 0; i < asked.size(); i++) {
+            String field = "allowedResources[" + i + "]";
+            if (!errors.containsKey(field) && resources.find(asked.get(i)).isEmpty()) {
+                errors.put(field, "Not a known API: " + resourceNames());
+            }
+        }
+        return errors;
+    }
+
+    /** "Known APIs: https://mcp.medibot.local", for the field error. */
+    private String resourceNames() {
+        return resources.resources().isEmpty() ? "none is configured (agentpass.resources)"
+                : "known APIs are " + String.join(", ",
+                        resources.resources().stream().map(ResourceServers.Api::uri).toList());
     }
 
     /**

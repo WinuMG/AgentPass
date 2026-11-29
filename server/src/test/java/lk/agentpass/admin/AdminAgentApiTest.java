@@ -163,8 +163,24 @@ class AdminAgentApiTest {
                 .andExpect(jsonPath("$.scopes[?(@.name == 'openid')].canBeRisky").value(false))
                 .andExpect(jsonPath("$.scopes[?(@.name == 'payments:write')].canBeRisky").value(true))
                 .andExpect(jsonPath("$.scopes[?(@.name == 'payments:write')].description")
-                        .value("Make payments for you"));
+                        .value("Make payments for you"))
+                .andExpect(jsonPath("$.resources[0].uri").value("https://mcp.medibot.local"))
+                .andExpect(jsonPath("$.resources[0].name").value("MediBot tools"));
         mvc.perform(get("/admin/api/agents")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void anAgentsApisMustBeOnesAgentPassKnows() throws Exception {
+        mvc.perform(post("/admin/api/agents").session(adminSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json("MediBot", kasun.getId().toString(), List.of("doctors:read"), List.of(),
+                                List.of(CALLBACK), Instant.now().plus(Duration.ofDays(30)).toString())
+                                .replace("[\"https://mcp.medibot.local\"]",
+                                        "[\"https://mcp.medibot.local\",\"https://unknown.example\"]")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors['allowedResources[1]']")
+                        .value("Not a known API: known APIs are https://mcp.medibot.local"))
+                .andExpect(jsonPath("$.errors['allowedResources[0]']").doesNotExist());
     }
 
     // Stopping an agent

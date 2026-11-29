@@ -139,10 +139,34 @@ class TokenExchangeTest {
     }
 
     @Test
-    void withoutAScopeTheTokenGetsEverythingTheUserAndTheAdminAllow() throws Exception {
+    void withoutAScopeTheTokenGetsEverythingTheUserAndTheAdminAllowThatTheApiAccepts() throws Exception {
+        // openid is about the login: it never goes into a token for an API (RFC 8707, Day 38).
         fixture.exchange(medibot, fields(subject, actor))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.scope").value("openid doctors:read appointments:book"));
+                .andExpect(jsonPath("$.scope").value("doctors:read appointments:book"));
+    }
+
+    @Test
+    void loginScopesAskedForAreLeftOffTheApiToken() throws Exception {
+        Map<String, String> form = fields(subject, actor);
+        form.put("scope", "openid doctors:read");
+
+        fixture.exchange(medibot, form)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scope").value("doctors:read"));
+    }
+
+    @Test
+    void anApiAgentPassDoesNotKnowIsRefusedEvenIfTheAgentHasIt() throws Exception {
+        jdbc.update("update agents set allowed_resources = array_append(allowed_resources, 'https://legacy.example')"
+                + " where id = ?", medibot.agent().id());
+        Map<String, String> form = fields(subject, actor);
+        form.put("resource", "https://legacy.example");
+
+        fixture.exchange(medibot, form)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("invalid_target"))
+                .andExpect(jsonPath("$.error_description").value("This API is not known to AgentPass"));
     }
 
     @Test

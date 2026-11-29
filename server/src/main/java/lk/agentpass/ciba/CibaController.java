@@ -21,11 +21,15 @@ import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.EmailAddress;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
+import lk.agentpass.config.ResourceServers;
+import lk.agentpass.config.ResourceServers.Api;
 import lk.agentpass.ciba.CibaRequests.Created;
 import lk.agentpass.ciba.CibaRequests.NewRequest;
 import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.consents.Consent;
 import lk.agentpass.delegation.ScopePolicy;
+import lk.agentpass.oauth.ApiScopes;
+import lk.agentpass.oauth.ApiScopes.Result.Refused;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
 import lk.agentpass.oauth.ClientAuthentication.Failed;
@@ -74,9 +78,11 @@ public class CibaController {
     private final CibaRequests requests;
     private final AuditService audit;
     private final CibaNotifier notifier;
+    private final ResourceServers resources;
 
     public CibaController(ClientAuthenticator clientAuthenticator, AgentAccess agents, UserRepository users,
-            AgentConsentService consents, CibaRequests requests, AuditService audit, CibaNotifier notifier) {
+            AgentConsentService consents, CibaRequests requests, AuditService audit, CibaNotifier notifier,
+            ResourceServers resources) {
         this.clientAuthenticator = clientAuthenticator;
         this.agents = agents;
         this.users = users;
@@ -84,6 +90,7 @@ public class CibaController {
         this.requests = requests;
         this.audit = audit;
         this.notifier = notifier;
+        this.resources = resources;
     }
 
     @PostMapping(path = "/bc-authorize", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
@@ -158,6 +165,11 @@ public class CibaController {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_target", "resource_not_allowed",
                     "This agent may not get tokens for that resource");
         }
+        Optional<Api> api = resources.find(resource);
+        if (api.isEmpty()) {
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_target", "resource_not_registered",
+                    "This API is not known to AgentPass");
+        }
         attempt = attempt.forResource(resource);
         String loginHint = form.getFirst("login_hint");
         if (loginHint == null || loginHint.isBlank()) {
@@ -184,6 +196,10 @@ public class CibaController {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "not_allowed_for_agent",
                     "The agent may not have: " + notForAgent.get());
         }
+        if (ApiScopes.limit(api.get(), requested) instanceof Refused refused) {
+            return refuse(attempt, HttpStatus.BAD_REQUEST, refused.error(), "not_accepted_by_api",
+                    refused.description());
+        }
         List<String> safe = requested.stream().filter(scope -> !agent.getRiskyScopes().contains(scope)).toList();
         if (safe.size() == requested.size()) {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "no_risky_scope",
@@ -196,7 +212,8 @@ public class CibaController {
         }
 
         // 5. The ticket (in the agent's order of allowed scopes, like every other token)
-        List<String> scopes = agent.getAllowedScopes().stream().filter(requested::contains).toList();
+        List<String> scopes = agent.getAllowedScopes().stream().filter(requested::contains)
+                .filter(api.get().scopes()::contains).toList();
         Optional<Created> created = requests.create(new NewRequest(agent.getClientId(), agent.getId(), userId,
                 consent.get().getId(), scopes, resource, message.get()));
         if (created.isEmpty()) {

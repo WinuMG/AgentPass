@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import java.util.List;
 import java.util.Optional;
 import lk.agentpass.agents.AgentAccess;
+import lk.agentpass.config.ResourceServers;
 import lk.agentpass.oauth.AuthorizeValidation.Reason;
 import lk.agentpass.oauth.AuthorizeValidation.RedirectError;
 import lk.agentpass.oauth.AuthorizeValidation.ShowError;
@@ -31,7 +32,9 @@ class AuthorizeRequestValidatorTest {
 
     private final ClientRepository clients = mock(ClientRepository.class);
     private final AgentAccess agents = mock(AgentAccess.class);
-    private final AuthorizeRequestValidator validator = new AuthorizeRequestValidator(clients, agents);
+    private final AuthorizeRequestValidator validator = new AuthorizeRequestValidator(clients, agents,
+            new ResourceServers(List.of(new ResourceServers.Api("https://mcp.medibot.local", "MediBot tools",
+                    List.of("doctors:read", "appointments:book")))));
 
     @BeforeEach
     void registerTestApp() {
