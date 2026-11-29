@@ -39,8 +39,9 @@ import org.springframework.util.MultiValueMap;
  *       {@code invalid_grant};</li>
  *   <li>approved: a token for that one action, collected once. {@code sub} = the user, {@code act} = the agent,
  *       {@code aud} = the API, {@code cid} = the consent (revoking it stops the token at once), the approved scopes,
- *       for {@code agentpass.ciba-token-ttl} (5 minutes) and never past the consent or the agent. No refresh token,
- *       no ID token.</li>
+ *       for {@code agentpass.ciba-token-ttl} (5 minutes) and never past the consent or the agent, and
+ *       {@code "single_use": true}: {@code /introspect} calls it active once only. No refresh token, no ID
+ *       token.</li>
  * </ul>
  * Before issuing, the agent, the account and the very consent the request stood on are checked again; if any has
  * ended since the approval, the answer is {@code access_denied}.
@@ -102,8 +103,8 @@ public class CibaTokenHandler {
         if (!tokens.isStillValid(notAfter)) {
             return ended();
         }
-        AccessToken token = tokens.issueDelegatedToken(request.userId(), request.clientId(), request.resource(),
-                request.scopes(), request.consentId(), null, notAfter, tokenTtl);
+        AccessToken token = tokens.issueSingleUseToken(request.userId(), request.clientId(), request.resource(),
+                request.scopes(), request.consentId(), notAfter, tokenTtl);
         audit.record(AuditEvent.of(AuditEventType.TOKEN_ISSUED)
                 .withUser(request.userId())
                 .withAgent(request.agentId(), request.clientId())

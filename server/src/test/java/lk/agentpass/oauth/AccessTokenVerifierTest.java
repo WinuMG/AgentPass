@@ -243,6 +243,16 @@ class AccessTokenVerifierTest {
     }
 
     @Test
+    void singleUseIsReadAndMustBeABoolean() throws Exception {
+        assertThat(verifier.verify(token(builder -> builder.claim("single_use", true))))
+                .isInstanceOfSatisfying(Verified.class, verified -> assertThat(verified.token().singleUse()).isTrue());
+        assertThat(verifier.verify(token(builder -> { })))
+                .isInstanceOfSatisfying(Verified.class, verified -> assertThat(verified.token().singleUse()).isFalse());
+        assertRejected(token(builder -> builder.claim("single_use", "true")));
+        assertRejected(token(builder -> builder.claim("single_use", 1)));
+    }
+
+    @Test
     void aScopeThatIsNotTextIsRefused() throws Exception {
         assertRejected(token(builder -> builder.claim("scope", 42)));
     }

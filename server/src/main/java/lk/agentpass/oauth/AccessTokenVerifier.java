@@ -102,6 +102,7 @@ public class AccessTokenVerifier {
                     .collect(Collectors.toCollection(LinkedHashSet::new));
             String actor = actorOf(claims);
             UUID consentId = consentOf(claims);
+            boolean singleUse = singleUseOf(claims);
             // Last, after the signature: only a genuine token can cost a Redis round trip.
             if (revoked.isRevoked(claims.getJWTID())) {
                 return new Rejected("revoked");
@@ -118,7 +119,8 @@ public class AccessTokenVerifier {
                     claims.getExpirationTime().toInstant(),
                     claims.getAudience(),
                     actor,
-                    consentId));
+                    consentId,
+                    singleUse));
         } catch (ParseException | BadJOSEException | JOSEException | IllegalArgumentException e) {
             return new Rejected(e.getClass().getSimpleName() + ": " + e.getMessage());
         }
@@ -134,6 +136,18 @@ public class AccessTokenVerifier {
             throw new ParseException("act without sub", 0);
         }
         return sub;
+    }
+
+    /** The {@code single_use} claim: absent is false; anything but a JSON boolean is refused. */
+    private static boolean singleUseOf(JWTClaimsSet claims) throws ParseException {
+        Object value = claims.getClaim(TokenService.SINGLE_USE);
+        if (value == null) {
+            return false;
+        }
+        if (!(value instanceof Boolean flag)) {
+            throw new ParseException("single_use is not a boolean", 0);
+        }
+        return flag;
     }
 
     /** The {@code cid} claim; not a UUID is refused (IllegalArgumentException). */

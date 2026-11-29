@@ -143,6 +143,20 @@ class CibaRequestsTest {
     }
 
     @Test
+    void redisEndsAnUnansweredTicketByItself() throws InterruptedException {
+        CibaRequests shortLived = new CibaRequests(redis, clock, Duration.ofSeconds(1), Duration.ofSeconds(5), 3);
+        Created created = shortLived.create(ask(kasun)).orElseThrow();
+        String id = created.request().requestId();
+
+        Thread.sleep(1300);
+
+        assertThat(shortLived.poll(created.authReqId(), "agent-medibot-x7k2")).isInstanceOf(Poll.Expired.class);
+        assertThat(shortLived.find(id)).isEmpty();
+        assertThat(shortLived.decide(id, kasun, true)).isEqualTo(Decision.GONE);
+        assertThat(redis.hasKey(CibaRequests.TICKET_PREFIX + ClientSecrets.hash(created.authReqId()))).isFalse();
+    }
+
+    @Test
     void removingEndsTheTicketEverywhere() {
         Created created = create(kasun);
 

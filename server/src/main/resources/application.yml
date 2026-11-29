@@ -56,6 +56,11 @@ agentpass:
   refresh-token-ttl: 30d
   authorization-code-ttl: 60s
   ciba-request-ttl: 2m
+  ciba:
+    # Optional phone push for new approval requests (ntfy). Empty = off. The topic is a secret: anyone who knows it
+    # can read the pushes, which therefore never carry the request's details.
+    ntfy-topic: ${AGENTPASS_CIBA_NTFY_TOPIC:}
+    ntfy-url: ${AGENTPASS_CIBA_NTFY_URL:https://ntfy.sh}
   # Base64 of 32 random bytes (openssl rand -base64 32). No default on purpose: never commit a real key.
   master-key: ${AGENTPASS_MASTER_KEY}
   # Client ids of the APIs allowed to call /introspect (comma-separated). The answer says who a token belongs to.

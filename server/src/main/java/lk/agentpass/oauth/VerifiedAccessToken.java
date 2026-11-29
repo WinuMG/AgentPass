@@ -20,9 +20,11 @@ import java.util.UUID;
  * @param actor     for a delegated token (Token Exchange): the agent acting for {@code subject} ({@code act.sub});
  *                  otherwise {@code null}
  * @param consentId the agent consent the token stands on ({@code cid}), or {@code null}
+ * @param singleUse a token for one approved action (CIBA, {@code "single_use": true}): {@code /introspect} calls it
+ *                  active once only
  */
 public record VerifiedAccessToken(String subject, String clientId, Set<String> scopes, String jti, Instant issuedAt,
-        Instant expiresAt, List<String> audience, String actor, UUID consentId) {
+        Instant expiresAt, List<String> audience, String actor, UUID consentId, boolean singleUse) {
 
     public VerifiedAccessToken {
         // Keeps the token's order: introspection answers echo the scope string as it was issued.

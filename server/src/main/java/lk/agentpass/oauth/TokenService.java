@@ -44,6 +44,8 @@ public class TokenService {
     public static final String ACTOR = "act";
     /** The agent consent a token stands on; revoking it stops the token at once. */
     public static final String CONSENT_ID = "cid";
+    /** A token that works for one action only: {@code /introspect} says "active" for it once (CIBA, FR-13). */
+    public static final String SINGLE_USE = "single_use";
 
     private final KeyService keys;
     private final Clock clock;
@@ -89,22 +91,29 @@ public class TokenService {
      */
     public AccessToken issueDelegatedToken(UUID userId, String agentClientId, String resource, List<String> scopes,
             UUID consentId, Instant authTime, Instant notAfter) {
-        return issueDelegatedToken(userId, agentClientId, resource, scopes, consentId, authTime, notAfter,
-                delegatedTokenTtl);
+        return sign(delegatedClaims(userId, agentClientId, resource, scopes, consentId, authTime), delegatedTokenTtl,
+                notAfter, String.join(" ", scopes));
     }
 
     /**
-     * The same, with its own lifetime: a CIBA token for one approved risky action lives only minutes.
+     * A delegated token for one risky action the user approved (CIBA): it lives only minutes and says
+     * {@code "single_use": true}, so {@code /introspect} answers "active" for it once only.
      *
      * @param lifetime how long the token lives at most (still never past {@code notAfter})
      */
-    public AccessToken issueDelegatedToken(UUID userId, String agentClientId, String resource, List<String> scopes,
-            UUID consentId, Instant authTime, Instant notAfter, Duration lifetime) {
-        JWTClaimsSet.Builder claims = baseClaims(userId.toString(), agentClientId, scopes, authTime)
+    public AccessToken issueSingleUseToken(UUID userId, String agentClientId, String resource, List<String> scopes,
+            UUID consentId, Instant notAfter, Duration lifetime) {
+        JWTClaimsSet.Builder claims = delegatedClaims(userId, agentClientId, resource, scopes, consentId, null)
+                .claim(SINGLE_USE, true);
+        return sign(claims, lifetime, notAfter, String.join(" ", scopes));
+    }
+
+    private JWTClaimsSet.Builder delegatedClaims(UUID userId, String agentClientId, String resource,
+            List<String> scopes, UUID consentId, Instant authTime) {
+        return baseClaims(userId.toString(), agentClientId, scopes, authTime)
                 .audience(resource)
                 .claim(ACTOR, Map.of("sub", agentClientId))
                 .claim(CONSENT_ID, consentId.toString());
-        return sign(claims, lifetime, notAfter, String.join(" ", scopes));
     }
 
     /**
