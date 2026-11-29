@@ -935,3 +935,22 @@ button.danger {
     margin-top: 10px;
   }
 }
+
+/* Consent for an app that registered itself (RFC 7591): its name proves nothing */
+.unverified {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--error-line);
+  border-radius: 10px;
+  background: var(--error-bg);
+}
+
+.unverified h2 {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+  color: var(--error);
+}
+
+.unverified p {
+  margin: 0;
+}

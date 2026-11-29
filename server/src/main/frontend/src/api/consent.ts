@@ -14,6 +14,10 @@ export interface AppConsent {
   requestId: string
   clientName: string
   scopes: ConsentScope[]
+  /** The app registered itself (POST /register): nobody checked who made it, so its name proves nothing. */
+  dynamic: boolean
+  /** For such an app: where the user is sent back to ("127.0.0.1:51234"), which the name cannot fake. */
+  returnHost: string | null
 }
 
 /** An AI agent asks to act for the user, for a while (FR-11). */

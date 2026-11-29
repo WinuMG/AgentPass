@@ -32,6 +32,31 @@ describe('Apps page', () => {
     expect(within(rowOf('Browser app')).getByText('public')).toBeInTheDocument()
   })
 
+  it('marks self-registered apps and filters by where an app came from, in the URL', async () => {
+    const dynamicApp = app({ id: 'dyn-abcdefghijklmnopqrst', name: 'Desktop MCP client', type: 'public',
+      dynamic: true, registeredIp: '203.0.113.9' })
+    fakeServer(() => jsonResponse(200, [app(), dynamicApp]))
+    const { user } = renderApp('/apps')
+
+    await screen.findByRole('rowheader', { name: 'Desktop MCP client' })
+    const badge = within(rowOf('Desktop MCP client')).getByText('Self-registered')
+    expect(badge).toHaveAttribute('title', 'Registered from 203.0.113.9')
+    expect(within(rowOf('Demo app')).queryByText('Self-registered')).not.toBeInTheDocument()
+    expect(screen.getByText('1 app registered itself')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'Self-registered' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('/apps?source=dynamic')
+    expect(screen.queryByRole('rowheader', { name: 'Demo app' })).not.toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: 'Desktop MCP client' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'Added by an admin' }))
+    expect(screen.getByRole('rowheader', { name: 'Demo app' })).toBeInTheDocument()
+    expect(screen.queryByRole('rowheader', { name: 'Desktop MCP client' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'All' }))
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/apps$/)
+  })
+
   it("shows an AI agent's client without Edit or Delete", async () => {
     fakeServer(() => jsonResponse(200, [app({ id: 'agent-medibot-x7k2', name: 'MediBot', agent: true })]))
     renderApp('/apps')
