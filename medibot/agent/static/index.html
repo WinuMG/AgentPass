@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MediBot</title>
+  <link rel="stylesheet" href="/static/chat.css">
+  <script src="/static/chat.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">+</span>
+        <div>
+          <h1>MediBot</h1>
+          <p class="sub">Your health assistant, secured by AgentPass</p>
+        </div>
+      </div>
+      <div class="who">
+        <span id="email" class="email"></span>
+        <button id="logout" type="button" class="link">Log out</button>
+      </div>
+    </header>
+
+    <main id="messages" class="messages" aria-live="polite">
+      <div class="msg bot">Hello! I can find doctors, book appointments, order medicine and pay for it (you approve
+        each payment on your phone). Try "Find a cardiologist".</div>
+    </main>
+
+    <form id="chat" class="composer" autocomplete="off">
+      <label for="message" class="visually-hidden">Message</label>
+      <textarea id="message" rows="1" maxlength="2000" placeholder="Ask MediBot..." required></textarea>
+      <button id="send" type="submit">Send</button>
+    </form>
+  </div>
+</body>
+</html>
