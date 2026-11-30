@@ -1,4 +1,5 @@
-"""Test helpers: a stand-in for AgentPass (an ES256 key and its JWKS) and tokens signed with it."""
+"""Test helpers: a stand-in for AgentPass (an ES256 key and its JWKS, its /introspect and /audit/events) and
+tokens signed with it, so no AgentPass needs to run."""
 
 from __future__ import annotations
 
@@ -9,22 +10,31 @@ import json
 import sys
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import auth  # noqa: E402
+from agentpass_api import denial_event  # noqa: E402
 from auth import AgentPassTokenVerifier, KeySet  # noqa: E402
+from data import CLINIC_TIME, Store  # noqa: E402
+from server import create_app  # noqa: E402
 from settings import Settings  # noqa: E402
 
 ISSUER = "http://agentpass.test"
 RESOURCE = "https://mcp.medibot.local"
 KASUN = "7f1c2d3e-0000-4000-8000-000000000001"
+NIMAL = "7f1c2d3e-0000-4000-8000-000000000002"
 AGENT = "agent-medibot-x7k2"
+# A fixed "now": Sunday 20 December 2026, 08:00 in Colombo. Dr. Perera works Mondays at 09:00.
+NOW = datetime(2026, 12, 20, 8, 0, tzinfo=CLINIC_TIME)
 
 
 class FakeAgentPass:
@@ -99,3 +109,98 @@ def settings() -> Settings:
 @pytest.fixture
 def verifier(agentpass: FakeAgentPass, settings: Settings) -> AgentPassTokenVerifier:
     return AgentPassTokenVerifier(settings, KeySet(settings.jwks_url, fetch=agentpass.fetch))
+
+
+class FakeAgentPassApi:
+    """Stands in for AgentPassApi. introspect() answers like AgentPass, including the single-use rule (a
+    single_use token is active for its first introspection only); `answer` replaces the answer, `down` makes
+    AgentPass unreachable. Reports are kept in `reports`, in the shape the real one sends."""
+
+    def __init__(self) -> None:
+        self.reports: list[dict] = []
+        self.introspected: list[str] = []
+        self.used: set[str] = set()
+        self.answer = None
+        self.down = False
+
+    async def introspect(self, token: str) -> dict | None:
+        claims = jwt.decode(token, options={"verify_signature": False})
+        self.introspected.append(claims["jti"])
+        if self.down:
+            return None
+        if self.answer is not None:
+            return self.answer(claims)
+        if claims.get("single_use"):
+            if claims["jti"] in self.used:
+                return {"active": False}
+            self.used.add(claims["jti"])
+        answer = {"active": True, "token_type": "Bearer"}
+        for name in ("scope", "client_id", "sub", "aud", "iss", "exp", "jti"):
+            answer[name] = claims[name]
+        for name in ("act", "single_use"):
+            if name in claims:
+                answer[name] = claims[name]
+        return answer
+
+    async def report_denied(self, token, tool: str, reason: str, scope: str | None = None) -> None:
+        self.reports.append(denial_event(token, tool, reason, scope))
+
+
+def call(client, token: str | None, tool: str, arguments: dict | None = None, request_id: int = 1):
+    """POST one tools/call to /mcp, with the token as a Bearer token (none when token is None)."""
+    headers = {"Accept": "application/json, text/event-stream"}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    body = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "tools/call",
+        "params": {"name": tool, "arguments": arguments or {}},
+    }
+    return client.post("/mcp", json=body, headers=headers)
+
+
+def result_of(response) -> dict:
+    """The tool's answer: its JSON result, or {"error": text} for a refused call."""
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    text = result["content"][0]["text"] if result.get("content") else ""
+    if result.get("isError"):
+        return {"error": text}
+    structured = result.get("structuredContent")
+    if structured is None:
+        return json.loads(text)
+    # A tool that returns a list comes back wrapped as {"result": [...]}.
+    return structured["result"] if set(structured) == {"result"} else structured
+
+
+@pytest.fixture
+def make_token(agentpass: FakeAgentPass):
+    """make_token(**claims): a token signed with the test key; a claim set to None is left out."""
+    return agentpass.token
+
+
+@pytest.fixture
+def patched_jwks(monkeypatch, agentpass: FakeAgentPass) -> FakeAgentPass:
+    """The real key download (KeySet._download) replaced by one that returns the test key, so the server's own
+    verifier is used exactly as in production."""
+    monkeypatch.setattr(auth.KeySet, "_download", lambda self: agentpass.jwks)
+    return agentpass
+
+
+@pytest.fixture
+def api() -> FakeAgentPassApi:
+    return FakeAgentPassApi()
+
+
+@pytest.fixture
+def store() -> Store:
+    return Store(patient_links={KASUN: "kasun", NIMAL: "nimal"})
+
+
+@pytest.fixture
+def client(settings, patched_jwks, store, api):
+    """The real app from create_app; only the key download, AgentPass's API and the clock are fake."""
+    app = create_app(settings, store=store, now=lambda: NOW, api=api)
+    with TestClient(app, base_url="http://localhost:8000") as test_client:
+        yield test_client

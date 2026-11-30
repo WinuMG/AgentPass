@@ -3,61 +3,15 @@ tools."""
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta
 
 import pytest
-from conftest import AGENT, KASUN
-from starlette.testclient import TestClient
+from conftest import AGENT, KASUN, call, result_of
 
-from data import CLINIC_TIME, Store
-from server import create_app
+from data import CLINIC_TIME
 
 METADATA = "http://localhost:8000/.well-known/oauth-protected-resource"
-# A fixed "now": Sunday 20 December 2026, 08:00 in Colombo. Dr. Perera works Mondays at 09:00.
-NOW = datetime(2026, 12, 20, 8, 0, tzinfo=CLINIC_TIME)
 NEXT_MONDAY_9 = "2026-12-21T09:00"
-
-
-@pytest.fixture
-def store() -> Store:
-    return Store()
-
-
-@pytest.fixture
-def client(settings, verifier, store):
-    app = create_app(settings, verifier=verifier, store=store, now=lambda: NOW)
-    with TestClient(app, base_url="http://localhost:8000") as test_client:
-        yield test_client
-
-
-def call(
-    client: TestClient, token: str | None, tool: str, arguments: dict | None = None, request_id: int = 1
-):
-    headers = {"Accept": "application/json, text/event-stream"}
-    if token is not None:
-        headers["Authorization"] = f"Bearer {token}"
-    body = {
-        "jsonrpc": "2.0",
-        "id": request_id,
-        "method": "tools/call",
-        "params": {"name": tool, "arguments": arguments or {}},
-    }
-    return client.post("/mcp", json=body, headers=headers)
-
-
-def result_of(response) -> dict:
-    """The tool's answer: its JSON result, or {"error": text} for a refused call."""
-    assert response.status_code == 200, response.text
-    result = response.json()["result"]
-    text = result["content"][0]["text"] if result.get("content") else ""
-    if result.get("isError"):
-        return {"error": text}
-    structured = result.get("structuredContent")
-    if structured is None:
-        return json.loads(text)
-    # A tool that returns a list comes back wrapped as {"result": [...]}.
-    return structured["result"] if set(structured) == {"result"} else structured
 
 
 # Day 39: where to get a token
@@ -195,18 +149,26 @@ def test_a_persons_own_app_books_without_an_agent(client, agentpass, store):
     assert booked["booked_by"] is None
 
 
-def test_a_programs_own_token_cannot_book_for_anyone(client, agentpass, store):
-    answer = result_of(
-        call(
-            client,
-            agentpass.token(scope="appointments:book", sub=AGENT, act=None),
-            "book_appointment",
-            {"doctor_id": "dr-perera", "date_time": NEXT_MONDAY_9},
-        )
+def test_a_programs_own_token_cannot_book_for_anyone(client, agentpass, store, api):
+    response = call(
+        client,
+        agentpass.token(scope="appointments:book", sub=AGENT, act=None),
+        "book_appointment",
+        {"doctor_id": "dr-perera", "date_time": NEXT_MONDAY_9},
     )
 
-    assert "A person must be behind this token" in answer["error"]
+    assert response.status_code == 403
+    assert "A person must be behind this token" in response.json()["error_description"]
+    assert "www-authenticate" not in response.headers
     assert store.appointments == []
+    assert api.reports == [
+        {
+            "type": "mcp.access_denied",
+            "client": AGENT,
+            "tool": "book_appointment",
+            "reason": "no_person",
+        }
+    ]
 
 
 @pytest.mark.parametrize(
