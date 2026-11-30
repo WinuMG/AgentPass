@@ -1,7 +1,10 @@
 """Made-up data for the MediBot demo: doctors, patient records, medicine prices, and what the tools create.
 
 Everything lives in memory and is lost on restart. `Store` keeps it behind a lock, so tests can start from a
-fresh copy and two tool calls can never book the same slot.
+fresh copy, two tool calls can never book the same slot, and an order can never be paid twice.
+
+Money is in whole Sri Lankan rupees (int). Prices come from this file only: an order's total is computed here,
+never taken from the AI.
 """
 
 from __future__ import annotations
@@ -52,8 +55,8 @@ DOCTORS: list[dict] = [
     },
 ]
 
-# Keyed by patient name for now; linking a record to an AgentPass account (the token's "sub") comes with
-# get_patient_record.
+# Keyed by a short name. Which AgentPass account (the token's "sub") owns which record is set with
+# PATIENT_LINKS (settings.py), because account ids differ in every database.
 PATIENT_RECORDS: dict[str, dict] = {
     "kasun": {
         "name": "Kasun Bandara",
@@ -79,8 +82,19 @@ MEDICINE_PRICES_LKR: dict[str, int] = {
 }
 
 
+# Who every order is paid to.
+PAYEE = "medibot-pharmacy"
+MAX_ORDER_LINES = 10
+MAX_QUANTITY = 10
+MAX_UNPAID_ORDERS = 20
+
+
 class BookingError(ValueError):
     """A booking that cannot be made; the message is safe to show."""
+
+
+class OrderError(ValueError):
+    """An order or payment that cannot be made; the message is safe to show."""
 
 
 @dataclass
@@ -91,7 +105,18 @@ class Store:
     appointments: list[dict] = field(default_factory=list)
     orders: list[dict] = field(default_factory=list)
     payments: list[dict] = field(default_factory=list)
+    patient_links: dict[str, str] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def __post_init__(self) -> None:
+        unknown = set(self.patient_links.values()) - set(self.records)
+        if unknown:
+            raise ValueError(f"PATIENT_LINKS names records that do not exist: {sorted(unknown)}")
+
+    def record_of(self, patient: str) -> dict | None:
+        """The record that belongs to this AgentPass account, if one is linked."""
+        key = self.patient_links.get(patient)
+        return copy.deepcopy(self.records[key]) if key is not None else None
 
     def doctor(self, doctor_id: str) -> dict | None:
         return next((doctor for doctor in self.doctors if doctor["id"] == doctor_id), None)
@@ -143,3 +168,82 @@ class Store:
             }
             self.appointments.append(appointment)
             return dict(appointment)
+
+    def order(
+        self, items: list[tuple[str, int]], patient: str, ordered_by: str | None, now: datetime
+    ) -> dict:
+        """Saves an order awaiting payment. Names are matched without case; the same medicine twice is one
+        line."""
+        if not 1 <= len(items) <= MAX_ORDER_LINES:
+            raise OrderError(f"Order between 1 and {MAX_ORDER_LINES} medicines")
+        lines: dict[str, int] = {}
+        for name, quantity in items:
+            key = name.strip().lower()
+            if key not in self.medicine_prices:
+                raise OrderError(f"Unknown medicine {name!r}; available: {', '.join(self.medicine_prices)}")
+            lines[key] = lines.get(key, 0) + quantity
+            if quantity < 1 or lines[key] > MAX_QUANTITY:
+                raise OrderError(f"Order between 1 and {MAX_QUANTITY} of each medicine")
+        order_lines = [
+            {"name": key, "quantity": quantity, "unit_price_lkr": self.medicine_prices[key]}
+            for key, quantity in lines.items()
+        ]
+        with self._lock:
+            unpaid = sum(
+                1 for o in self.orders if o["patient"] == patient and o["status"] == "awaiting_payment"
+            )
+            if unpaid >= MAX_UNPAID_ORDERS:
+                raise OrderError("Too many unpaid orders: pay one of them first")
+            order = {
+                "id": "ord-" + uuid.uuid4().hex,
+                "patient": patient,
+                "ordered_by": ordered_by,
+                "items": order_lines,
+                "total_lkr": sum(line["quantity"] * line["unit_price_lkr"] for line in order_lines),
+                "payee": PAYEE,
+                "status": "awaiting_payment",
+                "ordered_at": now.isoformat(),
+            }
+            self.orders.append(order)
+            return copy.deepcopy(order)
+
+    def find_order(self, order_id: str) -> dict | None:
+        """Any order with this id, whoever it belongs to: the caller must check "patient"."""
+        with self._lock:
+            order = next((o for o in self.orders if o["id"] == order_id), None)
+            return copy.deepcopy(order) if order is not None else None
+
+    def mark_paid(
+        self,
+        order_id: str,
+        patient: str,
+        amount: int,
+        payee: str,
+        paid_by: str | None,
+        approval: str,
+        now: datetime,
+    ) -> dict:
+        """Pays the order once. Every check is repeated under the lock, so two payments of one order (even
+        with two different approvals) can never both succeed."""
+        with self._lock:
+            order = next((o for o in self.orders if o["id"] == order_id and o["patient"] == patient), None)
+            if order is None:
+                raise OrderError("No such order")
+            if order["status"] != "awaiting_payment":
+                raise OrderError("This order is already paid")
+            if amount != order["total_lkr"] or payee != order["payee"]:
+                raise OrderError("The amount and payee must be the order's")
+            payment = {
+                "id": "pay-" + uuid.uuid4().hex,
+                "order_id": order_id,
+                "amount_lkr": amount,
+                "payee": payee,
+                "patient": patient,
+                "paid_by": paid_by,
+                "approval": approval,
+                "paid_at": now.isoformat(),
+            }
+            order["status"] = "paid"
+            order["payment_id"] = payment["id"]
+            self.payments.append(payment)
+            return dict(payment)

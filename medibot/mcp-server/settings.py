@@ -8,13 +8,20 @@
   server runs on http://localhost:8000.
 - JWKS_URL: AgentPass's public keys (default AUTHORIZATION_SERVER/jwks.json).
 - HOST and PORT: where to listen (default 127.0.0.1:8000, so only this computer can call it).
+- CLIENT_ID and CLIENT_SECRET: this server's own AgentPass client (default id medibot-mcp), a trusted API. It
+  uses them to ask INTROSPECTION_URL whether a payment token is still good, and to report blocked calls to
+  AUDIT_URL. Without a secret, pay refuses every payment and nothing is reported.
+- PATIENT_LINKS: which demo record belongs to which AgentPass account, as "<sub>=kasun,<sub>=nimal". Account
+  ids differ in every database, so they cannot be written into data.py.
 """
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
+
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 @dataclass(frozen=True)
@@ -25,15 +32,29 @@ class Settings:
     jwks_url: str = ""
     host: str = "127.0.0.1"
     port: int = 8000
+    client_id: str = "medibot-mcp"
+    client_secret: str = field(default="", repr=False)
+    introspection_url: str = ""
+    audit_url: str = ""
+    patient_links: dict[str, str] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
-        for name in ("resource", "authorization_server", "public_url"):
-            value = getattr(self, name)
-            parts = urlsplit(value)
-            if parts.scheme not in ("http", "https") or not parts.netloc or parts.fragment or parts.query:
-                raise ValueError(f"{name.upper()} must be a plain http(s) URL, not {value!r}")
-        if not self.jwks_url:
-            object.__setattr__(self, "jwks_url", self.authorization_server.rstrip("/") + "/jwks.json")
+        base = self.authorization_server.rstrip("/")
+        for name, default in (
+            ("jwks_url", base + "/jwks.json"),
+            ("introspection_url", base + "/introspect"),
+            ("audit_url", base + "/audit/events"),
+        ):
+            if not getattr(self, name):
+                object.__setattr__(self, name, default)
+        for name in ("resource", "authorization_server", "public_url", "introspection_url", "audit_url"):
+            _require_plain_url(name, getattr(self, name))
+        if self.client_secret:
+            # The secret goes to these two addresses with every call: never in clear text over a network.
+            for name in ("introspection_url", "audit_url"):
+                parts = urlsplit(getattr(self, name))
+                if parts.scheme != "https" and parts.hostname not in LOOPBACK_HOSTS:
+                    raise ValueError(f"{name.upper()} must use https (plain http only for localhost)")
 
     @property
     def metadata_url(self) -> str:
@@ -49,4 +70,28 @@ class Settings:
             jwks_url=os.getenv("JWKS_URL", ""),
             host=os.getenv("HOST", cls.host),
             port=int(os.getenv("PORT", str(cls.port))),
+            client_id=os.getenv("CLIENT_ID", cls.client_id),
+            client_secret=os.getenv("CLIENT_SECRET", ""),
+            introspection_url=os.getenv("INTROSPECTION_URL", ""),
+            audit_url=os.getenv("AUDIT_URL", ""),
+            patient_links=parse_patient_links(os.getenv("PATIENT_LINKS", "")),
         )
+
+
+def parse_patient_links(text: str) -> dict[str, str]:
+    """ "<sub>=kasun,<sub>=nimal" as {sub: record key}. One account, one record, and the other way round."""
+    links: dict[str, str] = {}
+    for pair in filter(None, (part.strip() for part in text.split(","))):
+        sub, separator, record = (part.strip() for part in pair.partition("="))
+        if not separator or not sub or not record:
+            raise ValueError(f"PATIENT_LINKS: {pair!r} is not <sub>=<record>")
+        if sub in links or record in links.values():
+            raise ValueError(f"PATIENT_LINKS: {pair!r} repeats an account or a record")
+        links[sub] = record
+    return links
+
+
+def _require_plain_url(name: str, value: str) -> None:
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.fragment or parts.query:
+        raise ValueError(f"{name.upper()} must be a plain http(s) URL, not {value!r}")

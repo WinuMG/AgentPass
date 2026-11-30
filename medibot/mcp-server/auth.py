@@ -10,7 +10,7 @@ A token is accepted only when ALL of these hold:
 - it has not expired (30 seconds of clock difference allowed) and has every claim the tools rely on.
 
 Tokens are checked locally, so a revoked token works until it expires (at most 15 minutes). Tools that move
-money must ask AgentPass instead (/introspect, Day 41).
+money ask AgentPass instead (pay calls /introspect).
 """
 
 from __future__ import annotations

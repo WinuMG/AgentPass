@@ -28,9 +28,3 @@ def protected_resource_metadata(settings: Settings | None = None) -> dict:
         "bearer_methods_supported": ["header"],
         "resource_name": "MediBot tools",
     }
-
-
-def is_allowed(tool: str, granted_scopes: str) -> bool:
-    """True when the space-separated scope claim contains the scope the tool needs."""
-    required = TOOL_SCOPES.get(tool)
-    return required is not None and required in granted_scopes.split()
