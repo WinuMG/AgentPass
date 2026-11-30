@@ -42,6 +42,15 @@
   (`medibot/mcp-server/tests/test_auth.py`)
 - [x] A tool needs its own scope (403 `insufficient_scope`), and a program's own token cannot book for anyone
   (`medibot/mcp-server/tests/test_server.py`)
+- [x] The tool server refuses a token whose payload was changed after signing, or that is signed by another key
+  (`medibot/mcp-server/tests/test_attacks.py::test_every_forged_or_wrong_token_gets_401`)
+- [x] An agent tricked into asking for someone else's record gets 403, and the attempt is a denied row in the audit
+  log (`test_attacks.py::test_kasuns_token_asking_for_nimals_record_is_403_and_reported`,
+  `AuditEventsControllerTest`)
+- [x] A payment approval cannot be used twice, pays only its own person's order with the exact amount and payee, and
+  a typo does not use it up (`medibot/mcp-server/tests/test_orders_and_payments.py`)
+- [x] Only a trusted API can write to the audit log from outside, only `mcp.access_denied`, always as denied
+  (`AuditEventsControllerTest`)
 - [x] The audit log cannot be changed or emptied, and never holds a token, secret or code
   (`AuditTrailTest.theLogCannotBeChangedOrEmptied`, `AuditTrailTest.theWholeStoryIsInTheLogAndNoSecretEverIs`)
 
@@ -54,3 +63,7 @@ cleaned up automatically.
 
 Known gap: the audit log records the address of the connection. Behind a reverse proxy that is the proxy's address
 until `X-Forwarded-For` is trusted from that proxy only (planned with the deployment work).
+
+Known gap: a CIBA payment token says "one approved payment for this user, agent and API", not which amount. The
+MediBot tool server checks the payment against the order, but cannot check the order against the message the user
+approved. Binding the amount and payee into the token (RFC 9396 `authorization_details`) is planned.

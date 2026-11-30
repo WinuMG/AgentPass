@@ -10,6 +10,23 @@ AgentPass for authorization.
 > signed ES256 access token that a separate app verifies against `/jwks.json` ([`tests/demo-client`](tests/demo-client)).
 > Demo video, conformance results and load-test numbers will be added here as they are produced.
 
+## Progress
+
+Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 43 (20 Dec)**:
+
+- **Weeks 1–3:** sign-up and login (passwords, passkeys, TOTP), the authorization code flow with PKCE, ES256 tokens,
+  `/jwks.json`, ID tokens and `/userinfo`, refresh token rotation, client credentials, `/revoke`, `/introspect`,
+  the Admin API and the console (Users, Apps).
+- **Weeks 4–5:** AI agents with their own identity, Token Exchange for delegated tokens, consent and its revocation,
+  the append-only audit log and Audit page, CIBA approvals with a passkey for risky actions, single-use payment
+  tokens, and apps that register themselves.
+- **Week 6:** tokens bound to one API (RFC 8707 `resource`). The MediBot MCP tool server has all five tools:
+  `order_medicine`; `pay`, which checks the one-time approval with `/introspect`; and `get_patient_record`, own record
+  only. Blocked tool calls are reported to the audit log (`POST /audit/events`). Attack tests cover the tool server.
+
+**Next:** the MediBot agent (Week 7), then load tests, deployment, the demo and the handover. Still open:
+Client ID Metadata Documents, recovery codes, and binding the approved payment amount into the token (RFC 9396).
+
 ## Repository layout
 
 | Path | What it is | Stack |
@@ -106,7 +123,7 @@ environment" → add an authenticator (ctap2, internal, resident keys and user v
 - **Revoke and introspect.** `POST /revoke` (RFC 7009) lets an app cancel its own token at logout: a refresh token
   takes its whole family with it, an access token goes on a Redis deny-list until it would have expired. The answer
   is always 200. `POST /introspect` (RFC 7662) tells an API whether a token is still active; only clients listed in
-  `agentpass.introspection-clients` (`AGENTPASS_INTROSPECTION_CLIENTS`, default `medibot-api`) may ask.
+  `agentpass.introspection-clients` (`AGENTPASS_INTROSPECTION_CLIENTS`, default `medibot-mcp`, the MediBot MCP server) may ask.
 - **Client credentials** (`grant_type=client_credentials`) are for programs, not people: only confidential
   clients that have the grant type, `sub` is the client id, there is no refresh or ID token. Without a `scope`
   parameter the token gets every scope the client is allowed, except the user scopes `openid`, `profile` and
@@ -229,7 +246,7 @@ It then goes on to the risky part (Milestone 3; `--skip-ciba` stops before it). 
 "Pay LKR 2,500 to City Pharmacy" (`--binding-message`, `--ciba-scope`, default `payments:write`) and prints
 "Approve on your phone now". It polls `/token` at the server's interval, waiting 5 s longer on `slow_down`, until
 you approve on `/approve`. Then it checks the payment token: `act`, `aud`, exactly the approved scope,
-`single_use: true`, and at most 5 minutes. With `--introspect-client-id medibot-api` (secret from
+`single_use: true`, and at most 5 minutes. With `--introspect-client-id medibot-mcp` (secret from
 `AGENTPASS_INTROSPECT_SECRET`) it also introspects the token twice, to show "active" the first time and "inactive"
 after. The audit log then holds, in order: `agent.registered` → `consent.granted` → `token.exchanged` →
 `ciba.requested` → `ciba.approved` → `token.issued`.
@@ -369,7 +386,8 @@ agentpass:
   ([`medibot/mcp-server`](medibot/mcp-server)): it checks signature, `iss`, `aud`, `exp` and each tool's scope.
 
 **Try it:** start the MCP server against your AgentPass
-(`cd medibot/mcp-server && AUTHORIZATION_SERVER=http://localhost:8080 uv run python server.py`), then run
+(`cd medibot/mcp-server && AUTHORIZATION_SERVER=http://localhost:8080 CLIENT_SECRET=medibot-mcp-secret uv run
+python server.py`; see [its README](medibot/mcp-server/README.md) for `PATIENT_LINKS` and `pay`), then run
 `uv run tests/scripts/delegation.py --client-id agent-medibot-xxxx --login-hint you@example.com --mcp-url
 http://localhost:8000/mcp --skip-ciba`. With the delegated token it searches doctors, then books the first free
 slot for you, with MediBot recorded as `booked_by`.
@@ -385,6 +403,7 @@ refuses `UPDATE`, `DELETE` and `TRUNCATE`.
 | Logging in | `login.success`, `login.failure` (reason: bad_password, bad_code, bad_passkey, disabled, unknown_account), `login.rate_limited` (blocked), `passkey.registered`, `passkey.deleted`, `totp.enabled`, `totp.disabled` |
 | Tokens | `token.issued` (grant type), `token.revoked`, `refresh_token.reuse_detected` (blocked) |
 | Agents | `agent.registered`, `.suspended`, `.activated`, `.secret_rotated`, `.deleted`, `consent.granted`, `.denied`, `.revoked`, `token.exchanged`, `token.exchange_denied` (denied) |
+| Tool servers | `mcp.access_denied` (denied): a call a trusted API refused, with `tool`, `reason` (such as `not_own_record`, `insufficient_scope`, `token_inactive`) and `reported_by` |
 | Admins | `admin.client_created`, `_updated`, `_secret_rotated`, `_deleted`, `admin.user_disabled`, `_enabled`, `_deleted`, `admin.totp_reset` (with `admin_id`) |
 
 - **Never in the log:** passwords, codes, tokens, client secrets or their hashes, TOTP secrets, cookies, request
@@ -395,6 +414,13 @@ refuses `UPDATE`, `DELETE` and `TRUNCATE`.
   it rolls back.
 - The IP is the connection's address. Behind a reverse proxy it is the proxy's until `X-Forwarded-For` is trusted
   (see the threat model).
+
+**Reports from APIs:** `POST /audit/events` lets a trusted API (`agentpass.introspection-clients`, with its client
+secret over HTTP Basic) record a call it refused, such as the MediBot tool server refusing Kasun's agent Nimal's
+record. Body: `{"type": "mcp.access_denied", "user", "agent", "client", "tool", "reason", "scope"}`. Only
+`mcp.access_denied` may be reported. It is always stored as **denied**, whatever the caller sends, with the reporting
+API as `reported_by`. Every field has a fixed shape (a 400 names the bad field and never echoes it). Any other client
+gets 401 or 403. The answer is 204.
 
 **Audit page** (console, `/audit`): filter by event, user (search by email), agent, time window and result. Every
 filter is in the URL, so a view can be bookmarked or shared. Denied and blocked rows are red, failures amber, each

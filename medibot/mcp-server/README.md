@@ -19,6 +19,13 @@ uv run ruff check . && uv run pytest
 | `PUBLIC_URL` | `http://localhost:8000` | Where this server really is; the 401 points clients to `PUBLIC_URL/.well-known/oauth-protected-resource`. In production it equals `RESOURCE`. |
 | `JWKS_URL` | `AUTHORIZATION_SERVER/jwks.json` | AgentPass's public keys. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where to listen. |
+| `CLIENT_ID`, `CLIENT_SECRET` | `medibot-mcp`, none | This server's own AgentPass client, a trusted API (`agentpass.introspection-clients`). The `dev` profile registers `medibot-mcp` / `medibot-mcp-secret`. **Without a secret, `pay` refuses every payment and blocked calls are not reported.** |
+| `INTROSPECTION_URL`, `AUDIT_URL` | `AUTHORIZATION_SERVER/introspect`, `/audit/events` | Where the secret is sent: must be https, except for localhost. |
+| `PATIENT_LINKS` | none | Which demo record belongs to which AgentPass account: `<kasun's sub>=kasun,<nimal's sub>=nimal`. Account ids differ in every database. |
+
+```bash
+CLIENT_SECRET=medibot-mcp-secret PATIENT_LINKS="<kasun-sub>=kasun,<nimal-sub>=nimal" uv run python server.py
+```
 
 ## How a request is checked
 
@@ -33,14 +40,21 @@ uv run ruff check . && uv run pytest
 
    Keys are cached. An unknown key id downloads them at most once a minute. If AgentPass can't be reached, tokens
    are refused rather than let in.
-3. **Each tool's scope** (`gate.py`, then again inside the tool): `search_doctors` needs `doctors:read`,
-   `book_appointment` needs `appointments:book`. A missing scope gives `403` with `error="insufficient_scope",
-   scope="appointments:book"`, so the client knows exactly what to ask the user for.
-4. **Who:** tools use `sub` (the person) and `act.sub` (the AI agent acting for them). A program's own token
-   (`sub` = `client_id`) can't book for anyone.
+3. **Each call** (`policy.py`, applied by `gate.py` before the MCP SDK, then again inside the tool):
+   - the token needs the tool's scope, else `403` with `error="insufficient_scope", scope="..."`, so the client knows
+     exactly what to ask the user for;
+   - tools that act for a person need a person behind the token: a program's own token (`sub` = `client_id`) gets
+     `403`;
+   - `get_patient_record(patient_id)`: `patient_id` must be the token's own `sub`, else `403` *"You can only see
+     your own record"*. The AI chooses `patient_id` and can be tricked into asking for someone else, so it is never
+     trusted. Every other id gets the same answer, so nobody learns whose records exist.
+4. **Who:** tools use `sub` (the person) and `act.sub` (the AI agent acting for them).
 
-Tokens are checked locally, so a revoked token keeps working here until it expires (at most 15 minutes). The `pay`
-tool will ask AgentPass (`/introspect`) for every payment.
+Every refused call (each 403, and each refusal inside a tool) is **reported to AgentPass** (`POST /audit/events`,
+`mcp.access_denied` with user, agent, tool and reason) and shows as a red row on the console's Audit page. The
+report is sent after the answer, so it never slows or changes it. At most 8 reports run at once, and one request
+makes at most 5. Every tool call is also **logged here**: tool, `sub`, `act`, outcome and time. The token, the
+arguments and the data are never logged.
 
 ## Tools
 
@@ -48,6 +62,44 @@ tool will ask AgentPass (`/introspect`) for every payment.
 |---|---|---|
 | `search_doctors(specialty?, date?)` | `doctors:read` | Doctors (made-up data in `data.py`), with free times on a date (YYYY-MM-DD). |
 | `book_appointment(doctor_id, date_time)` | `appointments:book` | Books a free slot within 90 days for the token's person; records the agent as `booked_by`. Times are Sri Lanka time unless an offset is given. |
-| `order_medicine`, `pay`, `get_patient_record` | `medicine:order`, `payments:write`, `records:read` | Next days of the plan. |
+| `order_medicine(items)` | `medicine:order` | `items` = `[{"name": "paracetamol 500mg (10)", "quantity": 2}]` (1–10 medicines, 1–10 of each). **The server prices it**; a price sent by the AI is refused. Answers with the order's `id`, `total_lkr` and `payee`. At most 20 unpaid orders per person. |
+| `pay(order_id, amount, payee)` | `payments:write` | Pays one of the person's own orders. See below. |
+| `get_patient_record(patient_id)` | `records:read` | The person's own record (see `PATIENT_LINKS`). |
+
+### How `pay` decides
+
+A payment needs the token AgentPass issues after the person approved it on their phone (CIBA): `single_use: true`,
+good for one action. Tokens are normally checked locally, so a revoked or already used token would still look fine
+here. `pay` therefore asks AgentPass (`/introspect`), which answers "active" for a single-use token **once only**.
+
+1. Checks that need no AgentPass come first, because asking AgentPass uses the approval up, and a typo by the AI must
+   not cost the person their approval:
+   - the order exists and belongs to the token's person (someone else's order gets the same "No such order");
+   - it is not yet paid;
+   - `amount` is exactly the order's total (whole rupees);
+   - `payee` is exactly the order's payee;
+   - the token says `single_use: true`.
+2. Then it asks AgentPass. The answer must say `active: true` and `single_use: true`. It must also match this token
+   exactly: `iss`, `sub`, `jti`, `client_id`, `act.sub`, `aud` containing `RESOURCE`, and `payments:write` in `scope`.
+   No answer (AgentPass down, a timeout, an error) means no payment.
+3. The order is marked paid under a lock that re-checks everything, so one order can never be paid twice, even by
+   two different approvals at the same moment.
+
+**Known limit:** AgentPass's token does not say *which amount* the person approved. The person approves the agent's
+"Pay LKR 2,500 to City Pharmacy" message (the CIBA `binding_message`). This server checks that the payment matches
+the order, but it cannot check that the order matches that message. Binding the exact amount and payee into the token
+(RFC 9396 `authorization_details`) would close this.
+
+## Tests
+
+`uv run ruff check . && uv run ruff format --check . && uv run pytest`. No AgentPass is needed: tokens are signed
+with a test key (`tests/conftest.py`: `make_token(**claims)`, and the key download is replaced by a monkeypatch),
+and `/introspect` and `/audit/events` are faked with AgentPass's real single-use rule.
+
+- `test_attacks.py`: forged, tampered, expired, `alg: none`, wrong-audience tokens and the rest (401); a missing
+  scope (403); Kasun asking for Nimal's record (403, reported); a tool still refusing when the gate is bypassed.
+- `test_orders_and_payments.py`: server-side prices, a reused payment token, a wrong amount or payee (refused without
+  using up the approval), someone else's order, introspection answers about another token, two payments at once.
+- `test_agentpass_api.py`, `test_logs.py`: the calls to AgentPass fail safe, are capped, and never log a token.
 
 Data is in memory and resets on restart.

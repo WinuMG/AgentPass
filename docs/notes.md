@@ -79,3 +79,19 @@
   every request; an unknown id now refreshes at most once a minute, and a failed download refuses tokens rather than
   letting them in.
 
+## Week 6, end (18–20 Dec 2026): the last tools, blocked calls in the audit log, attack tests
+
+- Learned: never trust an id the AI sends. `get_patient_record(patient_id)` compares it with the token's `sub` before
+  any lookup. Every other id gets the same 403, so the answer does not even say whose records exist.
+- Learned: the order of checks matters when a check uses something up. Asking `/introspect` spends the one-time
+  payment approval, so `pay` checks the order, amount and payee first; a typo by the AI does not cost the person
+  their approval.
+- Learned: an introspection answer must be compared, not just read. `active: true` about another token, another API
+  or another person must never approve a payment, so `sub`, `jti`, `client_id`, `act`, `aud`, `iss` and `scope` are
+  all checked.
+- Hard: reporting refusals must not become a weakness of its own. Reports go out after the answer, never raise, at
+  most 8 at a time and 5 per request; `POST /audit/events` accepts one event type, always writes it as denied, and
+  stores which API reported it.
+- Open: the token does not carry the approved amount. RFC 9396 `authorization_details` would bind amount and payee to
+  the CIBA approval itself.
+
