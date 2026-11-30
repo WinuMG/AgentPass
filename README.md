@@ -12,7 +12,7 @@ AgentPass for authorization.
 
 ## Progress
 
-Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 43 (20 Dec)**:
+Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 46 (23 Dec)**:
 
 - **Weeks 1–3:** sign-up and login (passwords, passkeys, TOTP), the authorization code flow with PKCE, ES256 tokens,
   `/jwks.json`, ID tokens and `/userinfo`, refresh token rotation, client credentials, `/revoke`, `/introspect`,
@@ -23,8 +23,11 @@ Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 43 (20 Dec)**:
 - **Week 6:** tokens bound to one API (RFC 8707 `resource`). The MediBot MCP tool server has all five tools:
   `order_medicine`; `pay`, which checks the one-time approval with `/introspect`; and `get_patient_record`, own record
   only. Blocked tool calls are reported to the audit log (`POST /audit/events`). Attack tests cover the tool server.
+- **Week 7 so far:** the MediBot agent ([`medibot/agent`](medibot/agent)): a chat web app where the user logs in
+  through AgentPass; Claude (LangGraph) calls the tools, each with a small delegated token for exactly its scope;
+  paying waits for the user's approval on their phone (CIBA).
 
-**Next:** the MediBot agent (Week 7), then load tests, deployment, the demo and the handover. Still open:
+**Next:** the rest of Week 7 (the full demo), then load tests, deployment and the handover. Still open:
 Client ID Metadata Documents, recovery codes, and binding the approved payment amount into the token (RFC 9396).
 
 ## Repository layout
@@ -391,6 +394,26 @@ python server.py`; see [its README](medibot/mcp-server/README.md) for `PATIENT_L
 `uv run tests/scripts/delegation.py --client-id agent-medibot-xxxx --login-hint you@example.com --mcp-url
 http://localhost:8000/mcp --skip-ciba`. With the delegated token it searches doctors, then books the first free
 slot for you, with MediBot recorded as `booked_by`.
+
+### MediBot agent
+
+The demo chatbot ([`medibot/agent`](medibot/agent), setup in [its README](medibot/agent/README.md)). The user logs in to
+MediBot through AgentPass (code + PKCE; the agent consent page the first time) and chats; Claude, through LangGraph,
+chooses the tools.
+
+- **One small token per tool call.** MediBot exchanges the user's login token (with its own client-credentials token
+  as the actor) for a token with only that tool's scope and `aud` = the tools API. Kept per scope until a minute
+  before it expires; a 401 is retried once with a fresh token, a 403 never.
+- **Payments need the phone.** The AI only names an order; the amount and payee come from the tool server's own
+  answer, the approval message (`Pay LKR 2,500 to medibot-pharmacy`) is built from them, and `pay` runs with the
+  one-time CIBA token after the user approves.
+- **Tokens stay on the server**, never in the browser, the AI's context or the logs. The login lasts 15 minutes
+  (agents get no refresh token); then MediBot logs in again, silently while the consent is in force.
+
+```bash
+cd medibot/agent && cp .env.example .env   # fill in the Anthropic key and the agent's id and secret
+uv run python medibot.py                    # http://localhost:3001
+```
 
 ### Audit log
 

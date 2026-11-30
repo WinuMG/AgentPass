@@ -95,3 +95,19 @@
 - Open: the token does not carry the approved amount. RFC 9396 `authorization_details` would bind amount and payee to
   the CIBA approval itself.
 
+## Week 7 so far (21–23 Dec 2026): the MediBot agent
+
+- Learned: the plan's steps must meet the server's rules. AgentPass refuses `resource` from an agent at `/authorize`,
+  and Token Exchange only gives scopes the user allowed, so the login asks for the tool scopes and no `resource`.
+  Agents get no refresh token, so the login lasts 15 minutes and MediBot logs in again, silently while the consent
+  holds.
+- Learned: the AI must never decide what is paid. It only names an order; amount and payee come from the tool
+  server's own answer, and the phone message is built from them. The raw `pay` tool is hidden from the AI.
+- Learned: one small token per tool call fits in one place, an interceptor around every MCP call: pick the scope,
+  attach that token, retry once on 401 with a fresh one, never retry a 403.
+- Hard: library details only a real server shows. A tool returning a plain `dict` sends JSON text without
+  `structuredContent`, so orders were not remembered until a test against the real MCP server caught it; and a 401
+  from the MCP client arrives wrapped in an exception group.
+- Hard: a test harness can fake a bug. The real tool server seemed to hang after a few calls; it was blocked writing
+  logs into a pipe nobody read. Server output now goes to a file in such checks.
+

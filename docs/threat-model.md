@@ -53,6 +53,20 @@
   (`AuditEventsControllerTest`)
 - [x] The audit log cannot be changed or emptied, and never holds a token, secret or code
   (`AuditTrailTest.theLogCannotBeChangedOrEmptied`, `AuditTrailTest.theWholeStoryIsInTheLogAndNoSecretEverIs`)
+- [x] The MediBot agent refuses a forged login answer (wrong `state`, wrong `iss`, a reused callback) and forged or
+  replayed tokens (wrong nonce, audience, issuer, `typ`, `at_hash`, key or algorithm)
+  (`medibot/agent/tests/test_web.py`, `test_oauth.py`)
+- [x] The agent's tokens never reach the browser, and its POSTs need the CSRF token and its own `Origin`
+  (`test_web.py::test_no_page_ever_shows_a_token`, `test_chat_without_the_csrf_token_is_refused`,
+  `test_chat_from_another_site_is_refused`)
+- [x] Each tool call carries a token with only that tool's scope; the user's own login token is never sent to a tool
+  (`test_tools.py::test_each_tool_gets_a_token_with_only_its_own_scope`)
+- [x] The AI cannot choose what is paid: amount and payee come from the tool server's order, the approval message is
+  built from them, and the raw `pay` tool is hidden from the AI
+  (`test_tools.py::test_paying_uses_the_orders_amount_and_payee_and_the_approved_token`,
+  `test_the_ai_cannot_call_pay_directly`, `test_an_order_not_placed_in_this_chat_is_not_paid`)
+- [x] Two chats running at once never see each other's session or tokens
+  (`test_medibot.py::test_two_chats_at_once_each_see_their_own_session_inside_tools`)
 
 Known gap: revoking a refresh token family (through `/revoke` or reuse detection) does not deny-list the access
 tokens already issued from it, because their `jti` is not recorded. They stay valid for at most 15 minutes.
@@ -66,4 +80,13 @@ until `X-Forwarded-For` is trusted from that proxy only (planned with the deploy
 
 Known gap: a CIBA payment token says "one approved payment for this user, agent and API", not which amount. The
 MediBot tool server checks the payment against the order, but cannot check the order against the message the user
-approved. Binding the amount and payee into the token (RFC 9396 `authorization_details`) is planned.
+approved. Binding the amount and payee into the token (RFC 9396 `authorization_details`) is planned. (The MediBot
+agent itself builds the message from the order, so with MediBot they match; another agent could still lie.)
+
+Known gap: the AI can be talked into doing something the user did not ask for (prompt injection), within the scopes
+the user allowed: for example booking a slot. Every tool is limited to the user's own data and scopes, payments need
+a fresh approval on the phone, and the model is told that tool results are data, not instructions; this narrows the
+harm but cannot remove it.
+
+Known gap: MediBot's sessions, chats and token cache live in memory: a restart logs everyone out, and one process
+cannot be scaled to several. Fine for the demo; a shared store (e.g. Redis, tokens encrypted) would be needed beyond.
