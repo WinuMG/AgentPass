@@ -1,26 +1,35 @@
-"""The door in front of /mcp: no valid token, no entry (401); no scope for the tool, no tool (403).
+"""The door in front of /mcp: no valid token, no entry (401); a call the token may not make, no tool (403).
 
 Runs after the SDK's bearer authentication (which sets scope["user"]), before the MCP SDK sees the request:
 
 - 401 tells the client where to get a token, with WWW-Authenticate: Bearer
   resource_metadata="<PUBLIC_URL>/..." (MCP Authorization; RFC 9728, Section 5.1), plus error="invalid_token"
   when a token was sent but refused.
-- 403 names every scope the request's tools need and the token lacks (error="insufficient_scope",
-  scope="..."), so the client can ask the user for exactly those (MCP step-up authorization).
+- 403 for every call policy.check_call refuses. A missing scope names every scope the request's tools need and
+  the token lacks (error="insufficient_scope", scope="..."), so the client can ask the user for exactly those
+  (MCP step-up authorization). Any other rule ("You can only see your own record") is error="access_denied": a
+  new token would not help.
 
-The body of a tools/call is read here to find the tool's name, then handed on to the SDK unchanged.
+Every 403 is logged here and reported to AgentPass (agentpass_api.py) after the answer has been sent, so a
+slow or unreachable AgentPass never delays or changes it. The body of a tools/call is read here to find the
+tool and its arguments, then handed on to the SDK unchanged.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.auth.provider import AccessToken
 
-from scopes import TOOL_SCOPES
+from agentpass_api import report_quietly
+from policy import Denied, check_call
 from settings import Settings
+
+LOG = logging.getLogger("medibot.calls")
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -29,12 +38,14 @@ Send = Callable[[Message], Awaitable[None]]
 App = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 MAX_BODY_BYTES = 1024 * 1024
+MAX_REPORTS_PER_REQUEST = 5
 
 
 class McpGate:
-    def __init__(self, app: App, settings: Settings, path: str = "/mcp") -> None:
+    def __init__(self, app: App, settings: Settings, api: Any, path: str = "/mcp") -> None:
         self.app = app
         self.settings = settings
+        self.api = api
         self.path = path
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -60,7 +71,13 @@ class McpGate:
         if body is None:
             await self._refuse(send, 413, None, None, "The request is too large")
             return
-        missing = _missing_scopes(body, set(user.access_token.scopes))
+        token = user.access_token
+        denials = _denials(body, token)
+        if not denials:
+            await self.app(scope, _replay(body, receive), send)
+            return
+
+        missing = list(dict.fromkeys(denied.scope for _, denied in denials if denied.scope))
         if missing:
             await self._refuse(
                 send,
@@ -69,21 +86,33 @@ class McpGate:
                 missing,
                 "This token may not use that tool; it needs: " + " ".join(missing),
             )
-            return
-        await self.app(scope, _replay(body, receive), send)
+        else:
+            await self._refuse(send, 403, "access_denied", None, denials[0][1].message)
+        # One report per different refusal, and a few at most: a batch of 1000 calls is not 1000 rows.
+        unique = {(tool, denied.reason): (tool, denied) for tool, denied in denials}
+        for tool, denied in list(unique.values())[:MAX_REPORTS_PER_REQUEST]:
+            LOG.info(
+                "tool=%r sub=%r act=%r outcome=denied reason=%s (gate)",
+                tool,
+                token.subject,
+                _actor(token),
+                denied.reason,
+            )
+            await report_quietly(self.api, token, tool, denied.reason, denied.scope)
 
     async def _refuse(
         self, send: Send, status: int, error: str | None, scopes: list[str] | None, description: str
     ) -> None:
-        parts = []
-        if error:
-            parts.append(f'error="{error}"')
-        if scopes:
-            parts.append(f'scope="{" ".join(scopes)}"')
-        parts.append(f'resource_metadata="{self.settings.metadata_url}"')
         body = json.dumps({"error": error or "invalid_request", "error_description": description}).encode()
         headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
-        if status in (401, 403):
+        # A Bearer challenge only where another token would help: none, a refused one, or one lacking a scope.
+        if status == 401 or error == "insufficient_scope":
+            parts = []
+            if error:
+                parts.append(f'error="{error}"')
+            if scopes:
+                parts.append(f'scope="{" ".join(scopes)}"')
+            parts.append(f'resource_metadata="{self.settings.metadata_url}"')
             headers.append((b"www-authenticate", ("Bearer " + ", ".join(parts)).encode()))
         await send({"type": "http.response.start", "status": status, "headers": headers})
         await send({"type": "http.response.body", "body": body})
@@ -121,23 +150,29 @@ def _replay(body: bytes, receive: Receive) -> Receive:
     return replay
 
 
-def _missing_scopes(body: bytes, granted: set[str]) -> list[str]:
-    """The scopes the tools called in this JSON-RPC body need and the token lacks, in a stable order.
+def _denials(body: bytes, token: AccessToken) -> list[tuple[str, Denied]]:
+    """Every tools/call in this JSON-RPC body (one message or a batch) that the token may not make.
 
-    A body that is not JSON is left to the SDK, which answers with a JSON-RPC error. A tool this server does
-    not have needs no scope here; the SDK answers that it does not exist."""
+    A body that is not JSON is left to the SDK, which answers with a JSON-RPC error."""
     try:
         payload = json.loads(body)
     except ValueError:
         return []
     messages = payload if isinstance(payload, list) else [payload]
-    missing: list[str] = []
+    denials: list[tuple[str, Denied]] = []
     for message in messages:
         if not isinstance(message, dict) or message.get("method") != "tools/call":
             continue
         params = message.get("params")
-        name = params.get("name") if isinstance(params, dict) else None
-        required = TOOL_SCOPES.get(name) if isinstance(name, str) else None
-        if required and required not in granted and required not in missing:
-            missing.append(required)
-    return missing
+        if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+            continue
+        try:
+            check_call(params["name"], params.get("arguments"), token)
+        except Denied as denied:
+            denials.append((params["name"], denied))
+    return denials
+
+
+def _actor(token: AccessToken) -> str | None:
+    act = (token.claims or {}).get("act")
+    return act.get("sub") if isinstance(act, dict) else None
