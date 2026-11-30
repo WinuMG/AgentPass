@@ -21,7 +21,7 @@ import org.springframework.validation.annotation.Validated;
  * @param cibaRequestTtl    how long a CIBA approval request stays open (2 minutes)
  * @param loginRateLimit    how many failed logins are allowed before login is blocked
  * @param masterKey         encrypts private keys and other secrets at rest ({@code AGENTPASS_MASTER_KEY})
- * @param introspectionClients ids of the clients (APIs) allowed to call {@code /introspect}
+ * @param introspectionClients ids of the trusted APIs: they may call {@code /introspect} and {@code /audit/events}
  * @param webauthn          passkey settings
  */
 @Validated

@@ -20,7 +20,8 @@ import org.springframework.stereotype.Component;
  *   <li>{@code test-app}: the demo website (authorization code + PKCE, refresh, and client credentials for the
  *       documentation's curl example);</li>
  *   <li>{@code bench}: a machine client for the week 8 load test (client credentials only);</li>
- *   <li>{@code medibot-api}: the API that checks tokens with {@code /introspect}.</li>
+ *   <li>{@code medibot-mcp}: the MediBot MCP server, an API that checks payment tokens with {@code /introspect} and
+ *       reports blocked tool calls to {@code /audit/events}.</li>
  * </ul>
  * A client that already exists is brought up to date, so an older dev database gets new grant types and scopes.
  */
@@ -32,8 +33,8 @@ public class DevDataLoader implements ApplicationRunner {
     static final String TEST_APP_SECRET = "test-secret";
     static final String BENCH_ID = "bench";
     static final String BENCH_SECRET = "bench-secret";
-    static final String MEDIBOT_API_ID = "medibot-api";
-    static final String MEDIBOT_API_SECRET = "medibot-api-secret";
+    static final String MEDIBOT_MCP_ID = "medibot-mcp";
+    static final String MEDIBOT_MCP_SECRET = "medibot-mcp-secret";
 
     private static final Logger LOG = LoggerFactory.getLogger(DevDataLoader.class);
 
@@ -59,11 +60,11 @@ public class DevDataLoader implements ApplicationRunner {
                 List.of(),
                 List.of("doctors:read"),
                 List.of(GrantTypes.CLIENT_CREDENTIALS)));
-        // The API that checks tokens with /introspect (agentpass.introspection-clients); it gets no grant.
+        // The MediBot MCP server, a trusted API (agentpass.introspection-clients); it gets no grant.
         register(Client.confidential(
-                MEDIBOT_API_ID,
-                "MediBot API",
-                ClientSecrets.hash(MEDIBOT_API_SECRET),
+                MEDIBOT_MCP_ID,
+                "MediBot MCP server",
+                ClientSecrets.hash(MEDIBOT_MCP_SECRET),
                 List.of(),
                 List.of(),
                 List.of()));

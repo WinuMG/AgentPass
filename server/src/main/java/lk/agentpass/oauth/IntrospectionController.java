@@ -4,7 +4,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.authn.AccountStatus;
@@ -26,9 +25,8 @@ import org.springframework.web.bind.annotation.RestController;
  * {@code POST /introspect} (RFC 7662): an API asks "is this access token still good right now, and what is in it?".
  * Unlike checking the signature locally, this also sees tokens cancelled through {@code /revoke}.
  *
- * <p>Only the APIs listed in {@code agentpass.introspection-clients} may ask, with their client secret: the answer
- * reveals who a token belongs to. Everything that is not a live access token gets {@code {"active": false}}, with
- * no further detail.
+ * <p>Only the {@link TrustedApis} may ask, with their client secret: the answer reveals who a token belongs to.
+ * Everything that is not a live access token gets {@code {"active": false}}, with no further detail.
  *
  * <p>A single-use token (CIBA, {@code "single_use": true}) is active for its first introspection only: the API that
  * asks first may do the one approved action, and every later answer is inactive ({@link UsedTokens}).
@@ -40,20 +38,21 @@ public class IntrospectionController {
 
     private final ClientAuthenticator clientAuthenticator;
     private final AccessTokenVerifier verifier;
-    private final Set<String> trustedClients;
+    private final TrustedApis trustedApis;
     private final String issuer;
     private final AccountStatus accounts;
     private final AgentAccess agents;
     private final UsedTokens usedTokens;
 
     public IntrospectionController(ClientAuthenticator clientAuthenticator, AccessTokenVerifier verifier,
-            AgentPassProperties properties, AccountStatus accounts, AgentAccess agents, UsedTokens usedTokens) {
+            TrustedApis trustedApis, AgentPassProperties properties, AccountStatus accounts, AgentAccess agents,
+            UsedTokens usedTokens) {
         this.clientAuthenticator = clientAuthenticator;
         this.verifier = verifier;
         this.accounts = accounts;
         this.agents = agents;
         this.usedTokens = usedTokens;
-        this.trustedClients = Set.copyOf(properties.introspectionClients());
+        this.trustedApis = trustedApis;
         this.issuer = properties.issuer();
     }
 
@@ -73,7 +72,7 @@ public class IntrospectionController {
             }
             case Authenticated authenticated -> client = authenticated.client();
         }
-        if (!client.isConfidential() || !trustedClients.contains(client.getId())) {
+        if (!trustedApis.isTrusted(client)) {
             return OAuthResponses.error(HttpStatus.FORBIDDEN, "unauthorized_client",
                     "This client may not introspect tokens");
         }

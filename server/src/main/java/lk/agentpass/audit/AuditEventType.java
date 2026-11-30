@@ -49,6 +49,11 @@ public enum AuditEventType {
     // Apps that registered themselves (POST /register; client_id says which, ip where from)
     CLIENT_REGISTERED("client.registered", Set.of("client_name", "auth_method", "grant_types")),
 
+    // Reported by a trusted API (POST /audit/events). user_id and agent_id come from the token the API refused;
+    // reported_by is the API that sent it; the scope it lacked, if any, is in scopes.
+    /** tool: the tool it refused; reason: a short fixed word such as not_own_record or token_inactive. */
+    MCP_ACCESS_DENIED("mcp.access_denied", Set.of("tool", "reason", "reported_by")),
+
     // Admins (user_id is the account acted on; admin_id says who acted)
     ADMIN_CLIENT_CREATED("admin.client_created", Set.of("admin_id")),
     ADMIN_CLIENT_UPDATED("admin.client_updated", Set.of("admin_id")),

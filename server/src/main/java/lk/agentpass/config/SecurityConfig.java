@@ -6,6 +6,7 @@ import lk.agentpass.web.SpaPages;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -48,6 +49,8 @@ public class SecurityConfig {
                         .requestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize",
                                 "/register")
                         .permitAll()
+                        // Trusted APIs report blocked attempts; oauth.AuditEventsController checks their credentials.
+                        .requestMatchers(HttpMethod.POST, "/audit/events").permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll())
                 // Single-page app CSRF: the token is in the XSRF-TOKEN cookie, and the React app sends it back in
@@ -57,7 +60,7 @@ public class SecurityConfig {
                 // does not apply there, and only there.
                 .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository)
                         .ignoringRequestMatchers("/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize",
-                                "/register"))
+                                "/register", "/audit/events"))
                 .cors(cors -> cors.configurationSource(publicEndpointsCors()))
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(

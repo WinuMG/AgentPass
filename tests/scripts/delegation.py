@@ -95,7 +95,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--introspect-client-id",
-        help="an API allowed to introspect (e.g. medibot-api), secret from AGENTPASS_INTROSPECT_SECRET; "
+        help="an API allowed to introspect (e.g. medibot-mcp), secret from AGENTPASS_INTROSPECT_SECRET; "
         "shows that the payment token is active once only",
     )
     parser.add_argument("--show-tokens", action="store_true", help="also print the raw tokens (careful)")

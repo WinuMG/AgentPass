@@ -69,8 +69,9 @@ agentpass:
     ntfy-url: ${AGENTPASS_CIBA_NTFY_URL:https://ntfy.sh}
   # Base64 of 32 random bytes (openssl rand -base64 32). No default on purpose: never commit a real key.
   master-key: ${AGENTPASS_MASTER_KEY}
-  # Client ids of the APIs allowed to call /introspect (comma-separated). The answer says who a token belongs to.
-  introspection-clients: ${AGENTPASS_INTROSPECTION_CLIENTS:medibot-api}
+  # Client ids of the trusted APIs (comma-separated): they may call /introspect, whose answer says who a token belongs
+  # to, and report blocked attempts to /audit/events.
+  introspection-clients: ${AGENTPASS_INTROSPECTION_CLIENTS:medibot-mcp}
   login-rate-limit:
     max-failures-per-email: 5
     max-failures-per-ip: 20

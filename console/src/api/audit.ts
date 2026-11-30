@@ -79,6 +79,7 @@ const EVENT_TEXT: Record<string, string> = {
   'ciba.request_denied': 'Approval request refused',
   'ciba.approved': 'User approved',
   'ciba.denied': 'User denied',
+  'mcp.access_denied': 'Tool call blocked',
   'admin.client_created': 'App created',
   'admin.client_updated': 'App changed',
   'admin.client_secret_rotated': 'App secret rotated',
