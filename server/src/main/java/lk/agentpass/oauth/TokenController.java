@@ -71,6 +71,7 @@ public class TokenController {
     private final ClientAuthenticator clientAuthenticator;
     private final AuditService audit;
     private final AuthorizationCodeStore codes;
+    private final AuthorizationCodeReuse codeReuse;
     private final TokenService tokens;
     private final RefreshTokenService refreshTokens;
     private final UserRepository users;
@@ -80,10 +81,12 @@ public class TokenController {
     private final ResourceServers resources;
 
     public TokenController(ClientAuthenticator clientAuthenticator, AuthorizationCodeStore codes,
-            TokenService tokens, RefreshTokenService refreshTokens, UserRepository users, AgentAccess agents,
-            TokenExchangeHandler tokenExchange, CibaTokenHandler ciba, ResourceServers resources, AuditService audit) {
+            AuthorizationCodeReuse codeReuse, TokenService tokens, RefreshTokenService refreshTokens,
+            UserRepository users, AgentAccess agents, TokenExchangeHandler tokenExchange, CibaTokenHandler ciba,
+            ResourceServers resources, AuditService audit) {
         this.clientAuthenticator = clientAuthenticator;
         this.codes = codes;
+        this.codeReuse = codeReuse;
         this.tokens = tokens;
         this.refreshTokens = refreshTokens;
         this.users = users;
@@ -144,11 +147,13 @@ public class TokenController {
         }
 
         // Read and delete in one step: whatever happens next, this code can never be tried again.
-        // TODO(later): on a reused code, revoke the tokens issued from it (RFC 6749, Section 4.1.2).
-        // That needs a "used code" marker kept for the code's lifetime.
         Optional<AuthorizationCode> saved = codes.consume(code);
-        if (saved.isEmpty()
-                || !saved.get().clientId().equals(client.getId())
+        if (saved.isEmpty()) {
+            // Used before? Then two parties hold it: revoke what it produced (RFC 6749, Section 4.1.2).
+            codes.reuse(code).ifPresent(codeReuse::detected);
+            return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
+        }
+        if (!saved.get().clientId().equals(client.getId())
                 || !saved.get().redirectUri().equals(redirectUri)
                 || !proofMatches(saved.get(), client, codeVerifier)) {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
@@ -189,10 +194,17 @@ public class TokenController {
                 ? tokens.issueIdToken(grant, user.get(), token.value())
                 : null;
         String refreshToken = null;
+        UUID familyId = null;
         if (client.getGrantTypes().contains(GrantTypes.REFRESH_TOKEN)) {
             IssuedRefreshToken issued = refreshTokens.issue(grant.userId(), client.getId(), grant.scopes(),
-                    grant.authTime(), grant.resource());
+                    grant.authTime(), grant.resource(), token.jti(), token.expiresAt());
             refreshToken = issued.token();
+            familyId = issued.row().getFamilyId();
+        }
+        // Remembered for a later reuse; if the code came back while this request ran, these tokens never leave.
+        if (!codes.recordIssued(code, familyId, token.jti(), token.expiresAt())) {
+            codeReuse.revokeJustIssued(familyId, token);
+            return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
         }
         issued(client, grant.userId(), accessScopes, GrantTypes.AUTHORIZATION_CODE);
         return ok(token, idToken, refreshToken);
@@ -235,7 +247,10 @@ public class TokenController {
             }
             resource = api.get().uri();
         }
-        return switch (refreshTokens.rotate(refreshToken, client, scopes(form), resource)) {
+        // Chosen first, so the new refresh token row remembers the access token issued with it (a revoked family
+        // then stops that access token too).
+        String accessTokenJti = UUID.randomUUID().toString();
+        return switch (refreshTokens.rotate(refreshToken, client, scopes(form), resource, accessTokenJti)) {
             // RFC 6749, Section 6: asking for more than the token holds is invalid_scope; every other refusal
             // gets the same invalid_grant text.
             case Rejected rejected when rejected.reason() == Reason.SCOPE_EXCEEDED ->
@@ -250,7 +265,7 @@ public class TokenController {
                     yield error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_REFRESH_TOKEN);
                 }
                 AccessToken token = tokens.issueAccessToken(row.getUserId().toString(), client.getId(),
-                        accessScopes, row.getAuthTime(), null, row.getResource());
+                        accessScopes, row.getAuthTime(), null, row.getResource(), accessTokenJti);
                 // No ID token on refresh (OIDC Core 12.2 says "MAY"); the app got one at login.
                 issued(client, row.getUserId(), accessScopes, GrantTypes.REFRESH_TOKEN);
                 yield ok(token, null, rotated.newToken());

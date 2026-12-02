@@ -26,6 +26,8 @@ public enum AuditEventType {
     /** kind: refresh or access. */
     TOKEN_REVOKED("token.revoked", Set.of("kind")),
     REFRESH_TOKEN_REUSE_DETECTED("refresh_token.reuse_detected", Set.of("family_id")),
+    /** A login code came back after it was used (RFC 6749, 4.1.2): what it produced is revoked. Always blocked. */
+    AUTHORIZATION_CODE_REUSE_DETECTED("authorization_code.reuse_detected", Set.of("family_id")),
 
     // AI agents and what users allowed them
     AGENT_REGISTERED("agent.registered", Set.of("name", "risky_scopes", "expires_at")),
@@ -41,7 +43,7 @@ public enum AuditEventType {
     TOKEN_EXCHANGE_DENIED("token.exchange_denied", Set.of("error", "reason", "resource")),
 
     // CIBA: a risky action the user approves on their own device
-    CIBA_REQUESTED("ciba.requested", Set.of("request_id", "resource", "binding_message", "expires_at")),
+    CIBA_REQUESTED("ciba.requested", Set.of("request_id", "resource", "binding_message", "expires_at", "order_id")),
     CIBA_REQUEST_DENIED("ciba.request_denied", Set.of("error", "reason", "resource")),
     CIBA_APPROVED("ciba.approved", Set.of("request_id", "binding_message", "method")),
     CIBA_DENIED("ciba.denied", Set.of("request_id", "binding_message")),
