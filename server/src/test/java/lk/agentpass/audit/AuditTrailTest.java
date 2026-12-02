@@ -182,8 +182,11 @@ class AuditTrailTest {
                 .andReturn().getResponse().getContentAsString(), "$.refresh_token");
         secrets.add(next);
         refreshWith(app, refresh).andExpect(status().isBadRequest());
+        // The reuse already stopped that login's access token too, so a second login is the one the app logs out.
+        Map<String, Object> second = appTokens(browser, app, secrets);
+        secrets.add((String) second.get("refresh_token"));
         mvc.perform(post("/revoke").with(httpBasic(app, APP_SECRET)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .formField("token", (String) first.get("access_token"))).andExpect(status().isOk());
+                .formField("token", (String) second.get("access_token"))).andExpect(status().isOk());
 
         // An agent: Kasun's consent, its own token, an exchange, two refused exchanges, a revoked consent
         AgentFixture fixture = new AgentFixture(mvc, agentService);
@@ -215,7 +218,8 @@ class AuditTrailTest {
         assertThat(types).contains("token.issued", "refresh_token.reuse_detected", "token.revoked",
                 "consent.granted", "token.exchanged", "token.exchange_denied", "consent.revoked");
         assertThat(jdbc.queryForList("select details->>'grant_type' from audit_events where event_type = 'token.issued'"
-                + " and client_id = ?", String.class, app)).containsExactly("authorization_code", "refresh_token");
+                + " and client_id = ?", String.class, app))
+                .containsExactly("authorization_code", "refresh_token", "authorization_code");
         assertThat(jdbc.queryForObject("select result from audit_events where event_type = "
                 + "'refresh_token.reuse_detected' and user_id = ?", String.class, kasun.getId())).isEqualTo("blocked");
         // The agent's trail: its code-flow token, its own token and the exchanges carry the agent
