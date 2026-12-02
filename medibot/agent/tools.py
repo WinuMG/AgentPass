@@ -39,7 +39,7 @@ from mcp.types import CallToolResult, PaginatedRequestParams, TextContent
 from mcp.types import Tool as McpTool
 from pydantic import BaseModel, Field
 
-from ciba import CibaError, Outcome, binding_message, request_approval, wait_for_approval
+from ciba import CibaError, Outcome, binding_message, payment_details, request_approval, wait_for_approval
 from oauth import AgentPass
 from sessions import OrderRecord, Session
 from tokens import LoginRequired, TokenError, Tokens
@@ -237,7 +237,12 @@ class MediBotTools:
         try:
             try:
                 message = binding_message(order.total_lkr, order.payee)
-                approval = await request_approval(self.agentpass, session.login.email, message)
+                approval = await request_approval(
+                    self.agentpass,
+                    session.login.email,
+                    message,
+                    payment_details(order.order_id, order.total_lkr, order.payee),
+                )
                 notify(f'Please approve the payment on your phone: "{message}".')
                 answer = await wait_for_approval(self.agentpass, approval)
             except CibaError as error:

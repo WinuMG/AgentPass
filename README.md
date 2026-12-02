@@ -27,8 +27,13 @@ Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 46 (23 Dec)**:
   through AgentPass; Claude (LangGraph) calls the tools, each with a small delegated token for exactly its scope;
   paying waits for the user's approval on their phone (CIBA).
 
+- **Review of Days 1–43:** AgentPass trusts `X-Forwarded-For` only from `AGENTPASS_TRUSTED_PROXIES`; a
+  login code used twice revokes what it issued; ending a refresh token family stops its access tokens at once; a
+  deleted app's tokens stop; a payment approval names one order, amount and payee (RFC 9396 `authorization_details`)
+  and the tool server's `pay` refuses anything else.
+
 **Next:** the rest of Week 7 (the full demo), then load tests, deployment and the handover. Still open:
-Client ID Metadata Documents, recovery codes, and binding the approved payment amount into the token (RFC 9396).
+Client ID Metadata Documents, recovery codes, and sharing browser sessions between server copies (Day 60).
 
 ## Repository layout
 

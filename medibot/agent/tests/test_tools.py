@@ -264,6 +264,10 @@ async def test_paying_uses_the_orders_amount_and_payee_and_the_approved_token(
     assert text == "Paid LKR 2,500 to medibot-pharmacy (payment pay-1)."
     assert fake.forms("/bc-authorize")[0]["binding_message"] == "Pay LKR 2,500 to medibot-pharmacy"
     assert fake.forms("/bc-authorize")[0]["login_hint"] == KASUN_EMAIL
+    # The phone, the token and the tool server's pay all see exactly this order (RFC 9396).
+    assert json.loads(fake.forms("/bc-authorize")[0]["authorization_details"]) == [
+        {"type": "payment", "order_id": "ord-1", "amount": 2500, "currency": "LKR", "payee": "medibot-pharmacy"}
+    ]
     assert notices == ['Please approve the payment on your phone: "Pay LKR 2,500 to medibot-pharmacy".', "Paid."]
     assert "ord-1" not in session.orders
 

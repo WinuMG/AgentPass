@@ -105,7 +105,7 @@ class AgentPassTokenVerifier:
             subject=claims["sub"],
             claims={
                 name: claims[name]
-                for name in ("iss", "aud", "jti", "act", "cid", "single_use")
+                for name in ("iss", "aud", "jti", "act", "cid", "single_use", "authorization_details")
                 if name in claims
             },
         )

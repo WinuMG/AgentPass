@@ -78,10 +78,15 @@ here. `pay` therefore asks AgentPass (`/introspect`), which answers "active" for
    - it is not yet paid;
    - `amount` is exactly the order's total (whole rupees);
    - `payee` is exactly the order's payee;
-   - the token says `single_use: true`.
+   - the token says `single_use: true`;
+   - the token names **exactly this payment** (`authorization_details`, RFC 9396): one `payment` with this
+     `order_id`, this `amount`, `currency` LKR and this `payee`. These are the values the person saw on the phone,
+     so an approval for one order can never pay another, not even one with the same amount. A token without them,
+     or with others, is refused (`approval_without_details` / `approval_mismatch`).
 2. Then it asks AgentPass. The answer must say `active: true` and `single_use: true`. It must also match this token
-   exactly: `iss`, `sub`, `jti`, `client_id`, `act.sub`, `aud` containing `RESOURCE`, and `payments:write` in `scope`.
-   No answer (AgentPass down, a timeout, an error) means no payment.
+   exactly: `iss`, `sub`, `jti`, `client_id`, `act.sub`, `aud` containing `RESOURCE`, and `payments:write` in `scope`,
+   and its `authorization_details` must name this payment too (AgentPass's word is final). No answer (AgentPass
+   down, a timeout, an error) means no payment.
 3. The order is marked paid under a lock that re-checks everything, so one order can never be paid twice, even by
    two different approvals at the same moment.
 

@@ -122,6 +122,6 @@
   too, written to Redis only after the database commits.
 - Learned: an approval is only as good as what it binds. The words "Pay LKR 2,500 to City Pharmacy" were text nobody
   could check; with RFC 9396 `authorization_details` the order, amount and payee are signed into the token.
-- Later (Day 41 work, not done here): the MediBot `pay` tool must compare the token's `authorization_details` with
-  the order it is asked to pay and refuse any difference; the MediBot agent (`ciba.py`) must send them on
-  `/bc-authorize`.
+- Done in the Days 41–43 check: the MediBot agent sends `authorization_details` on `/bc-authorize`, and the tool
+  server's `pay` refuses any other order, amount, payee or currency, checked before the one-time approval is spent.
+  An approval for one order can no longer pay another, not even one with the same amount.

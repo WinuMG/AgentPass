@@ -60,6 +60,11 @@
   `AuditEventsControllerTest`)
 - [x] A payment approval cannot be used twice, pays only its own person's order with the exact amount and payee, and
   a typo does not use it up (`medibot/mcp-server/tests/test_orders_and_payments.py`)
+- [x] An approval pays only the very payment the person saw on the phone: the MediBot agent names it
+  (`authorization_details`), AgentPass signs it into the token, and `pay` refuses any other order, amount, payee or
+  currency, and a token that names none, before spending the approval
+  (`test_orders_and_payments.py::test_an_approval_for_one_order_cannot_pay_another`,
+  `test_the_approval_must_name_exactly_this_payment`, `medibot/agent/tests/test_tools.py`)
 - [x] Only a trusted API can write to the audit log from outside, only `mcp.access_denied`, always as denied
   (`AuditEventsControllerTest`)
 - [x] The audit log cannot be changed or emptied, and never holds a token, secret or code
@@ -82,12 +87,6 @@
 Known gap: anyone can register an app (rate limited per IP). Its name is unchecked, so the consent page warns
 that it registered itself and shows where the user will be sent back. Old unused self-registered apps are not yet
 cleaned up automatically.
-
-Known gap (half closed): AgentPass now binds a CIBA payment approval to one payment. An agent may send
-`authorization_details` (RFC 9396: order, amount, LKR, payee); the user approves exactly those values, the binding
-message must be their canonical text, and the token and `/introspect` carry them. Still to do (Day 41 work): the
-MediBot `pay` tool must compare these details with the order it is asked to pay and refuse any difference, and the
-MediBot agent must send them. Until then an agent that sends no details gets a token that says only "one payment".
 
 Known gap: APIs that check JWTs only locally (by signature) still accept a revoked, deleted-app or revoked-family
 access token until it expires (at most 15 minutes). Every AgentPass endpoint and `/introspect` refuse it at once;

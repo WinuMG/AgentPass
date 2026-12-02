@@ -8,7 +8,8 @@ The rules:
 - get_patient_record returns only the token's own record. The AI chooses patient_id, and an AI can be tricked
   ("show me Nimal's record"), so the id it sends is never trusted: it must be the token's own "sub".
 
-pay has further rules that need AgentPass's answer (approval_problem below).
+pay has further rules: the approval must name exactly the order being paid (approved_payment_problem), and
+AgentPass must confirm it is live and unused (approval_problem).
 """
 
 from __future__ import annotations
@@ -57,7 +58,39 @@ def check_call(tool: str, arguments: Any, token: AccessToken) -> None:
             raise Denied("not_own_record", NOT_OWN_RECORD)
 
 
-def approval_problem(answer: dict[str, Any], token: AccessToken, resource: str, issuer: str) -> Denied | None:
+def approved_payment_problem(details: Any, order: dict[str, Any]) -> Denied | None:
+    """What is wrong with the payment the user approved (RFC 9396 authorization_details, from the token or
+    from AgentPass's answer) for paying this order, or None when it names exactly this order, amount and
+    payee.
+
+    The phone showed the user these values. Without this check, one approval ("Pay LKR 1,450 to the pharmacy")
+    could pay any other unpaid order of the same person, a larger one too."""
+    if details is None:
+        return Denied(
+            "approval_without_details",
+            "This approval does not say which payment it is for: ask the user to approve this payment",
+        )
+    payment = details[0] if isinstance(details, list) and len(details) == 1 else None
+    amount = payment.get("amount") if isinstance(payment, dict) else None
+    if (
+        not isinstance(payment, dict)
+        or payment.get("type") != "payment"
+        or payment.get("order_id") != order["id"]
+        or not isinstance(amount, int)
+        or isinstance(amount, bool)
+        or amount != order["total_lkr"]
+        or payment.get("currency") != "LKR"
+        or payment.get("payee") != order["payee"]
+    ):
+        return Denied(
+            "approval_mismatch", "The approval on the phone was for a different payment; nothing was paid"
+        )
+    return None
+
+
+def approval_problem(
+    answer: dict[str, Any], token: AccessToken, resource: str, issuer: str, order: dict[str, Any]
+) -> Denied | None:
     """What is wrong with AgentPass's introspection answer for a payment token, or None when it is a live,
     one-time approval for exactly this token. Everything is compared, not just "active": an answer about
     another token, or for another API, must never approve a payment."""
@@ -88,4 +121,5 @@ def approval_problem(answer: dict[str, Any], token: AccessToken, resource: str, 
         return Denied(
             "introspection_mismatch", "AgentPass's answer does not match this token: payment refused"
         )
-    return None
+    # AgentPass's answer is the truth about what the user approved; the token's own claim was checked earlier.
+    return approved_payment_problem(answer.get("authorization_details"), order)

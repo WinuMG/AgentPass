@@ -137,7 +137,7 @@ class FakeAgentPassApi:
         answer = {"active": True, "token_type": "Bearer"}
         for name in ("scope", "client_id", "sub", "aud", "iss", "exp", "jti"):
             answer[name] = claims[name]
-        for name in ("act", "single_use"):
+        for name in ("act", "single_use", "authorization_details"):
             if name in claims:
                 answer[name] = claims[name]
         return answer

@@ -36,7 +36,7 @@ from agentpass_api import AgentPassApi, report_quietly
 from auth import AgentPassTokenVerifier, person_and_actor
 from data import CLINIC_TIME, MAX_ORDER_LINES, MAX_QUANTITY, BookingError, OrderError, Store
 from gate import McpGate
-from policy import Denied, approval_problem, check_call
+from policy import Denied, approval_problem, approved_payment_problem, check_call
 from scopes import protected_resource_metadata
 from settings import Settings
 
@@ -200,11 +200,15 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                 raise Denied(
                     "not_single_use", "A payment needs the user's one-time approval on their phone (CIBA)"
                 )
+            # The approval must be for this very order: checked here first, so a mismatch never spends it.
+            mismatch = approved_payment_problem((token.claims or {}).get("authorization_details"), order)
+            if mismatch is not None:
+                raise mismatch
 
             answer = await api.introspect(token.token)
             if answer is None:
                 raise ToolError("Could not confirm the payment approval with AgentPass; nothing was paid")
-            problem = approval_problem(answer, token, settings.resource, settings.authorization_server)
+            problem = approval_problem(answer, token, settings.resource, settings.authorization_server, order)
             if problem is not None:
                 raise problem
             try:

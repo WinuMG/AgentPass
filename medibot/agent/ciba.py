@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import enum
+import json
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -65,21 +66,30 @@ def binding_message(amount_lkr: int, payee: str) -> str:
     return message
 
 
-async def request_approval(agentpass: AgentPass, login_hint: str, message: str) -> Approval:
+def payment_details(order_id: str, amount_lkr: int, payee: str) -> list[dict]:
+    """The one payment the person approves (RFC 9396 authorization_details), from the tool server's own order.
+    AgentPass shows these values on the phone and signs them into the payment token, and the tool server's pay
+    refuses any other order, amount or payee. Must say the same as binding_message()."""
+    return [{"type": "payment", "order_id": order_id, "amount": amount_lkr, "currency": "LKR", "payee": payee}]
+
+
+async def request_approval(
+    agentpass: AgentPass, login_hint: str, message: str, authorization_details: list[dict] | None = None
+) -> Approval:
     provider = await agentpass.metadata()
     endpoint = provider.backchannel_authentication_endpoint
     if not endpoint or CIBA_GRANT not in provider.grant_types_supported:
         raise CibaError("AgentPass does not offer phone approvals (CIBA)")
+    form = {
+        "login_hint": login_hint,
+        "scope": PAYMENT_SCOPE,
+        "binding_message": message,
+        "resource": agentpass.settings.resource,
+    }
+    if authorization_details is not None:
+        form["authorization_details"] = json.dumps(authorization_details, separators=(",", ":"))
     try:
-        body = await agentpass.post_form(
-            endpoint,
-            {
-                "login_hint": login_hint,
-                "scope": PAYMENT_SCOPE,
-                "binding_message": message,
-                "resource": agentpass.settings.resource,
-            },
-        )
+        body = await agentpass.post_form(endpoint, form)
     except AgentPassError as error:
         raise CibaError(_request_problem(error)) from error
     ticket, interval, expires_in = body.get("auth_req_id"), body.get("interval", 5), body.get("expires_in")
@@ -129,6 +139,8 @@ def _request_problem(error: AgentPassError) -> str:
         return "AgentPass cannot ask this person (no account, or MediBot is not allowed for them any more)"
     if error.error == "invalid_binding_message":
         return "AgentPass refused the payment description"
+    if error.error == "invalid_authorization_details":
+        return "AgentPass refused the payment details (order, amount or payee)"
     if error.error == "invalid_request" and "waiting" in error.description.lower():
         return "There are already too many approvals waiting on the phone; answer or let them expire first"
     if error.error == "unreachable":

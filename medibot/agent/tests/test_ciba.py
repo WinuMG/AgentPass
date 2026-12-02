@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 from conftest import KASUN_EMAIL, RESOURCE, payment_answer
@@ -11,6 +13,7 @@ from ciba import (
     CibaError,
     Outcome,
     binding_message,
+    payment_details,
     request_approval,
     wait_for_approval,
 )
@@ -64,6 +67,20 @@ async def test_the_request_names_kasun_the_payment_scope_the_message_and_the_api
         "binding_message": "Pay LKR 240 to medibot-pharmacy",
         "resource": RESOURCE,
     }
+
+
+async def test_a_named_payment_is_sent_as_authorization_details(fake, settings):
+    details = payment_details("ord-7f3a", 240, "medibot-pharmacy")
+
+    await request_approval(
+        agentpass_for(fake, settings), KASUN_EMAIL, binding_message(240, "medibot-pharmacy"), details
+    )
+
+    form = fake.forms("/bc-authorize")[0]
+    assert form["binding_message"] == "Pay LKR 240 to medibot-pharmacy"
+    assert json.loads(form["authorization_details"]) == [
+        {"type": "payment", "order_id": "ord-7f3a", "amount": 240, "currency": "LKR", "payee": "medibot-pharmacy"}
+    ]
 
 
 async def test_too_many_waiting_approvals_is_explained(fake, settings):
