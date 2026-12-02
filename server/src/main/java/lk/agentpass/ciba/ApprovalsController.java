@@ -189,7 +189,8 @@ public class ApprovalsController {
                         ticket.scopes().stream().map(scope -> scopeView(agent, scope)).toList(),
                         ticket.resource(), ticket.status().value(),
                         ticket.expiresAt(),
-                        Math.max(0, Duration.between(clock.instant(), ticket.expiresAt()).toSeconds())));
+                        Math.max(0, Duration.between(clock.instant(), ticket.expiresAt()).toSeconds()),
+                        PaymentView.of(ticket.payment())));
     }
 
     private static ScopeView scopeView(Agent agent, String scope) {
@@ -218,7 +219,16 @@ public class ApprovalsController {
      * @param secondsLeft    by the server's clock, so a phone with a wrong clock still counts down correctly
      */
     record ApprovalView(String id, String agentName, String bindingMessage, List<ScopeView> scopes, String resource,
-            String status, Instant expiresAt, long secondsLeft) {
+            String status, Instant expiresAt, long secondsLeft, PaymentView payment) {
+    }
+
+    /** The one payment the request is for (RFC 9396), or {@code null} when the agent named none. */
+    record PaymentView(String orderId, long amount, String currency, String payee) {
+
+        static PaymentView of(PaymentDetails payment) {
+            return payment == null ? null
+                    : new PaymentView(payment.orderId(), payment.amount(), payment.currency(), payment.payee());
+        }
     }
 
     record ScopeView(String name, String description, boolean risky) {

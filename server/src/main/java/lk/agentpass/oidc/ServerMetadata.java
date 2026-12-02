@@ -66,6 +66,8 @@ public class ServerMetadata {
         metadata.put("backchannel_authentication_endpoint", issuer + "/bc-authorize");
         metadata.put("backchannel_token_delivery_modes_supported", List.of("poll"));
         metadata.put("backchannel_user_code_parameter_supported", false);
+        // RFC 9396: an agent may name the one payment it asks approval for (authorization_details at /bc-authorize).
+        metadata.put("authorization_details_types_supported", List.of("payment"));
         return Collections.unmodifiableMap(metadata);
     }
 }

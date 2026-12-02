@@ -142,16 +142,43 @@ public class CibaController {
         if (unknown.isPresent()) {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "unknown_scope", "Unknown scope");
         }
-        String rawMessage = form.getFirst("binding_message");
-        if (rawMessage == null || rawMessage.isBlank()) {
-            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_request", "missing_field",
-                    "binding_message is required: the exact text the user will approve");
+        // The one payment this approval is for (RFC 9396), when the agent names it: the user then approves exactly
+        // these values, and the token carries them for the API to compare with what it is asked to pay.
+        PaymentDetails payment = null;
+        String rawDetails = form.getFirst("authorization_details");
+        if (rawDetails != null) {
+            switch (PaymentDetails.parse(rawDetails)) {
+                case PaymentDetails.Parsed.Invalid invalid -> {
+                    return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_authorization_details",
+                            "bad_authorization_details", invalid.problem());
+                }
+                case PaymentDetails.Parsed.Valid valid -> payment = valid.details();
+            }
+            if (!requested.contains(PaymentDetails.SCOPE)) {
+                return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_authorization_details",
+                        "payment_without_scope", "A payment needs the " + PaymentDetails.SCOPE + " scope");
+            }
         }
-        Optional<String> message = BindingMessages.check(rawMessage);
+        String rawMessage = form.getFirst("binding_message");
+        Optional<String> message;
+        if (rawMessage == null || rawMessage.isBlank()) {
+            if (payment == null) {
+                return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_request", "missing_field",
+                        "binding_message is required: the exact text the user will approve");
+            }
+            message = Optional.of(payment.bindingMessage());
+        } else {
+            message = BindingMessages.check(rawMessage);
+        }
         if (message.isEmpty()) {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_binding_message", "bad_binding_message",
                     "binding_message may have at most " + BindingMessages.MAX_LENGTH
                             + " letters, digits, spaces and simple punctuation (. , : ; ! ? ' ( ) - / & % + # @)");
+        }
+        // Words that say something else than the payment would let the user approve one thing and pay another.
+        if (payment != null && !message.get().equals(payment.bindingMessage())) {
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_binding_message", "binding_message_mismatch",
+                    "With authorization_details, binding_message must be exactly: " + payment.bindingMessage());
         }
         String resource = form.getFirst("resource");
         if (resource == null || resource.isEmpty()) {
@@ -215,7 +242,7 @@ public class CibaController {
         List<String> scopes = agent.getAllowedScopes().stream().filter(requested::contains)
                 .filter(api.get().scopes()::contains).toList();
         Optional<Created> created = requests.create(new NewRequest(agent.getClientId(), agent.getId(), userId,
-                consent.get().getId(), scopes, resource, message.get()));
+                consent.get().getId(), scopes, resource, message.get(), payment));
         if (created.isEmpty()) {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_request", "too_many_pending",
                     "Too many approval requests are waiting for this user");
@@ -226,8 +253,7 @@ public class CibaController {
                 .withAgent(agent.getId(), agent.getClientId())
                 .withScopes(scopes)
                 .withIp(attempt.ip())
-                .withDetails(Map.of("request_id", ticket.requestId(), "resource", resource,
-                        "binding_message", ticket.bindingMessage(), "expires_at", ticket.expiresAt().toString())));
+                .withDetails(requestedDetails(ticket, resource)));
         notifier.requested();
         return OAuthResponses.ok(new BackchannelResponse(created.get().authReqId(), created.get().expiresIn(),
                 created.get().interval()));
@@ -236,6 +262,19 @@ public class CibaController {
     private ResponseEntity<?> refuse(Attempt attempt, HttpStatus status, String error, String reason,
             String description) {
         return refuse(attempt, AuditResult.DENIED, status, error, reason, description);
+    }
+
+    /** The details of {@code ciba.requested}: the exact message, and the order when the agent named the payment. */
+    private static Map<String, Object> requestedDetails(CibaRequest ticket, String resource) {
+        Map<String, Object> details = new HashMap<>();
+        details.put("request_id", ticket.requestId());
+        details.put("resource", resource);
+        details.put("binding_message", ticket.bindingMessage());
+        details.put("expires_at", ticket.expiresAt().toString());
+        if (ticket.payment() != null) {
+            details.put("order_id", ticket.payment().orderId());
+        }
+        return details;
     }
 
     /** Writes {@code ciba.request_denied}: fixed words, known scopes and an allowed resource only. */

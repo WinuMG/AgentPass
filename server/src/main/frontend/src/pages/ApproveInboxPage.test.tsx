@@ -13,6 +13,7 @@ const PAYMENT: Approval = {
   status: 'pending',
   expiresAt: '2026-12-09T10:02:00Z',
   secondsLeft: 95,
+  payment: null,
 }
 
 /** A fake server for GET /api/approvals that answers with whatever `answer` returns at the time. */

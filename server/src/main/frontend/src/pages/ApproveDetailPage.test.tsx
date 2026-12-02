@@ -13,6 +13,7 @@ const PAYMENT: Approval = {
   status: 'pending',
   expiresAt: '2026-12-09T10:02:00Z',
   secondsLeft: 95,
+  payment: null,
 }
 const OPTIONS = { challenge: 'AQID', rpId: 'localhost', userVerification: 'required' }
 
@@ -54,6 +55,28 @@ describe('ApproveDetailPage', () => {
     expect(screen.getByText('needs your OK')).toBeInTheDocument()
     expect(screen.getByText('https://mcp.medibot.local')).toBeInTheDocument()
     expect(screen.getByText('1:35 left')).toBeInTheDocument()
+  })
+
+  it('shows the exact payment the token will carry, when the agent named one', async () => {
+    server(() =>
+      jsonResponse(200, {
+        ...PAYMENT,
+        payment: { orderId: 'ord-7f3a', amount: 2500, currency: 'LKR', payee: 'City Pharmacy' },
+      }),
+    )
+    renderApp('/approve/req-1')
+
+    const payment = await screen.findByText(/LKR 2,500 to City Pharmacy, order/)
+    expect(payment).toHaveTextContent('LKR 2,500 to City Pharmacy, order ord-7f3a')
+    expect(screen.getByText('Payment')).toBeInTheDocument()
+  })
+
+  it('shows no payment row when the agent named none', async () => {
+    server(() => jsonResponse(200, PAYMENT))
+    renderApp('/approve/req-1')
+
+    await screen.findByText('Pay LKR 2,500 to City Pharmacy')
+    expect(screen.queryByText('Payment')).not.toBeInTheDocument()
   })
 
   it('shows the agent\'s words as plain text, never as HTML', async () => {

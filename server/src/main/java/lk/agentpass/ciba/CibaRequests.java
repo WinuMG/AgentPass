@@ -123,7 +123,13 @@ public class CibaRequests {
 
     /** What the agent asks for, after every check. */
     public record NewRequest(String clientId, UUID agentId, UUID userId, UUID consentId, List<String> scopes,
-            String resource, String bindingMessage) {
+            String resource, String bindingMessage, PaymentDetails payment) {
+
+        /** A request without payment details. */
+        public NewRequest(String clientId, UUID agentId, UUID userId, UUID consentId, List<String> scopes,
+                String resource, String bindingMessage) {
+            this(clientId, agentId, userId, consentId, scopes, resource, bindingMessage, null);
+        }
     }
 
     /**
@@ -160,7 +166,12 @@ public class CibaRequests {
                 Map.entry("createdAt", String.valueOf(now.toEpochMilli())),
                 Map.entry("expiresAt", String.valueOf(expiresAt.toEpochMilli())),
                 Map.entry("lastPollAt", String.valueOf(now.toEpochMilli())),
-                Map.entry("interval", String.valueOf(interval.toSeconds())));
+                Map.entry("interval", String.valueOf(interval.toSeconds())),
+                // The approved payment (RFC 9396); empty strings when the agent named none.
+                Map.entry("paymentOrderId", ask.payment() == null ? "" : ask.payment().orderId()),
+                Map.entry("paymentAmount", ask.payment() == null ? "" : String.valueOf(ask.payment().amount())),
+                Map.entry("paymentCurrency", ask.payment() == null ? "" : ask.payment().currency()),
+                Map.entry("paymentPayee", ask.payment() == null ? "" : ask.payment().payee()));
         fields.forEach((name, value) -> {
             args.add(name);
             args.add(value);
@@ -172,7 +183,8 @@ public class CibaRequests {
             return Optional.empty();
         }
         CibaRequest request = new CibaRequest(requestId, ask.clientId(), ask.agentId(), ask.userId(),
-                ask.consentId(), ask.scopes(), ask.resource(), ask.bindingMessage(), Status.PENDING, now, expiresAt);
+                ask.consentId(), ask.scopes(), ask.resource(), ask.bindingMessage(), Status.PENDING, now, expiresAt,
+                ask.payment());
         return Optional.of(new Created(authReqId, request, ttl.toSeconds(), interval.toSeconds()));
     }
 
@@ -288,7 +300,18 @@ public class CibaRequests {
                 (String) fields.get("bindingMessage"),
                 Status.of((String) fields.get("status")),
                 Instant.ofEpochMilli(Long.parseLong((String) fields.get("createdAt"))),
-                Instant.ofEpochMilli(Long.parseLong((String) fields.get("expiresAt")))));
+                Instant.ofEpochMilli(Long.parseLong((String) fields.get("expiresAt"))),
+                payment(fields)));
+    }
+
+    /** The payment of a ticket, or {@code null}: tickets made before this field have none. */
+    private static PaymentDetails payment(Map<Object, Object> fields) {
+        Object orderId = fields.get("paymentOrderId");
+        if (!(orderId instanceof String id) || id.isEmpty()) {
+            return null;
+        }
+        return new PaymentDetails(id, Long.parseLong((String) fields.get("paymentAmount")),
+                (String) fields.get("paymentCurrency"), (String) fields.get("paymentPayee"));
     }
 
     private String randomId(int bytes) {

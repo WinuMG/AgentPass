@@ -108,6 +108,10 @@ public class IntrospectionController {
         if (accessToken.singleUse()) {
             answer.put("single_use", true);
         }
+        if (accessToken.authorizationDetails() != null) {
+            // RFC 9396, Section 9.2: what exactly was approved, for the API to compare with what it is asked to do.
+            answer.put(TokenService.AUTHORIZATION_DETAILS, accessToken.authorizationDetails());
+        }
         return OAuthResponses.ok(answer);
     }
 

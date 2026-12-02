@@ -148,6 +148,16 @@ export default function ApproveDetailPage() {
           <blockquote className="binding-message">{state.approval.bindingMessage}</blockquote>
 
           <dl className="approval-facts">
+            {state.approval.payment !== null && (
+              <>
+                <dt>Payment</dt>
+                <dd className="payment">
+                  {/* The exact values the token will carry; the API refuses any other order, amount or payee. */}
+                  {state.approval.payment.currency} {state.approval.payment.amount.toLocaleString('en-US')} to{' '}
+                  {state.approval.payment.payee}, order <code>{state.approval.payment.orderId}</code>
+                </dd>
+              </>
+            )}
             <dt>Permission</dt>
             <dd>
               <ul className="plain">

@@ -11,6 +11,15 @@ export interface ApprovalScope {
 
 export type ApprovalStatus = 'pending' | 'approved' | 'denied'
 
+/** The one payment a request is for (RFC 9396), exactly as the token will carry it. */
+export interface ApprovalPayment {
+  orderId: string
+  /** Whole units of `currency`, e.g. 2500. */
+  amount: number
+  currency: string
+  payee: string
+}
+
 /** One request from an agent, waiting for (or past) the user's decision. */
 export interface Approval {
   id: string
@@ -25,6 +34,8 @@ export interface Approval {
   expiresAt: string
   /** By the server's clock when it answered; count down from here, not from the phone's clock. */
   secondsLeft: number
+  /** The exact payment approved, when the agent named one; null otherwise. */
+  payment: ApprovalPayment | null
 }
 
 /** The requests waiting for the user, newest first. 401 not_logged_in. */

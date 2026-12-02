@@ -56,6 +56,9 @@ import org.springframework.test.web.servlet.ResultActions;
 class CibaFlowTest {
 
     private static final String MESSAGE = "Pay LKR 2,500 to City Pharmacy";
+    private static final String PAYMENT_DETAILS = """
+            [{"type": "payment", "order_id": "ord-7f3a", "amount": 2500, "currency": "LKR",
+              "payee": "City Pharmacy"}]""";
     private static final String API = "medibot-api";
     private static final String API_SECRET = "medibot-api-secret";
     private static final Duration INTERVAL = Duration.ofMillis(1100);
@@ -412,6 +415,65 @@ class CibaFlowTest {
                 .andExpect(jsonPath("$.single_use").doesNotExist());
     }
 
+    // The approval is for one payment (RFC 9396)
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aNamedPaymentIsWhatKasunSeesWhatTheTokenSaysAndWhatTheApiIsTold() throws Exception {
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("login_hint", kasun.getEmail());
+        form.put("scope", "payments:write");
+        form.put("authorization_details", PAYMENT_DETAILS);
+        // No binding_message: AgentPass writes the words from the payment itself.
+        String ticket = JsonPath.read(ask(medibot, form).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.auth_req_id");
+
+        String id = onlyApprovalId(kasunSession);
+        mvc.perform(get("/api/approvals/" + id).session(kasunSession))
+                .andExpect(jsonPath("$.bindingMessage").value(MESSAGE))
+                .andExpect(jsonPath("$.payment.orderId").value("ord-7f3a"))
+                .andExpect(jsonPath("$.payment.amount").value(2500))
+                .andExpect(jsonPath("$.payment.currency").value("LKR"))
+                .andExpect(jsonPath("$.payment.payee").value("City Pharmacy"));
+        String token = approvedToken(ticket);
+
+        Map<String, Object> payment = (Map<String, Object>) ((List<?>) SignedJWT.parse(token).getJWTClaimsSet()
+                .getClaim("authorization_details")).getFirst();
+        assertThat(payment).containsEntry("type", "payment").containsEntry("order_id", "ord-7f3a")
+                .containsEntry("currency", "LKR").containsEntry("payee", "City Pharmacy");
+        assertThat(((Number) payment.get("amount")).longValue()).isEqualTo(2500);
+        introspect(token)
+                .andExpect(jsonPath("$.active").value(true))
+                .andExpect(jsonPath("$.authorization_details[0].order_id").value("ord-7f3a"))
+                .andExpect(jsonPath("$.authorization_details[0].amount").value(2500))
+                .andExpect(jsonPath("$.authorization_details[0].payee").value("City Pharmacy"));
+        assertThat(jdbc.queryForObject("select details->>'order_id' from audit_events where event_type ="
+                + " 'ciba.requested' and user_id = ?", String.class, kasun.getId())).isEqualTo("ord-7f3a");
+    }
+
+    @Test
+    void theWordsMustBeExactlyThePaymentAndThePaymentNeedsItsScope() throws Exception {
+        refused(Map.of("login_hint", kasun.getEmail(), "scope", "payments:write",
+                        "authorization_details", PAYMENT_DETAILS, "binding_message", "Pay LKR 25 to City Pharmacy"),
+                "invalid_binding_message", "must be exactly: " + MESSAGE);
+        refused(Map.of("login_hint", kasun.getEmail(), "scope", "doctors:read",
+                "authorization_details", PAYMENT_DETAILS), "invalid_authorization_details", "payments:write");
+        refused(Map.of("login_hint", kasun.getEmail(), "scope", "payments:write",
+                "authorization_details", "not json"), "invalid_authorization_details", "not valid JSON");
+        // With the matching words it is accepted.
+        ask(medibot, Map.of("login_hint", kasun.getEmail(), "scope", "payments:write",
+                "authorization_details", PAYMENT_DETAILS, "binding_message", MESSAGE)).andExpect(status().isOk());
+    }
+
+    @Test
+    void withoutPaymentDetailsNothingChanges() throws Exception {
+        String token = approvedPaymentToken();
+
+        assertThat(SignedJWT.parse(token).getJWTClaimsSet().getClaim("authorization_details")).isNull();
+        introspect(token).andExpect(jsonPath("$.authorization_details").doesNotExist());
+        mvc.perform(get("/api/approvals").session(kasunSession)).andExpect(status().isOk());
+    }
+
     // Day 36: Milestone 3
 
     @Test
@@ -438,7 +500,11 @@ class CibaFlowTest {
 
     /** The whole CIBA flow for one payment; returns the access token. */
     private String approvedPaymentToken() throws Exception {
-        String ticket = ticket();
+        return approvedToken(ticket());
+    }
+
+    /** Kasun approves the one waiting request with his passkey; the agent collects the token for this ticket. */
+    private String approvedToken(String ticket) throws Exception {
         String id = onlyApprovalId(kasunSession);
         confirm(kasunSession, addPasskey(kasunSession)).andExpect(status().isNoContent());
         decide(kasunSession, id, "approve").andExpect(status().isOk());
