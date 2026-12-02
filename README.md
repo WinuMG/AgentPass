@@ -96,6 +96,21 @@ they are stored. It must be Base64 of exactly 32 random bytes; the server refuse
   server stops at startup. Losing the key means deleting the `signing_keys` rows, which invalidates issued tokens.
 - Tests use a fixed test-only key from `server/src/test/resources/application.properties`.
 
+### Behind a reverse proxy
+
+The per-address limits (login, passkeys, `POST /register`) and the audit log need the **client's** address. Behind
+nginx or a Kubernetes ingress every connection comes from the proxy, so without help one attacker's failed logins
+would block login for everybody behind it. Set `AGENTPASS_TRUSTED_PROXIES` to the proxy's addresses
+(comma-separated IPs or CIDR ranges, e.g. `10.0.0.5, 10.1.0.0/16`; Helm: `config.trustedProxies`):
+
+- Only a connection **from** one of them may tell AgentPass the client's address (`X-Forwarded-For`) and that the
+  client used HTTPS (`X-Forwarded-Proto`). The right-most address that is not a trusted proxy is the client, so a
+  client cannot put a made-up address in front.
+- Empty (the default) trusts nobody: the connection's own address counts and the headers are ignored. This is
+  right when clients connect directly (local development), and wrong behind a proxy.
+- Never list a range that clients can connect from. Spring Boot's own default (every private address) is replaced
+  on purpose.
+
 ### Passkeys
 
 Users can add passkeys (fingerprint, face or PIN) on the account page and log in with them without typing an
@@ -120,6 +135,16 @@ environment" → add an authenticator (ctap2, internal, resident keys and user v
   the token is already used up and the user has to log in again.
 - A reused refresh token is treated as stolen: AgentPass cannot tell the thief from the real user, so it revokes
   the **whole family** (every token that came from that login). The real user simply logs in again.
+- **A family takes its access tokens with it.** Each refresh token row remembers the access token issued with it
+  (its `jti`). Whenever a family ends (reuse, `/revoke`, an admin disabling the user, a revoked agent consent), those
+  access tokens go on the Redis deny-list right after the database commits, so `/userinfo`, `/introspect` and Token
+  Exchange refuse them at once. APIs that only check signatures locally still accept them until they expire.
+- **A login code used twice** (RFC 6749, 4.1.2) means two parties have it: the second use gets the same
+  `invalid_grant` as any bad code, and everything the first use got (its refresh token family and access token) is
+  revoked, with a blocked `authorization_code.reuse_detected` audit row. A used code leaves a marker
+  (`authcode-used:<sha256>`) in Redis for 15 minutes; the code itself is gone at once.
+- **A deleted app's tokens stop at once**: every check (`/userinfo`, `/introspect`, Token Exchange) refuses a token
+  whose app no longer exists, or was registered again under the same id after the token was issued.
 - A family has an **absolute lifetime** of 30 days from login (`agentpass.refresh-token-ttl`): refreshing does
   not extend it. A refresh may narrow the access token's scopes with `scope`; the refresh token keeps its
   original scopes, minus any scope an admin has since removed from the app (see "Apps page" below).
@@ -275,6 +300,14 @@ scope such as `payments:write`; MediBot asks Kasun instead, and Kasun approves o
    - `binding_message` is required: the exact words Kasun approves. At most 100 letters, digits, spaces and
      `. , : ; ! ? ' ( ) - / & % + # @`. Anything else (HTML, quotes, line breaks, invisible characters) is
      refused with `invalid_binding_message`, never cleaned up.
+   - **Name the payment** (recommended, RFC 9396): `authorization_details` =
+     `[{"type":"payment","order_id":"ord-7f3a","amount":2500,"currency":"LKR","payee":"City Pharmacy"}]`
+     (exactly one object, these five fields, whole LKR up to 10,000,000, `payments:write` in `scope`). Then
+     `binding_message` may be left out: AgentPass writes "Pay LKR 2,500 to City Pharmacy" from these values, and
+     if one is sent it must be exactly that text (`invalid_binding_message` otherwise). Kasun sees the order, amount
+     and payee on the approval page; the token carries them as the `authorization_details` claim and `/introspect`
+     returns them, so the API that takes the money can refuse any other order, amount or payee. A bad value is
+     `invalid_authorization_details`. Discovery lists `authorization_details_types_supported: ["payment"]`.
    - `resource` is optional when the agent has one API.
    - At least one scope must be risky (the rest is Token Exchange's job). Every scope must be allowed for the agent,
      and every non-risky one must be in Kasun's consent, which must be in force.
@@ -435,8 +468,8 @@ refuses `UPDATE`, `DELETE` and `TRUNCATE`.
 - A successful event is written in the same transaction as the action, so both happen or neither does. A failure,
   denial or block is written in **a transaction of its own**, so the attempt stays recorded even if the work around
   it rolls back.
-- The IP is the connection's address. Behind a reverse proxy it is the proxy's until `X-Forwarded-For` is trusted
-  (see the threat model).
+- The IP is the client's address: the connection's own, or behind a proxy listed in `AGENTPASS_TRUSTED_PROXIES`,
+  the address that proxy reports (see "Behind a reverse proxy").
 
 **Reports from APIs:** `POST /audit/events` lets a trusted API (`agentpass.introspection-clients`, with its client
 secret over HTTP Basic) record a call it refused, such as the MediBot tool server refusing Kasun's agent Nimal's

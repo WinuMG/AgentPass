@@ -20,6 +20,17 @@
   (`TokenExchangeTest.anAgentAskingForAScopeKasunDidNotAllowIsRefusedNotTrimmed`)
 - [x] A token for one audience is rejected by a different resource server (`AccessTokenVerifierTest`)
 - [x] Too many login attempts are rate limited (`LoginTest`)
+- [x] A login code used twice stops everything the first use got (its refresh token family and access token), and
+  the attempt is a blocked audit row (`AuthorizationCodeReuseTest`)
+- [x] Ending a refresh token family (reuse, `/revoke`, a disabled user) also stops the access tokens issued with it,
+  and only once the revocation is committed (`RefreshTokenTest.aReusedTokenAlsoStopsTheAccessTokensOfItsFamilyAtOnce`,
+  `RevocationAndIntrospectionTest`, `RefreshFamiliesTest`)
+- [x] A deleted app's tokens stop at once, and never work for a new app given the same id
+  (`RevocationAndIntrospectionTest.anAppsTokensStopWhenTheAppIsDeletedAndNeverComeBackWithANewAppOfTheSameId`)
+- [x] A payment approval names one order, amount and payee; the words the user approves must be exactly those values,
+  and the token and `/introspect` carry them (`PaymentDetailsTest`, `CibaFlowTest`)
+- [x] A made-up `X-Forwarded-For` cannot pick a new address to escape a per-address limit or forge the audit IP;
+  behind a trusted proxy each real client has its own limit (`ClientAddressTest`, `TrustedProxyClientAddressTest`)
 - [x] A revoked access token is refused by `/userinfo` and reported inactive by `/introspect`
   (`RevocationAndIntrospectionTest`)
 - [x] A risky action needs the user's own approval with their passkey, each time, and its token is collected once
@@ -68,20 +79,19 @@
 - [x] Two chats running at once never see each other's session or tokens
   (`test_medibot.py::test_two_chats_at_once_each_see_their_own_session_inside_tools`)
 
-Known gap: revoking a refresh token family (through `/revoke` or reuse detection) does not deny-list the access
-tokens already issued from it, because their `jti` is not recorded. They stay valid for at most 15 minutes.
-
 Known gap: anyone can register an app (rate limited per IP). Its name is unchecked, so the consent page warns
 that it registered itself and shows where the user will be sent back. Old unused self-registered apps are not yet
 cleaned up automatically.
 
-Known gap: the audit log records the address of the connection. Behind a reverse proxy that is the proxy's address
-until `X-Forwarded-For` is trusted from that proxy only (planned with the deployment work).
+Known gap (half closed): AgentPass now binds a CIBA payment approval to one payment. An agent may send
+`authorization_details` (RFC 9396: order, amount, LKR, payee); the user approves exactly those values, the binding
+message must be their canonical text, and the token and `/introspect` carry them. Still to do (Day 41 work): the
+MediBot `pay` tool must compare these details with the order it is asked to pay and refuse any difference, and the
+MediBot agent must send them. Until then an agent that sends no details gets a token that says only "one payment".
 
-Known gap: a CIBA payment token says "one approved payment for this user, agent and API", not which amount. The
-MediBot tool server checks the payment against the order, but cannot check the order against the message the user
-approved. Binding the amount and payee into the token (RFC 9396 `authorization_details`) is planned. (The MediBot
-agent itself builds the message from the order, so with MediBot they match; another agent could still lie.)
+Known gap: APIs that check JWTs only locally (by signature) still accept a revoked, deleted-app or revoked-family
+access token until it expires (at most 15 minutes). Every AgentPass endpoint and `/introspect` refuse it at once;
+APIs that do something sensitive must call `/introspect`.
 
 Known gap: the AI can be talked into doing something the user did not ask for (prompt injection), within the scopes
 the user allowed: for example booking a slot. Every tool is limited to the user's own data and scopes, payments need

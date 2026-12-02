@@ -111,3 +111,17 @@
 - Hard: a test harness can fake a bug. The real tool server seemed to hang after a few calls; it was blocked writing
   logs into a pipe nobody read. Server output now goes to a file in such checks.
 
+
+## Review of Days 1–40 (2 Dec 2026): four holes closed
+
+- Learned: behind a proxy every client looks like the proxy. Tomcat's RemoteIpValve believes `X-Forwarded-For` only
+  from `AGENTPASS_TRUSTED_PROXIES`; Spring Boot's own default trusts every private address, which inside a cluster
+  means anyone.
+- Learned: a JWT can be stopped early only if something remembers its `jti`. Each refresh token row now remembers its
+  access token, so ending a family (reuse, `/revoke`, a disabled user, a reused login code) stops those access tokens
+  too, written to Redis only after the database commits.
+- Learned: an approval is only as good as what it binds. The words "Pay LKR 2,500 to City Pharmacy" were text nobody
+  could check; with RFC 9396 `authorization_details` the order, amount and payee are signed into the token.
+- Later (Day 41 work, not done here): the MediBot `pay` tool must compare the token's `authorization_details` with
+  the order it is asked to pay and refuse any difference; the MediBot agent (`ciba.py`) must send them on
+  `/bc-authorize`.
