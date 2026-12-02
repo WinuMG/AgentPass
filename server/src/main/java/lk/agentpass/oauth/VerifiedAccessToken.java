@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -22,9 +23,12 @@ import java.util.UUID;
  * @param consentId the agent consent the token stands on ({@code cid}), or {@code null}
  * @param singleUse a token for one approved action (CIBA, {@code "single_use": true}): {@code /introspect} calls it
  *                  active once only
+ * @param authorizationDetails what exactly a single-use token was approved for (RFC 9396, e.g. one payment), or
+ *                  {@code null}
  */
 public record VerifiedAccessToken(String subject, String clientId, Set<String> scopes, String jti, Instant issuedAt,
-        Instant expiresAt, List<String> audience, String actor, UUID consentId, boolean singleUse) {
+        Instant expiresAt, List<String> audience, String actor, UUID consentId, boolean singleUse,
+        List<Map<String, Object>> authorizationDetails) {
 
     public VerifiedAccessToken {
         // Keeps the token's order: introspection answers echo the scope string as it was issued.

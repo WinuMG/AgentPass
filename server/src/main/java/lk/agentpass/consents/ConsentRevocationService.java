@@ -10,7 +10,7 @@ import lk.agentpass.agents.AgentRepository;
 import lk.agentpass.audit.AuditEvent;
 import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditService;
-import lk.agentpass.oauth.RefreshTokenRepository;
+import lk.agentpass.oauth.RefreshFamilies;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -28,13 +28,13 @@ public class ConsentRevocationService {
 
     private final ConsentRepository consents;
     private final AgentRepository agents;
-    private final RefreshTokenRepository refreshTokens;
+    private final RefreshFamilies refreshTokens;
     private final ConsentRevocations revocations;
     private final AuditService audit;
     private final Clock clock;
 
     public ConsentRevocationService(ConsentRepository consents, AgentRepository agents,
-            RefreshTokenRepository refreshTokens, ConsentRevocations revocations, AuditService audit, Clock clock) {
+            RefreshFamilies refreshTokens, ConsentRevocations revocations, AuditService audit, Clock clock) {
         this.consents = consents;
         this.agents = agents;
         this.refreshTokens = refreshTokens;

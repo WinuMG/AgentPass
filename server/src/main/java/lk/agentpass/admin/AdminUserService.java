@@ -13,7 +13,7 @@ import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.authn.passkey.PasskeyRepository;
 import lk.agentpass.authn.totp.TotpService;
-import lk.agentpass.oauth.RefreshTokenRepository;
+import lk.agentpass.oauth.RefreshFamilies;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -35,12 +35,12 @@ public class AdminUserService {
 
     private final UserRepository users;
     private final AuditService audit;
-    private final RefreshTokenRepository refreshTokens;
+    private final RefreshFamilies refreshTokens;
     private final PasskeyRepository passkeys;
     private final TotpService totp;
     private final Clock clock;
 
-    public AdminUserService(UserRepository users, RefreshTokenRepository refreshTokens, PasskeyRepository passkeys,
+    public AdminUserService(UserRepository users, RefreshFamilies refreshTokens, PasskeyRepository passkeys,
             TotpService totp, Clock clock, AuditService audit) {
         this.users = users;
         this.refreshTokens = refreshTokens;

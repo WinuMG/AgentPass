@@ -302,6 +302,28 @@ class RefreshTokenTest {
     }
 
     @Test
+    void aReusedTokenAlsoStopsTheAccessTokensOfItsFamilyAtOnce() throws Exception {
+        Map<String, Object> first = login();
+        String accessAtLogin = (String) first.get("access_token");
+        String tokenA = (String) first.get("refresh_token");
+        String body = refresh(tokenA, null).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String accessAfterRefresh = JsonPath.read(body, "$.access_token");
+        String otherLogin = (String) login().get("access_token");
+        // Each row remembers the access token issued with it (V12).
+        assertThat(rowOf(tokenA).getAccessTokenJti())
+                .isEqualTo(SignedJWT.parse(accessAtLogin).getJWTClaimsSet().getJWTID());
+        userInfo(accessAtLogin).andExpect(status().isOk());
+        userInfo(accessAfterRefresh).andExpect(status().isOk());
+
+        refused(refreshRequest(tokenA, null).with(httpBasic(clientId, SECRET)));
+
+        // Not 15 minutes later: now.
+        userInfo(accessAtLogin).andExpect(status().isUnauthorized());
+        userInfo(accessAfterRefresh).andExpect(status().isUnauthorized());
+        userInfo(otherLogin).andExpect(status().isOk());
+    }
+
+    @Test
     void aRevokedTokenIsRefusedWithoutANewRevocation(CapturedOutput output) throws Exception {
         String tokenA = (String) login().get("refresh_token");
         UUID familyId = rowOf(tokenA).getFamilyId();
@@ -393,6 +415,10 @@ class RefreshTokenTest {
                 : request.formField("client_id", clientId);
         String body = mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         return JsonPath.read(body, "$");
+    }
+
+    private ResultActions userInfo(String accessToken) throws Exception {
+        return mvc.perform(get("/userinfo").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken));
     }
 
     private ResultActions refresh(String refreshToken, String scope) throws Exception {

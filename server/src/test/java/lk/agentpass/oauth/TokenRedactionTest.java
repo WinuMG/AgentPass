@@ -23,7 +23,7 @@ class TokenRedactionTest {
 
     @Test
     void anAccessTokenPrintsWithoutTheJwt() {
-        assertThat(new AccessToken(ACCESS, 900, "openid").toString())
+        assertThat(new AccessToken(ACCESS, 900, "openid", UUID.randomUUID().toString(), Instant.now()).toString())
                 .isEqualTo("AccessToken[expiresIn=900, scope=openid]");
     }
 

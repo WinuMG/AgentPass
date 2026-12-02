@@ -27,14 +27,16 @@ public class RevocationService {
     private static final Logger LOG = LoggerFactory.getLogger(RevocationService.class);
 
     private final RefreshTokenRepository refreshTokens;
+    private final RefreshFamilies families;
     private final AuditService audit;
     private final AccessTokenVerifier verifier;
     private final RevokedAccessTokens revokedAccessTokens;
     private final Clock clock;
 
-    public RevocationService(RefreshTokenRepository refreshTokens, AccessTokenVerifier verifier,
-            RevokedAccessTokens revokedAccessTokens, Clock clock, AuditService audit) {
+    public RevocationService(RefreshTokenRepository refreshTokens, RefreshFamilies families,
+            AccessTokenVerifier verifier, RevokedAccessTokens revokedAccessTokens, Clock clock, AuditService audit) {
         this.refreshTokens = refreshTokens;
+        this.families = families;
         this.verifier = verifier;
         this.revokedAccessTokens = revokedAccessTokens;
         this.clock = clock;
@@ -64,7 +66,7 @@ public class RevocationService {
         }
         RefreshToken row = found.get();
         if (row.getClientId().equals(client.getId()) && row.getRevokedAt() == null) {
-            int revoked = refreshTokens.revokeFamily(row.getFamilyId(), clock.instant());
+            int revoked = families.revokeFamily(row.getFamilyId(), clock.instant());
             LOG.info("Refresh token family {} of client {} revoked on request ({} tokens)", row.getFamilyId(),
                     client.getId(), revoked);
             audit.record(AuditEvent.of(AuditEventType.TOKEN_REVOKED)

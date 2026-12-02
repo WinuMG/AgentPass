@@ -46,6 +46,8 @@ public class TokenService {
     public static final String CONSENT_ID = "cid";
     /** A token that works for one action only: {@code /introspect} says "active" for it once (CIBA, FR-13). */
     public static final String SINGLE_USE = "single_use";
+    /** RFC 9396: exactly what a single-use token was approved for (the one payment), when the agent named it. */
+    public static final String AUTHORIZATION_DETAILS = "authorization_details";
 
     private final KeyService keys;
     private final Clock clock;
@@ -77,7 +79,16 @@ public class TokenService {
      * scopes that API accepts ({@link ApiScopes}), and its {@code aud} is that API instead of the app.
      */
     public AccessToken issueAccessToken(AuthorizationCode code, List<String> scopes) {
-        JWTClaimsSet.Builder claims = baseClaims(code.userId().toString(), code.clientId(), scopes, code.authTime());
+        return issueAccessToken(code, scopes, null);
+    }
+
+    /**
+     * @param jti the token's id, chosen by the caller so it can be recorded first (a refresh token row), or
+     *            {@code null} for a new random one
+     */
+    public AccessToken issueAccessToken(AuthorizationCode code, List<String> scopes, String jti) {
+        JWTClaimsSet.Builder claims = baseClaims(code.userId().toString(), code.clientId(), scopes, code.authTime(),
+                jti);
         if (code.resource() != null) {
             claims.audience(code.resource());
         }
@@ -113,14 +124,26 @@ public class TokenService {
      */
     public AccessToken issueSingleUseToken(UUID userId, String agentClientId, String resource, List<String> scopes,
             UUID consentId, Instant notAfter, Duration lifetime) {
+        return issueSingleUseToken(userId, agentClientId, resource, scopes, consentId, notAfter, lifetime, null);
+    }
+
+    /**
+     * @param authorizationDetails what exactly the user approved (RFC 9396, e.g. one payment), signed into the token
+     *                             so the API can compare it with what it is asked to do; {@code null} for none
+     */
+    public AccessToken issueSingleUseToken(UUID userId, String agentClientId, String resource, List<String> scopes,
+            UUID consentId, Instant notAfter, Duration lifetime, List<Map<String, Object>> authorizationDetails) {
         JWTClaimsSet.Builder claims = delegatedClaims(userId, agentClientId, resource, scopes, consentId, null)
                 .claim(SINGLE_USE, true);
+        if (authorizationDetails != null) {
+            claims.claim(AUTHORIZATION_DETAILS, authorizationDetails);
+        }
         return sign(claims, lifetime, notAfter, String.join(" ", scopes));
     }
 
     private JWTClaimsSet.Builder delegatedClaims(UUID userId, String agentClientId, String resource,
             List<String> scopes, UUID consentId, Instant authTime) {
-        return baseClaims(userId.toString(), agentClientId, scopes, authTime)
+        return baseClaims(userId.toString(), agentClientId, scopes, authTime, null)
                 .audience(resource)
                 .claim(ACTOR, Map.of("sub", agentClientId))
                 .claim(CONSENT_ID, consentId.toString());
@@ -150,7 +173,16 @@ public class TokenService {
      */
     public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime,
             Instant notAfter, String audience) {
-        JWTClaimsSet.Builder claims = baseClaims(subject, clientId, scopes, authTime);
+        return issueAccessToken(subject, clientId, scopes, authTime, notAfter, audience, null);
+    }
+
+    /**
+     * @param jti the token's id, chosen by the caller so it can be recorded first (a refresh token row), or
+     *            {@code null} for a new random one
+     */
+    public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime,
+            Instant notAfter, String audience, String jti) {
+        JWTClaimsSet.Builder claims = baseClaims(subject, clientId, scopes, authTime, jti);
         if (audience != null) {
             claims.audience(audience);
         }
@@ -158,14 +190,15 @@ public class TokenService {
     }
 
     /** The claims every access token has; {@code aud} is the client unless the caller sets another. */
-    private JWTClaimsSet.Builder baseClaims(String subject, String clientId, List<String> scopes, Instant authTime) {
+    private JWTClaimsSet.Builder baseClaims(String subject, String clientId, List<String> scopes, Instant authTime,
+            String jti) {
         JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
                 .issuer(issuer)
                 .subject(subject)
                 .audience(clientId)
                 .claim("client_id", clientId)
                 .claim("scope", String.join(" ", scopes))
-                .jwtID(UUID.randomUUID().toString());
+                .jwtID(jti != null ? jti : UUID.randomUUID().toString());
         if (authTime != null) {
             claims.claim("auth_time", authTime.getEpochSecond());
         }
@@ -186,8 +219,9 @@ public class TokenService {
             }
         }
         claims.issueTime(Date.from(now)).expirationTime(Date.from(expiry));
-        return new AccessToken(sign(claims.build(), ACCESS_TOKEN_TYPE), expiry.getEpochSecond() - now.getEpochSecond(),
-                scope);
+        JWTClaimsSet built = claims.build();
+        return new AccessToken(sign(built, ACCESS_TOKEN_TYPE), expiry.getEpochSecond() - now.getEpochSecond(), scope,
+                built.getJWTID(), expiry);
     }
 
     /**
@@ -252,8 +286,10 @@ public class TokenService {
      * @param value     the compact JWT; never log it
      * @param expiresIn lifetime in seconds
      * @param scope     space-separated scopes
+     * @param jti       its unique id ({@code jti}), for the deny-list
+     * @param expiresAt when it expires ({@code exp})
      */
-    public record AccessToken(String value, long expiresIn, String scope) {
+    public record AccessToken(String value, long expiresIn, String scope, String jti, Instant expiresAt) {
 
         @Override
         public String toString() {

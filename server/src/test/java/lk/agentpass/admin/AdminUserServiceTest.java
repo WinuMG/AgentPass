@@ -16,7 +16,9 @@ import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.authn.passkey.PasskeyRepository;
 import lk.agentpass.authn.totp.TotpService;
+import lk.agentpass.oauth.RefreshFamilies;
 import lk.agentpass.oauth.RefreshTokenRepository;
+import lk.agentpass.oauth.RevokedAccessTokens;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -27,7 +29,8 @@ class AdminUserServiceTest {
 
     private final UserRepository users = mock(UserRepository.class);
     private final RefreshTokenRepository refreshTokens = mock(RefreshTokenRepository.class);
-    private final AdminUserService service = new AdminUserService(users, refreshTokens,
+    private final AdminUserService service = new AdminUserService(users,
+            new RefreshFamilies(refreshTokens, mock(RevokedAccessTokens.class)),
             mock(PasskeyRepository.class), mock(TotpService.class), Clock.systemUTC(), mock(AuditService.class));
 
     @Test

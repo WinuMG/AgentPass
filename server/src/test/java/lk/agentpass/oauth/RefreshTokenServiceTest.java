@@ -48,7 +48,8 @@ class RefreshTokenServiceTest {
     void setUp() {
         when(rows.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(users.existsByIdAndDisabledFalse(USER)).thenReturn(true);
-        service = new RefreshTokenService(rows, users, Clock.fixed(NOW, ZoneOffset.UTC), properties(),
+        service = new RefreshTokenService(rows, new RefreshFamilies(rows, mock(RevokedAccessTokens.class)), users,
+                Clock.fixed(NOW, ZoneOffset.UTC), properties(),
                 mock(AuditService.class));
     }
 

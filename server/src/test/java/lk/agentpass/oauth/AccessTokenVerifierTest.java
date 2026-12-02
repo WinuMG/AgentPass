@@ -2,6 +2,7 @@ package lk.agentpass.oauth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -28,6 +29,7 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.config.MasterKey;
@@ -50,6 +52,7 @@ class AccessTokenVerifierTest {
 
     private final RevokedAccessTokens revoked = mock(RevokedAccessTokens.class);
     private final ConsentRevocations consents = mock(ConsentRevocations.class);
+    private final ExistingClients clients = mock(ExistingClients.class);
     private ECKey signingKey;
     private KeyService keyService;
     private AccessTokenVerifier verifier;
@@ -59,6 +62,7 @@ class AccessTokenVerifierTest {
         signingKey = new ECKeyGenerator(Curve.P_256).keyID("kid-1").generate();
         keyService = mock(KeyService.class);
         when(keyService.publicJwks()).thenReturn(new JWKSet(signingKey.toPublicJWK()));
+        when(clients.existedWhenIssued(eq("test-app"), any())).thenReturn(true);
         verifier = verifierAt(NOW);
     }
 
@@ -81,6 +85,36 @@ class AccessTokenVerifierTest {
         when(revoked.isRevoked("jti-1")).thenReturn(true);
 
         assertThat(verifier.verify(token)).isEqualTo(new Rejected("revoked"));
+    }
+
+    @Test
+    void aTokenOfAnAppThatWasDeletedOrReplacedIsRefused() throws Exception {
+        // The app no longer exists, or a new app took the same id after this token was issued.
+        when(clients.existedWhenIssued(eq("test-app"), any())).thenReturn(false);
+
+        assertThat(verifier.verify(token(claims -> { }))).isEqualTo(new Rejected("app deleted or replaced"));
+    }
+
+    @Test
+    void theApprovedPaymentIsReadFromTheToken() throws Exception {
+        List<Object> details = List.of(Map.of("type", "payment", "order_id", "ord-1", "amount", 2500,
+                "currency", "LKR", "payee", "City Pharmacy"));
+
+        AccessTokenVerification result = verifier.verify(token(claims -> claims.claim("authorization_details",
+                details)));
+
+        assertThat(result).isInstanceOfSatisfying(Verified.class, verified -> assertThat(
+                verified.token().authorizationDetails()).singleElement().satisfies(payment -> assertThat(payment)
+                .containsEntry("order_id", "ord-1").containsEntry("payee", "City Pharmacy")));
+        assertThat(verifier.verify(token(claims -> { }))).isInstanceOfSatisfying(Verified.class,
+                verified -> assertThat(verified.token().authorizationDetails()).isNull());
+    }
+
+    @Test
+    void authorizationDetailsThatAreNotAListOfObjectsAreRefused() throws Exception {
+        assertRejected(token(claims -> claims.claim("authorization_details", "pay everything")));
+        assertRejected(token(claims -> claims.claim("authorization_details", List.of("payment"))));
+        assertRejected(token(claims -> claims.claim("authorization_details", List.of())));
     }
 
     @Test
@@ -139,7 +173,7 @@ class AccessTokenVerifierTest {
     void unknownKidsReloadTheKeysAtMostOncePerInterval() throws Exception {
         MovableClock clock = new MovableClock(NOW);
         AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents,
-                clock, properties());
+                clients, clock, properties());
         String unknown = sign(header(JWSAlgorithm.ES256, "unknown-kid", "at+jwt"), claims(builder -> { }));
 
         for (int i = 0; i < 50; i++) {
@@ -159,7 +193,7 @@ class AccessTokenVerifierTest {
     void aKeyAddedLaterIsFoundAfterTheInterval() throws Exception {
         MovableClock clock = new MovableClock(NOW);
         AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents,
-                clock, properties());
+                clients, clock, properties());
         movable.verify(token(claims -> { }));
         ECKey nextKey = new ECKeyGenerator(Curve.P_256).keyID("kid-2").generate();
         when(keyService.publicJwks()).thenReturn(new JWKSet(List.of(signingKey.toPublicJWK(), nextKey.toPublicJWK())));
@@ -276,7 +310,8 @@ class AccessTokenVerifierTest {
 
     private AccessTokenVerifier verifierAt(Instant now) {
         Clock clock = Clock.fixed(now, ZoneOffset.UTC);
-        return new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents, clock, properties());
+        return new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents, clients, clock,
+                properties());
     }
 
     private void assertRejected(String token) {

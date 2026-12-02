@@ -30,6 +30,22 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
 
     List<RefreshToken> findByFamilyIdOrderByCreatedAt(UUID familyId);
 
+    /** Not-yet-revoked rows of a family whose access token may still be alive (see {@link RefreshFamilies}). */
+    @Query("select r from RefreshToken r where r.familyId = :familyId and r.revokedAt is null"
+            + " and r.accessTokenJti is not null and r.accessTokenExpiresAt > :now")
+    List<RefreshToken> findLiveAccessTokensOfFamily(@Param("familyId") UUID familyId, @Param("now") Instant now);
+
+    /** The same for every family of a user. */
+    @Query("select r from RefreshToken r where r.userId = :userId and r.revokedAt is null"
+            + " and r.accessTokenJti is not null and r.accessTokenExpiresAt > :now")
+    List<RefreshToken> findLiveAccessTokensOfUser(@Param("userId") UUID userId, @Param("now") Instant now);
+
+    /** The same for every family of a user at one client. */
+    @Query("select r from RefreshToken r where r.userId = :userId and r.clientId = :clientId and r.revokedAt is null"
+            + " and r.accessTokenJti is not null and r.accessTokenExpiresAt > :now")
+    List<RefreshToken> findLiveAccessTokensOfUserAndClient(@Param("userId") UUID userId,
+            @Param("clientId") String clientId, @Param("now") Instant now);
+
     /** Cancels every refresh token of a user (all apps, all logins), for example when an admin disables them. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update RefreshToken r set r.revokedAt = :now where r.userId = :userId and r.revokedAt is null")

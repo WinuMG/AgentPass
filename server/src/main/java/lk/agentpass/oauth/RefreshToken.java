@@ -66,6 +66,13 @@ public class RefreshToken {
     @Column(updatable = false)
     private String resource;
 
+    /** The access token issued with this row (V12): its {@code jti}, deny-listed when the family is revoked. */
+    @Column(name = "access_token_jti", length = 36, updatable = false)
+    private String accessTokenJti;
+
+    @Column(name = "access_token_expires_at", updatable = false)
+    private Instant accessTokenExpiresAt;
+
     /** For JPA only. */
     protected RefreshToken() {
     }
@@ -105,9 +112,28 @@ public class RefreshToken {
                 resource);
     }
 
+    /**
+     * Remembers the access token issued with this row, so revoking the family can stop it too. Set once, before the
+     * row is saved.
+     */
+    RefreshToken withAccessToken(String jti, Instant expiresAt) {
+        this.accessTokenJti = jti;
+        this.accessTokenExpiresAt = expiresAt;
+        return this;
+    }
+
     /** The API this family's access tokens are for, or {@code null} for the app itself. */
     public String getResource() {
         return resource;
+    }
+
+    /** The {@code jti} of the access token issued with this row, or {@code null} (rows from before V12). */
+    public String getAccessTokenJti() {
+        return accessTokenJti;
+    }
+
+    public Instant getAccessTokenExpiresAt() {
+        return accessTokenExpiresAt;
     }
 
     void markUsed(Instant now) {

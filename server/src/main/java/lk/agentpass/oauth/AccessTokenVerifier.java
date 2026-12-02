@@ -16,6 +16,7 @@ import java.time.Clock;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -54,13 +55,15 @@ public class AccessTokenVerifier {
     private final PublicKeySource keys;
     private final RevokedAccessTokens revoked;
     private final ConsentRevocations consents;
+    private final ExistingClients clients;
     private final Clock clock;
     private final String issuer;
     private final DefaultJWTProcessor<SecurityContext> anyAudience;
 
     public AccessTokenVerifier(PublicKeySource keys, RevokedAccessTokens revoked, ConsentRevocations consents,
-            Clock clock, AgentPassProperties properties) {
+            ExistingClients clients, Clock clock, AgentPassProperties properties) {
         this.keys = keys;
+        this.clients = clients;
         this.revoked = revoked;
         this.consents = consents;
         this.clock = clock;
@@ -103,12 +106,17 @@ public class AccessTokenVerifier {
             String actor = actorOf(claims);
             UUID consentId = consentOf(claims);
             boolean singleUse = singleUseOf(claims);
+            List<Map<String, Object>> authorizationDetails = authorizationDetailsOf(claims);
             // Last, after the signature: only a genuine token can cost a Redis round trip.
             if (revoked.isRevoked(claims.getJWTID())) {
                 return new Rejected("revoked");
             }
             if (consentId != null && !consents.isOpen(consentId)) {
                 return new Rejected("consent revoked or ended");
+            }
+            // A deleted app's tokens stop at once, and never work for a new app that got the same id later.
+            if (!clients.existedWhenIssued(claims.getStringClaim("client_id"), claims.getIssueTime().toInstant())) {
+                return new Rejected("app deleted or replaced");
             }
             return new Verified(new VerifiedAccessToken(
                     claims.getSubject(),
@@ -120,7 +128,8 @@ public class AccessTokenVerifier {
                     claims.getAudience(),
                     actor,
                     consentId,
-                    singleUse));
+                    singleUse,
+                    authorizationDetails));
         } catch (ParseException | BadJOSEException | JOSEException | IllegalArgumentException e) {
             return new Rejected(e.getClass().getSimpleName() + ": " + e.getMessage());
         }
@@ -148,6 +157,22 @@ public class AccessTokenVerifier {
             throw new ParseException("single_use is not a boolean", 0);
         }
         return flag;
+    }
+
+    /**
+     * The {@code authorization_details} claim (RFC 9396): what exactly a single-use token was approved for, or
+     * {@code null}. Anything but a JSON array of objects is refused.
+     */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> authorizationDetailsOf(JWTClaimsSet claims) throws ParseException {
+        Object value = claims.getClaim(TokenService.AUTHORIZATION_DETAILS);
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof List<?> list) || list.isEmpty() || !list.stream().allMatch(Map.class::isInstance)) {
+            throw new ParseException("authorization_details is not an array of objects", 0);
+        }
+        return (List<Map<String, Object>>) list;
     }
 
     /** The {@code cid} claim; not a UUID is refused (IllegalArgumentException). */

@@ -43,18 +43,22 @@ public class RefreshTokenService {
     private static final int TOKEN_BYTES = 32;
 
     private final RefreshTokenRepository tokens;
+    private final RefreshFamilies families;
     private final AuditService audit;
     private final UserRepository users;
     private final Clock clock;
     private final Duration ttl;
+    private final Duration accessTokenTtl;
     private final SecureRandom random = new SecureRandom();
 
-    public RefreshTokenService(RefreshTokenRepository tokens, UserRepository users, Clock clock,
-            AgentPassProperties properties, AuditService audit) {
+    public RefreshTokenService(RefreshTokenRepository tokens, RefreshFamilies families, UserRepository users,
+            Clock clock, AgentPassProperties properties, AuditService audit) {
         this.tokens = tokens;
+        this.families = families;
         this.users = users;
         this.clock = clock;
         this.ttl = properties.refreshTokenTtl();
+        this.accessTokenTtl = properties.accessTokenTtl();
         this.audit = audit;
     }
 
@@ -70,10 +74,21 @@ public class RefreshTokenService {
     @Transactional
     public IssuedRefreshToken issue(UUID userId, String clientId, List<String> scopes, Instant authTime,
             String resource) {
+        return issue(userId, clientId, scopes, authTime, resource, null, null);
+    }
+
+    /**
+     * @param accessTokenJti       the access token issued with it, stopped too when the family is revoked
+     * @param accessTokenExpiresAt when that access token expires
+     */
+    @Transactional
+    public IssuedRefreshToken issue(UUID userId, String clientId, List<String> scopes, Instant authTime,
+            String resource, String accessTokenJti, Instant accessTokenExpiresAt) {
         Instant now = clock.instant();
         String plain = newToken();
         RefreshToken row = tokens.save(RefreshToken.firstOfFamily(
-                ClientSecrets.hash(plain), userId, clientId, scopes, authTime, now, now.plus(ttl), resource));
+                        ClientSecrets.hash(plain), userId, clientId, scopes, authTime, now, now.plus(ttl), resource)
+                .withAccessToken(accessTokenJti, accessTokenExpiresAt));
         return new IssuedRefreshToken(plain, row);
     }
 
@@ -98,6 +113,16 @@ public class RefreshTokenService {
     @Transactional
     public RefreshResult rotate(String plainToken, Client client, Set<String> requestedScopes,
             String requestedResource) {
+        return rotate(plainToken, client, requestedScopes, requestedResource, null);
+    }
+
+    /**
+     * @param accessTokenJti the id the caller will give the new access token, recorded on the new row so revoking
+     *                       the family stops that token too; {@code null} records none
+     */
+    @Transactional
+    public RefreshResult rotate(String plainToken, Client client, Set<String> requestedScopes,
+            String requestedResource, String accessTokenJti) {
         Instant now = clock.instant();
         // The row lock makes a second request with the same token wait here until this one has committed.
         Optional<RefreshToken> found = tokens.findByTokenHash(ClientSecrets.hash(plainToken));
@@ -116,7 +141,7 @@ public class RefreshTokenService {
         }
         if (old.getUsedAt() != null) {
             // Two parties hold this token: one of them is a thief, and we cannot tell which. Cancel them all.
-            int revoked = tokens.revokeFamily(old.getFamilyId(), now);
+            int revoked = families.revokeFamily(old.getFamilyId(), now);
             LOG.warn("Refresh token reuse detected, family {} of client {} revoked ({} tokens)",
                     old.getFamilyId(), old.getClientId(), revoked);
             audit.record(AuditEvent.of(AuditEventType.REFRESH_TOKEN_REUSE_DETECTED)
@@ -138,7 +163,7 @@ public class RefreshTokenService {
         List<String> stillAllowed = keepOrder(old.getScopes(), client.getAllowedScopes());
         if (stillAllowed.isEmpty()) {
             // Nothing this family may ever do again: end it, so it does not linger until it expires.
-            tokens.revokeFamily(old.getFamilyId(), now);
+            families.revokeFamily(old.getFamilyId(), now);
             return new Rejected(Reason.NO_SCOPES_LEFT);
         }
         List<String> accessTokenScopes = stillAllowed;
@@ -151,7 +176,9 @@ public class RefreshTokenService {
 
         old.markUsed(now);
         String plain = newToken();
-        RefreshToken next = tokens.save(old.next(ClientSecrets.hash(plain), stillAllowed, now));
+        // The access token's real expiry may be earlier (an agent consent); the deny-list only needs an upper bound.
+        RefreshToken next = tokens.save(old.next(ClientSecrets.hash(plain), stillAllowed, now)
+                .withAccessToken(accessTokenJti, accessTokenJti == null ? null : now.plus(accessTokenTtl)));
         return new Rotated(plain, next, accessTokenScopes);
     }
 

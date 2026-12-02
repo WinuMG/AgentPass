@@ -130,20 +130,43 @@ class RevocationAndIntrospectionTest {
     // /revoke
 
     @Test
-    void revokingARefreshTokenCancelsItsFamily() throws Exception {
+    void revokingARefreshTokenCancelsItsFamilyAndItsAccessToken() throws Exception {
         Map<String, Object> tokens = login();
         String refreshToken = (String) tokens.get("refresh_token");
+        String accessToken = (String) tokens.get("access_token");
         UUID familyId = rowOf(refreshToken).getFamilyId();
+        introspect(accessToken).andExpect(jsonPath("$.active").value(true));
 
         mvc.perform(revoke(refreshToken, "refresh_token").with(httpBasic(clientId, SECRET)))
                 .andExpect(status().isOk());
 
         assertThat(refreshTokens.findByFamilyIdOrderByCreatedAt(familyId)).allMatch(r -> r.getRevokedAt() != null);
+        // The app logged out: the access token from that login stops too, not 15 minutes later.
+        introspect(accessToken).andExpect(content().json("{\"active\": false}", true));
+        userinfo(accessToken).andExpect(status().isUnauthorized());
         mvc.perform(post("/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .formField("grant_type", "refresh_token").formField("refresh_token", refreshToken)
                         .with(httpBasic(clientId, SECRET)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("invalid_grant"));
+    }
+
+    @Test
+    void anAppsTokensStopWhenTheAppIsDeletedAndNeverComeBackWithANewAppOfTheSameId() throws Exception {
+        String accessToken = (String) login().get("access_token");
+        introspect(accessToken).andExpect(jsonPath("$.active").value(true));
+
+        clients.deleteById(clientId);
+
+        introspect(accessToken).andExpect(content().json("{\"active\": false}", true));
+        userinfo(accessToken).andExpect(status().isUnauthorized());
+
+        // An admin registers a new app and gives it the same id (token times are whole seconds, hence the wait).
+        Thread.sleep(1100);
+        clients.save(Client.confidential(clientId, "Another app", ClientSecrets.hash(SECRET), List.of(CALLBACK),
+                SCOPES, List.of(GrantTypes.AUTHORIZATION_CODE)));
+        introspect(accessToken).andExpect(content().json("{\"active\": false}", true));
+        userinfo(accessToken).andExpect(status().isUnauthorized());
     }
 
     @Test
