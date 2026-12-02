@@ -90,7 +90,9 @@ cleaned up automatically.
 
 Known gap: APIs that check JWTs only locally (by signature) still accept a revoked, deleted-app or revoked-family
 access token until it expires (at most 15 minutes). Every AgentPass endpoint and `/introspect` refuse it at once;
-APIs that do something sensitive must call `/introspect`.
+APIs that do something sensitive must call `/introspect`. The MediBot tool server does so for `pay` always, and for
+any tool listed in `INTROSPECT_TOOLS` (then a revoked token is refused at once:
+`test_freshness.py::test_a_revoked_consent_stops_a_listed_tool_at_once`, also proven live on 2 Dec 2026).
 
 Known gap: the AI can be talked into doing something the user did not ask for (prompt injection), within the scopes
 the user allowed: for example booking a slot. Every tool is limited to the user's own data and scopes, payments need

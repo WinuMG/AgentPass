@@ -37,8 +37,8 @@ from auth import AgentPassTokenVerifier, person_and_actor
 from data import CLINIC_TIME, MAX_ORDER_LINES, MAX_QUANTITY, BookingError, OrderError, Store
 from gate import McpGate
 from policy import Denied, approval_problem, approved_payment_problem, check_call
-from scopes import protected_resource_metadata
-from settings import Settings
+from scopes import TOOL_SCOPES, protected_resource_metadata
+from settings import Settings, authorization_server_problem
 
 CALLS = logging.getLogger("medibot.calls")
 
@@ -77,6 +77,8 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
         outcome = "ok"
         try:
             check_call(tool, arguments, token)
+            if tool in settings.introspect_tools:
+                await still_valid(token)
             yield token
         except Denied as denied:
             outcome = "denied reason=" + denied.reason
@@ -97,6 +99,21 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                 actor,
                 outcome,
                 (time.perf_counter() - started) * 1000,
+            )
+
+    async def still_valid(token: AccessToken) -> None:
+        """For INTROSPECT_TOOLS: asks AgentPass whether this very token is still good, so a revoked consent or
+        a disabled account stops the tool at once instead of when the token expires."""
+        answer = await api.introspect(token.token)
+        if answer is None:
+            raise ToolError("Could not confirm this token with AgentPass; nothing was done")
+        if (
+            answer.get("active") is not True
+            or answer.get("sub") != token.subject
+            or answer.get("jti") != (token.claims or {}).get("jti")
+        ):
+            raise Denied(
+                "token_inactive", "This token is no longer valid: the permission was revoked or ended"
             )
 
     @mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
@@ -247,6 +264,9 @@ def create_app(
 ):
     """The whole ASGI app: bearer authentication, the gate, then the MCP SDK's Streamable HTTP endpoint."""
     settings = settings or Settings.from_env()
+    unknown = sorted(settings.introspect_tools - set(TOOL_SCOPES))
+    if unknown:
+        raise ValueError(f"INTROSPECT_TOOLS names tools this server does not have: {unknown}")
     store = store or Store(patient_links=dict(settings.patient_links))
     api = api or AgentPassApi(settings)
     mcp = build_server(settings, store, api, now)
@@ -274,6 +294,10 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     settings = Settings.from_env()
     print(f"MediBot MCP server for {settings.resource}, tokens from {settings.authorization_server}")
+    problem = authorization_server_problem(settings)
+    if problem:
+        # Not fatal: AgentPass may simply start after this server.
+        logging.getLogger("medibot").warning(problem)
     uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
 
 

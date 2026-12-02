@@ -15,16 +15,34 @@ uv run ruff check . && uv run pytest
 | Variable | Default | Meaning |
 |---|---|---|
 | `RESOURCE` | `https://mcp.medibot.local` | This server's name as an API. Tokens must have it in `aud`. It is the `resource` agents are registered with in AgentPass (`agentpass.resources`). |
-| `AUTHORIZATION_SERVER` | `http://localhost:8080` | AgentPass's issuer, exactly as in `iss`. |
+| `AUTHORIZATION_SERVER` | `http://localhost:8080` | AgentPass's issuer, exactly as in `iss`: same host name and port (`localhost` and `127.0.0.1` are different issuers). If AgentPass runs elsewhere, e.g. on `8091`, set it to that. At startup the server checks it (see below). |
 | `PUBLIC_URL` | `http://localhost:8000` | Where this server really is; the 401 points clients to `PUBLIC_URL/.well-known/oauth-protected-resource`. In production it equals `RESOURCE`. |
 | `JWKS_URL` | `AUTHORIZATION_SERVER/jwks.json` | AgentPass's public keys. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where to listen. |
 | `CLIENT_ID`, `CLIENT_SECRET` | `medibot-mcp`, none | This server's own AgentPass client, a trusted API (`agentpass.introspection-clients`). The `dev` profile registers `medibot-mcp` / `medibot-mcp-secret`. **Without a secret, `pay` refuses every payment and blocked calls are not reported.** |
 | `INTROSPECTION_URL`, `AUDIT_URL` | `AUTHORIZATION_SERVER/introspect`, `/audit/events` | Where the secret is sent: must be https, except for localhost. |
+| `INTROSPECT_TOOLS` | none | Tools that ask AgentPass (`/introspect`) on **every** call, e.g. `book_appointment,order_medicine,get_patient_record`. Needs `CLIENT_SECRET`. See "Revoked tokens" below. `pay` always asks, so it is never listed. |
 | `PATIENT_LINKS` | none | Which demo record belongs to which AgentPass account: `<kasun's sub>=kasun,<nimal's sub>=nimal`. Account ids differ in every database. |
 
 ```bash
 CLIENT_SECRET=medibot-mcp-secret PATIENT_LINKS="<kasun-sub>=kasun,<nimal-sub>=nimal" uv run python server.py
+```
+
+**Startup check.** The server reads `AUTHORIZATION_SERVER/.well-known/oauth-authorization-server` once at
+startup. If AgentPass does not answer, or announces another issuer, it logs one plain warning naming the value to
+set (`... Set AUTHORIZATION_SERVER=http://localhost:8091`), instead of every call failing with a silent 401. It
+still starts: AgentPass may simply start later.
+
+**Revoked tokens.** Tokens are checked here, by signature, without asking AgentPass. That keeps AgentPass off the
+path of every call (ADR 0002), but a token whose consent the user revoked, or whose account an admin disabled,
+still works here until it expires (at most 15 minutes). For tools where that matters, list them in
+`INTROSPECT_TOOLS`: each call then asks AgentPass whether this very token is still good, and a revoked one is
+refused at once ("This token is no longer valid", reported as `token_inactive`). If AgentPass cannot answer, the
+tool does nothing. A wrong setting (an unknown tool, `pay`, or no `CLIENT_SECRET`) stops the server at startup.
+
+```bash
+CLIENT_SECRET=medibot-mcp-secret INTROSPECT_TOOLS=book_appointment,order_medicine,get_patient_record \
+  AUTHORIZATION_SERVER=http://localhost:8091 uv run python server.py
 ```
 
 ## How a request is checked

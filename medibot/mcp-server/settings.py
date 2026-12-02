@@ -11,6 +11,11 @@
 - CLIENT_ID and CLIENT_SECRET: this server's own AgentPass client (default id medibot-mcp), a trusted API. It
   uses them to ask INTROSPECTION_URL whether a payment token is still good, and to report blocked calls to
   AUDIT_URL. Without a secret, pay refuses every payment and nothing is reported.
+- INTROSPECT_TOOLS: tools that ask AgentPass's /introspect on every call, e.g.
+  "book_appointment,order_medicine". Tokens are otherwise checked here only, so a token whose consent was
+  revoked keeps working until it expires (at most 15 minutes). Listed tools see a revocation at once, at the
+  price of one call to AgentPass each; they need CLIENT_SECRET. pay always asks, so it is not listed. Empty by
+  default.
 - PATIENT_LINKS: which demo record belongs to which AgentPass account, as "<sub>=kasun,<sub>=nimal". Account
   ids differ in every database, so they cannot be written into data.py.
 """
@@ -19,7 +24,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
+
+import httpx
 
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
@@ -37,6 +45,7 @@ class Settings:
     introspection_url: str = ""
     audit_url: str = ""
     patient_links: dict[str, str] = field(default_factory=dict, hash=False)
+    introspect_tools: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         base = self.authorization_server.rstrip("/")
@@ -49,6 +58,13 @@ class Settings:
                 object.__setattr__(self, name, default)
         for name in ("resource", "authorization_server", "public_url", "introspection_url", "audit_url"):
             _require_plain_url(name, getattr(self, name))
+        # Unknown tool names are refused by server.create_app, which knows the tools.
+        if "pay" in self.introspect_tools:
+            raise ValueError("INTROSPECT_TOOLS: pay always asks AgentPass; leave it out")
+        if self.introspect_tools and not self.client_secret:
+            raise ValueError(
+                "INTROSPECT_TOOLS needs CLIENT_SECRET: asking AgentPass is for trusted APIs only"
+            )
         if self.client_secret:
             # The secret goes to these two addresses with every call: never in clear text over a network.
             for name in ("introspection_url", "audit_url"):
@@ -75,6 +91,9 @@ class Settings:
             introspection_url=os.getenv("INTROSPECTION_URL", ""),
             audit_url=os.getenv("AUDIT_URL", ""),
             patient_links=parse_patient_links(os.getenv("PATIENT_LINKS", "")),
+            introspect_tools=frozenset(
+                name.strip() for name in os.getenv("INTROSPECT_TOOLS", "").split(",") if name.strip()
+            ),
         )
 
 
@@ -95,3 +114,30 @@ def _require_plain_url(name: str, value: str) -> None:
     parts = urlsplit(value)
     if parts.scheme not in ("http", "https") or not parts.netloc or parts.fragment or parts.query:
         raise ValueError(f"{name.upper()} must be a plain http(s) URL, not {value!r}")
+
+
+def authorization_server_problem(settings: Settings, fetch: Any = None) -> str | None:
+    """Why tokens from AgentPass would all be refused, or None: AgentPass cannot be reached, or the issuer
+    it announces is not AUTHORIZATION_SERVER (then every token's "iss" differs). Checked once at startup, so
+    a wrong port shows as one clear line instead of a 401 for every call."""
+    url = settings.authorization_server.rstrip("/") + "/.well-known/oauth-authorization-server"
+    try:
+        document = (fetch or _get_json)(url)
+    except (httpx.HTTPError, ValueError) as error:
+        return (
+            f"AgentPass is not answering at {url} ({type(error).__name__}): every token is refused until"
+            " it does. Is AgentPass running, and is AUTHORIZATION_SERVER its address?"
+        )
+    issuer = document.get("issuer") if isinstance(document, dict) else None
+    if issuer != settings.authorization_server:
+        return (
+            f"AUTHORIZATION_SERVER is {settings.authorization_server} but AgentPass says its issuer is"
+            f" {issuer}: every token will be refused (iss). Set AUTHORIZATION_SERVER={issuer}"
+        )
+    return None
+
+
+def _get_json(url: str) -> Any:
+    response = httpx.get(url, timeout=3, follow_redirects=False)
+    response.raise_for_status()
+    return response.json()
