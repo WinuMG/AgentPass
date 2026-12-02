@@ -24,6 +24,18 @@ spring:
 
 server:
   port: ${PORT:8080}
+  # Who is calling, behind a reverse proxy (nginx, Kubernetes ingress). Tomcat's RemoteIpValve believes
+  # X-Forwarded-For / X-Forwarded-Proto ONLY from the proxies listed in AGENTPASS_TRUSTED_PROXIES (comma-separated
+  # addresses or CIDR ranges, e.g. "10.0.0.5, 10.1.0.0/16"), and then takes the right-most address that is not one of
+  # them. Empty (the default) trusts nobody: the connection's own address is the client. Never leave it to Spring
+  # Boot's default list, which trusts every private address, so anything inside the cluster could pick its own
+  # address and walk past the per-IP limits or write a false one into the audit log.
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: ${AGENTPASS_TRUSTED_PROXIES:}
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
   error:
     include-message: never
     include-stacktrace: never

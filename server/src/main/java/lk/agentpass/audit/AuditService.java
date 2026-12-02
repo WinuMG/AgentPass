@@ -65,9 +65,11 @@ public class AuditService {
                 ip, event.result().value(), json.writeValueAsString(event.details()));
     }
 
-    /** The address of the request being served, if any. */
+    /**
+     * The address of the request being served, if any. Behind a trusted proxy (AGENTPASS_TRUSTED_PROXIES) Tomcat has
+     * already replaced the proxy's address with the client's.
+     */
     private static String currentRequestIp() {
-        // TODO(later): behind a reverse proxy the address comes from X-Forwarded-For, once the proxy is trusted.
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
             return attributes.getRequest().getRemoteAddr();
         }

@@ -15,6 +15,9 @@ config:
   redisHost: redis
   redisPort: "6379"
   cookieSecure: "true"
+  # The ingress controller's pod addresses (comma-separated IPs or CIDR ranges). Only these may tell AgentPass the
+  # client's address (X-Forwarded-For). Empty trusts nobody: every client then looks like the ingress, so set it.
+  trustedProxies: ""
 
 # Override at install time (--set secrets.dbPassword=...) or use an external secret manager.
 secrets:
