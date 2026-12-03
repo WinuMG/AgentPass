@@ -33,6 +33,7 @@ ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 
 METADATA_TTL_SECONDS = 300
 PENDING_LOGIN_TTL_SECONDS = 300
+MAX_PENDING_LOGINS = 1000
 KEYS_MIN_REFRESH_SECONDS = 60
 CLOCK_LEEWAY_SECONDS = 30
 
@@ -106,10 +107,12 @@ def basic_auth(client_id: str, client_secret: str) -> str:
 
 class PendingLogins:
     """Logins between the redirect to /authorize and the callback, keyed by state. Each can be taken once and
-    expires after a few minutes."""
+    expires after a few minutes. At most `max_entries` wait at once (the oldest go first), so a flood of /login
+    calls cannot grow memory without end."""
 
-    def __init__(self, ttl_seconds: float = PENDING_LOGIN_TTL_SECONDS) -> None:
+    def __init__(self, ttl_seconds: float = PENDING_LOGIN_TTL_SECONDS, max_entries: int = MAX_PENDING_LOGINS) -> None:
         self._ttl = ttl_seconds
+        self._max = max_entries
         self._entries: dict[str, PendingLogin] = {}
         self._lock = threading.Lock()
 
@@ -117,6 +120,9 @@ class PendingLogins:
         with self._lock:
             now = time.monotonic()
             self._entries = {s: p for s, p in self._entries.items() if now - p.started < self._ttl}
+            while len(self._entries) >= self._max:
+                oldest = min(self._entries, key=lambda s: self._entries[s].started)
+                del self._entries[oldest]
             self._entries[state] = login
 
     def take(self, state: str) -> PendingLogin | None:

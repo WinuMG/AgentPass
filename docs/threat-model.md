@@ -83,6 +83,9 @@
   `test_the_ai_cannot_call_pay_directly`, `test_an_order_not_placed_in_this_chat_is_not_paid`)
 - [x] Two chats running at once never see each other's session or tokens
   (`test_medibot.py::test_two_chats_at_once_each_see_their_own_session_inside_tools`)
+- [x] A flood of MediBot `/login` calls cannot log real users out or grow memory without end: sessions that never
+  logged in are capped and evicted first, pending logins are capped, and one address may start 20 logins a minute
+  (`medibot/agent/tests/test_sessions.py`, `test_web.py::test_too_many_login_starts_from_one_address_are_slowed_down`)
 - [x] The `e2e` profile, which lets an approval skip the passkey, cannot run with an issuer that is not this computer
   (`localhost` / `127.0.0.1`), warns at startup, and audits each such approval as `method: "none (e2e profile)"`;
   without the profile the passkey is still required (`E2eProfileTest`, `CibaFlowTest`)

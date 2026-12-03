@@ -125,6 +125,10 @@
 - Done in the Days 41–43 check: the MediBot agent sends `authorization_details` on `/bc-authorize`, and the tool
   server's `pay` refuses any other order, amount, payee or currency, checked before the one-time approval is spent.
   An approval for one order can no longer pay another, not even one with the same amount.
+- Days 44–46 check: the MediBot agent was right step by step; one hole closed. Any visitor's `/login` made a session,
+  and a full store evicted the oldest, logged in or not, so a `/login` loop could log everybody out. Sessions that
+  never logged in are now capped (1000), end sooner (10 minutes) and always go first; pending logins are capped and
+  `/login` is limited to 20 a minute per address.
 
 ## Day 50 (27 Dec 2026): OpenID Connect `prompt` and `max_age`
 

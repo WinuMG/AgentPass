@@ -10,6 +10,11 @@ Kasun's tokens are never sent to the browser and never given to the AI. A sessio
 Sessions live in memory: a restart logs everyone out, which is fine for the demo. The id is replaced at login
 (no session fixation), idle sessions end after IDLE_SECONDS, every session after MAX_AGE_SECONDS, and at most
 MAX_SESSIONS exist (the oldest go first).
+
+Anyone can start a login (GET /login makes a session), so sessions that never logged in are kept apart: at most
+MAX_ANONYMOUS of them, ending after ANONYMOUS_IDLE_SECONDS, and they are always the first to go. A flood of
+/login calls can therefore never push out people who are logged in; only real load (a store full of logged-in
+people) evicts one, the least recently seen.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import asyncio
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from oauth import Login
@@ -25,6 +31,8 @@ from oauth import Login
 IDLE_SECONDS = 30 * 60
 MAX_AGE_SECONDS = 8 * 60 * 60
 MAX_SESSIONS = 5000
+MAX_ANONYMOUS = 1000
+ANONYMOUS_IDLE_SECONDS = 10 * 60
 
 
 @dataclass(frozen=True)
@@ -61,17 +69,33 @@ class Session:
 
 
 class SessionStore:
-    def __init__(self, idle_seconds: float = IDLE_SECONDS, max_age_seconds: float = MAX_AGE_SECONDS) -> None:
+    def __init__(
+        self,
+        idle_seconds: float = IDLE_SECONDS,
+        max_age_seconds: float = MAX_AGE_SECONDS,
+        max_sessions: int = MAX_SESSIONS,
+        max_anonymous: int = MAX_ANONYMOUS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._idle = idle_seconds
         self._max_age = max_age_seconds
+        self._max_sessions = max_sessions
+        self._max_anonymous = max_anonymous
+        self._clock = clock
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Lock()
 
     def create(self) -> Session:
-        session = Session(id=secrets.token_urlsafe(32))
+        now = self._clock()
+        session = Session(id=secrets.token_urlsafe(32), created=now, last_seen=now)
         with self._lock:
-            self._clean(time.monotonic())
-            while len(self._sessions) >= MAX_SESSIONS:
+            self._clean(now)
+            anonymous = [s for s in self._sessions.values() if s.login is None]
+            # Sessions that never logged in go first, oldest first, and never take a logged-in person's place.
+            anonymous.sort(key=lambda s: s.last_seen)
+            while anonymous and (len(anonymous) >= self._max_anonymous or len(self._sessions) >= self._max_sessions):
+                del self._sessions[anonymous.pop(0).id]
+            while len(self._sessions) >= self._max_sessions:
                 oldest = min(self._sessions.values(), key=lambda s: s.last_seen)
                 del self._sessions[oldest.id]
             self._sessions[session.id] = session
@@ -80,7 +104,7 @@ class SessionStore:
     def get(self, session_id: str | None) -> Session | None:
         if not session_id:
             return None
-        now = time.monotonic()
+        now = self._clock()
         with self._lock:
             session = self._sessions.get(session_id)
             if session is None:
@@ -109,7 +133,8 @@ class SessionStore:
             self._sessions.pop(session_id, None)
 
     def _expired(self, session: Session, now: float) -> bool:
-        return now - session.last_seen >= self._idle or now - session.created >= self._max_age
+        idle = self._idle if session.login is not None else min(self._idle, ANONYMOUS_IDLE_SECONDS)
+        return now - session.last_seen >= idle or now - session.created >= self._max_age
 
     def _clean(self, now: float) -> None:
         for session_id in [s.id for s in self._sessions.values() if self._expired(s, now)]:

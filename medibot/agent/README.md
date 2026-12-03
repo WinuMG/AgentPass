@@ -109,6 +109,9 @@ AgentPass answers at once without asking.
 - Strict Content-Security-Policy (no inline scripts), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (the
   callback URL holds the one-time code), `Cache-Control: no-store`. The chat shows MediBot's words as plain text.
 - Limits: messages up to 2000 characters, one chat at a time per session, at most 16 steps per message.
+- Sessions that never logged in (anyone can open `/login`) are kept apart: at most 1000, ending after 10 idle
+  minutes, and always the first to go, so a flood of `/login` calls can never log real users out. One address may
+  start at most 20 logins a minute (then `429`), and at most 1000 logins wait for their callback at once.
 - The AI is told that tool results are data, not instructions. It is given the person's own patient id; if it is
   tricked into asking for someone else's record, the tool server refuses and AgentPass logs it.
 

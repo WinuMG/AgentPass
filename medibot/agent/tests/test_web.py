@@ -11,7 +11,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from tokens import LoginRequired
-from web import COOKIE, create_app
+from web import COOKIE, LOGIN_STARTS_PER_MINUTE, create_app
 
 pytestmark = pytest.mark.anyio
 ORIGIN = "http://localhost:3001"
@@ -64,6 +64,34 @@ async def test_login_redirects_to_agentpass_with_pkce_and_sets_a_safe_cookie(bro
     assert location.params["state"] and location.params["nonce"]
     cookie = response.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=lax" in cookie
+
+
+@pytest.mark.parametrize("path", ["/", "/login"])
+async def test_a_page_opened_under_another_host_name_moves_to_the_configured_one(app, path):
+    # Uvicorn prints http://127.0.0.1:3001, but AgentPass sends the login back to http://localhost:3001/callback. A
+    # cookie belongs to one host name, so a login started on 127.0.0.1 would come back to no session (and every chat
+    # POST would fail the Origin check): the page first moves to the redirect URI's host name.
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:3001") as other:
+        response = await other.get(path)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{ORIGIN}{path}"
+    assert "set-cookie" not in response.headers
+
+
+async def test_too_many_login_starts_from_one_address_are_slowed_down(app):
+    # Each /login makes a session and a pending login; a loop from one address must not flood the app.
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("203.0.113.7", 50000)), base_url=ORIGIN
+    ) as flooder:
+        answers = [(await flooder.get("/login")).status_code for _ in range(LOGIN_STARTS_PER_MINUTE + 1)]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("203.0.113.8", 50000)), base_url=ORIGIN
+    ) as someone_else:
+        other = await someone_else.get("/login")
+
+    assert answers[:-1] == [303] * LOGIN_STARTS_PER_MINUTE
+    assert answers[-1] == 429
+    assert other.status_code == 303
 
 
 async def test_a_full_login_shows_the_chat_with_a_new_session_id(browser, fake):

@@ -22,6 +22,7 @@ import html
 import json
 import logging
 import secrets
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -51,6 +52,8 @@ STATIC = Path(__file__).parent / "static"
 COOKIE = "medibot_session"
 MAX_MESSAGE_CHARS = 2000
 MAX_BODY_BYTES = 16 * 1024
+# Each /login makes a session and a pending login, so one address may start only so many per minute.
+LOGIN_STARTS_PER_MINUTE = 20
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -65,6 +68,28 @@ SECURITY_HEADERS = {
 }
 
 
+class LoginStarts:
+    """How many logins each client address started in the current minute (a fixed window, in memory). Old windows
+    are dropped as new ones start, so the table stays small."""
+
+    def __init__(self, per_minute: int = LOGIN_STARTS_PER_MINUTE, clock: Any = time.monotonic) -> None:
+        self._per_minute = per_minute
+        self._clock = clock
+        self._windows: dict[str, tuple[float, int]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, address: str) -> bool:
+        now = self._clock()
+        with self._lock:
+            if len(self._windows) > 10_000:
+                self._windows = {a: w for a, w in self._windows.items() if now - w[0] < 60}
+            started, count = self._windows.get(address, (now, 0))
+            if now - started >= 60:
+                started, count = now, 0
+            self._windows[address] = (started, count + 1)
+            return count < self._per_minute
+
+
 class MediBot:
     """Everything one running app needs, shared by the routes."""
 
@@ -76,6 +101,7 @@ class MediBot:
         self.model = model
         self.sessions = SessionStore()
         self.pending = PendingLogins()
+        self.login_starts = LoginStarts()
         self.checkpointer = InMemorySaver()
         self._graph: Any = None
         self._graph_lock = asyncio.Lock()
@@ -120,13 +146,29 @@ def create_app(
         sent = request.headers.get("x-csrf-token", "")
         return secrets.compare_digest(sent.encode(), session.csrf.encode())
 
+    def elsewhere(request: Request) -> Response | None:
+        """The page was opened under another name for this server, such as http://127.0.0.1:3001 when the
+        redirect URI says http://localhost:3001. A cookie belongs to one host name, so a login started there would
+        come back to a browser with no session (and chat POSTs would fail the Origin check): go to the right name
+        first. The target is our own configured origin, never anything from the request."""
+        if f"{request.url.scheme}://{request.url.netloc}" == bot.origin:
+            return None
+        return RedirectResponse(bot.origin + request.url.path, status_code=303)
+
     async def home(request: Request) -> Response:
+        if (moved := elsewhere(request)) is not None:
+            return moved
         session = session_of(request)
         if session is None or not session.logged_in():
             return RedirectResponse("/login", status_code=303)
         return FileResponse(STATIC / "index.html", media_type="text/html")
 
     async def login(request: Request) -> Response:
+        if (moved := elsewhere(request)) is not None:
+            return moved
+        address = request.client.host if request.client else "unknown"
+        if not bot.login_starts.allow(address):
+            return error_page("Too many login attempts from here. Wait a minute and try again.", 429)
         session = session_of(request) or bot.sessions.create()
         verifier, challenge = make_pkce()
         state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
