@@ -70,6 +70,7 @@ the Windows hosts file goes stale when the network changes; this maps the name f
 
 ```powershell
 docker compose -f <repo>\tests\conformance\tls-proxy\compose.yml up -d      # HTTPS proxy on 9443
+# AgentPass on another port than 8090? Set $env:AGENTPASS_PORT (e.g. '8091') before the line above.
 cd C:\dev\conformance-suite; docker compose -f docker-compose-prebuilt.yml up -d
 C:\dev\agentpass-conformance\start-agentpass.ps1                            # own terminal; stop your normal :8090 first
 ```

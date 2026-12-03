@@ -1,0 +1,15 @@
+{
+  "alias": "agentpass",
+  "description": "AgentPass run 2 (OIDC Basic OP, discovery, static clients, client_secret_basic), after the Day 50 fixes",
+  "server": {
+    "discoveryUrl": "https://host.docker.internal:9443/.well-known/openid-configuration"
+  },
+  "client": {
+    "client_id": "conformance-client-1",
+    "client_secret": "<paste from console>"
+  },
+  "client2": {
+    "client_id": "conformance-client-2",
+    "client_secret": "<paste from console>"
+  }
+}

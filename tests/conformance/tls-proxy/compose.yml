@@ -3,6 +3,9 @@
 services:
   caddy:
     image: caddy:2.10-alpine
+    environment:
+      # Where AgentPass listens on the host (8090 unless that port is taken).
+      AGENTPASS_PORT: ${AGENTPASS_PORT:-8090}
     ports:
       - "9443:9443"
     volumes:
