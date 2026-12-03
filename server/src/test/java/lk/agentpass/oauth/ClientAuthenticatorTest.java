@@ -22,7 +22,8 @@ class ClientAuthenticatorTest {
     private static final String SECRET = "test-secret";
 
     private final ClientRepository clients = mock(ClientRepository.class);
-    private final ClientAuthenticator authenticator = new ClientAuthenticator(clients, mock(AgentAccess.class));
+    private final ClientAuthenticator authenticator = new ClientAuthenticator(new ClientCache(clients),
+            mock(AgentAccess.class));
 
     @BeforeEach
     void registerClients() {

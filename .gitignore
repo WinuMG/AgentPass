@@ -31,6 +31,7 @@ scripts/demo-env.ps1
 
 # Load test output
 tests/k6/*.json
+tests/k6/results/
 
 # Raw conformance exports: they contain client secrets, tokens and codes. Only results.md is committed.
 tests/conformance/*/raw/

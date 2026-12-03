@@ -127,6 +127,12 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- Small in-memory caches on the token path (oauth.ClientCache, Day 53); version managed by Spring Boot -->
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
+
         <!-- Tests: JUnit 5, AssertJ, Mockito come with the starter test modules -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

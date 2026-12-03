@@ -3,7 +3,6 @@ package lk.agentpass.oauth;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * "Does the app this token was issued to still exist, and is it the same app?" An admin may delete an app (and its
@@ -17,18 +16,17 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class ExistingClients {
 
-    private final ClientRepository clients;
+    private final ClientCache clients;
 
-    public ExistingClients(ClientRepository clients) {
+    public ExistingClients(ClientCache clients) {
         this.clients = clients;
     }
 
     /**
      * @param issuedAt the token's {@code iat} (whole seconds, so the app's creation time is cut to seconds too)
      */
-    @Transactional(readOnly = true)
     public boolean existedWhenIssued(String clientId, Instant issuedAt) {
-        return clients.findById(clientId)
+        return clients.find(clientId)
                 .map(client -> !client.getCreatedAt().truncatedTo(ChronoUnit.SECONDS).isAfter(issuedAt))
                 .orElse(false);
     }

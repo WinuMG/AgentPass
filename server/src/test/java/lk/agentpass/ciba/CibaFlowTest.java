@@ -32,6 +32,7 @@ import lk.agentpass.delegation.AgentFixture;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.ClientRepository;
 import lk.agentpass.oauth.ClientSecrets;
+import lk.agentpass.oauth.ClientCache;
 import lk.agentpass.oauth.GrantTypes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -80,6 +81,9 @@ class CibaFlowTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private ClientCache clientCache;
 
     private AgentFixture fixture;
     private User kasun;
@@ -183,6 +187,8 @@ class CibaFlowTest {
 
         jdbc.update("update clients set grant_types = array_remove(grant_types, ?) where id = ?", GrantTypes.CIBA,
                 medibot.agent().clientId());
+        // Changed behind JPA's back, so the app cache is told by hand (the admin console goes through JPA).
+        clientCache.evict(medibot.agent().clientId());
         ask(medibot, kasun.getEmail(), "payments:write", MESSAGE)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("unauthorized_client"));

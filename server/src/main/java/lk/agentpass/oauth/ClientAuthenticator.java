@@ -29,10 +29,10 @@ public class ClientAuthenticator {
     private static final byte[] DUMMY_HASH =
             ClientSecrets.hash(UUID.randomUUID().toString()).getBytes(StandardCharsets.US_ASCII);
 
-    private final ClientRepository clients;
+    private final ClientCache clients;
     private final AgentAccess agents;
 
-    public ClientAuthenticator(ClientRepository clients, AgentAccess agents) {
+    public ClientAuthenticator(ClientCache clients, AgentAccess agents) {
         this.clients = clients;
         this.agents = agents;
     }
@@ -69,7 +69,7 @@ public class ClientAuthenticator {
 
         Optional<Client> client = clientId == null || clientId.isBlank() || clientId.length() > MAX_CLIENT_ID_LENGTH
                 ? Optional.empty()
-                : clients.findById(clientId);
+                : clients.find(clientId);
 
         if (client.isPresent() && !client.get().isConfidential()) {
             // A public client cannot keep a secret, so one that sends a secret is misconfigured or not the client.

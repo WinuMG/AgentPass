@@ -22,6 +22,9 @@ import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.SignupService;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.totp.TotpService;
+import lk.agentpass.oauth.AccessTokenVerification.Rejected;
+import lk.agentpass.oauth.AccessTokenVerification.Verified;
+import lk.agentpass.oauth.AccessTokenVerifier;
 import lk.agentpass.oauth.ClientSecrets;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,6 +65,9 @@ class AdminApiTest {
 
     @Autowired
     private StringRedisTemplate redis;
+
+    @Autowired
+    private AccessTokenVerifier verifier;
 
     private User admin;
     private MockHttpSession adminSession;
@@ -284,6 +290,37 @@ class AdminApiTest {
         assertThat(newSecret).isNotEqualTo(oldSecret);
         machineToken(id, oldSecret).andExpect(status().isUnauthorized());
         machineToken(id, newSecret).andExpect(status().isOk());
+    }
+
+    @Test
+    void anAppInUseSeesEveryAdminChangeAtOnce() throws Exception {
+        // Day 53: apps are cached in memory (oauth.ClientCache). Each step uses the app first, so the cache holds
+        // it, then changes it through the console: the change must count at once, never 30 seconds later.
+        String id = "cached-" + UUID.randomUUID().toString().substring(0, 8);
+        String oldSecret = JsonPath.read(createClient(id, "confidential", List.of(), List.of("doctors:read"),
+                List.of("client_credentials")).andReturn().getResponse().getContentAsString(), "$.clientSecret");
+        machineToken(id, oldSecret).andExpect(status().isOk());
+
+        String newSecret = JsonPath.read(mvc.perform(post("/admin/api/clients/" + id + "/secret")
+                        .session(adminSession).with(csrf()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.clientSecret");
+        machineToken(id, oldSecret).andExpect(status().isUnauthorized());
+        String token = JsonPath.read(machineToken(id, newSecret).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.access_token");
+        assertThat(verifier.verify(token)).isInstanceOf(Verified.class);
+
+        mvc.perform(put("/admin/api/clients/" + id).session(adminSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(clientJson(null, "Test app", null, List.of("https://app.example.com/callback"),
+                                List.of("doctors:read"), List.of("authorization_code"))))
+                .andExpect(status().isOk());
+        machineToken(id, newSecret).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("unauthorized_client"));
+
+        mvc.perform(delete("/admin/api/clients/" + id).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        machineToken(id, newSecret).andExpect(status().isUnauthorized());
+        assertThat(verifier.verify(token)).as("a deleted app's token stops at once").isInstanceOf(Rejected.class);
     }
 
     @Test

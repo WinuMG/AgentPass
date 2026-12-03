@@ -1,25 +1,25 @@
-// Load test for the token endpoint (Section 11.2). Run: k6 run tests/k6/token.js
-// Requires a confidential client "bench" / "bench-secret" allowed the scope doctors:read.
+// Load test for the token endpoint (Section 11.2, Day 53): client credentials, the cheapest full token request
+// (client check, signing, audit row).
+//
+//   k6 run -e BASE_URL=http://localhost:8091 tests/k6/token.js        (run from the repository root)
+//
+// Needs the dev profile's machine client "bench" / "bench-secret" (allowed doctors:read). See lib.js for RATE and
+// DURATION, and tests/k6/RESULTS.md for measured numbers.
 import http from 'k6/http';
 import { check } from 'k6';
+import encoding from 'k6/encoding';
+import { BASE_URL, loadOptions, report } from './lib.js';
 
-const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
+export const options = loadOptions();
 
-export const options = {
-  vus: 50,
-  duration: '1m',
-  thresholds: {
-    http_req_failed: ['rate<0.01'],
-    http_req_duration: ['p(99)<20'], // NFR target: p99 under 20 ms
-  },
-};
+const BASIC = `Basic ${encoding.b64encode('bench:bench-secret')}`;
 
 export default function () {
-  const res = http.post(`${BASE_URL}/token`, {
-    grant_type: 'client_credentials',
-    client_id: 'bench',
-    client_secret: 'bench-secret',
-    scope: 'doctors:read',
-  });
+  const res = http.post(`${BASE_URL}/token`, { grant_type: 'client_credentials', scope: 'doctors:read' },
+    { headers: { Authorization: BASIC }, tags: { name: 'POST /token' } });
   check(res, { 'status is 200': (r) => r.status === 200 });
+}
+
+export function handleSummary(data) {
+  return report('token', data);
 }

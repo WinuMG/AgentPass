@@ -2,6 +2,7 @@ package lk.agentpass.oauth;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
@@ -19,6 +20,7 @@ import org.hibernate.type.SqlTypes;
  */
 @Entity
 @Table(name = "clients")
+@EntityListeners(ClientCacheEvictor.class)
 public class Client {
 
     public static final String TYPE_PUBLIC = "public";

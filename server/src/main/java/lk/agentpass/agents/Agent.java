@@ -3,6 +3,7 @@ package lk.agentpass.agents;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -20,6 +21,7 @@ import org.hibernate.type.SqlTypes;
  */
 @Entity
 @Table(name = "agents")
+@EntityListeners(AgentCacheEvictor.class)
 public class Agent {
 
     @Id
