@@ -12,7 +12,7 @@ AgentPass for authorization.
 
 ## Progress
 
-Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 46 (23 Dec)**:
+Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 50 (27 Dec)**:
 
 - **Weeks 1–3:** sign-up and login (passwords, passkeys, TOTP), the authorization code flow with PKCE, ES256 tokens,
   `/jwks.json`, ID tokens and `/userinfo`, refresh token rotation, client credentials, `/revoke`, `/introspect`,
@@ -26,6 +26,8 @@ Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 46 (23 Dec)**:
 - **Week 7 so far:** the MediBot agent ([`medibot/agent`](medibot/agent)): a chat web app where the user logs in
   through AgentPass; Claude (LangGraph) calls the tools, each with a small delegated token for exactly its scope;
   paying waits for the user's approval on their phone (CIBA).
+- **Day 50, OpenID fixes:** `prompt` (`login`, `none`, `consent`), `max_age`, `POST /authorize`, `request` /
+  `request_uri` refused as unsupported, a missing `response_type` is `invalid_request`, and discovery lists all of it.
 
 - **Review of Days 1–43 (2 Dec):** AgentPass trusts `X-Forwarded-For` only from `AGENTPASS_TRUSTED_PROXIES`; a
   login code used twice revokes what it issued; ending a refresh token family stops its access tokens at once; a
@@ -34,7 +36,8 @@ Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 46 (23 Dec)**:
   does not match AgentPass, and `INTROSPECT_TOOLS` lets chosen tools see a revoked consent at once.
 
 **Next:** the rest of Week 7 (the full demo), then load tests, deployment and the handover. Still open:
-Client ID Metadata Documents, recovery codes, and sharing browser sessions between server copies (Day 60).
+Client ID Metadata Documents, recovery codes, `id_token_hint`, and sharing browser sessions between server copies
+(Day 60).
 
 ## Repository layout
 
@@ -210,6 +213,23 @@ tokens are revoked, and `/userinfo` and `/introspect` treat its access tokens as
   without PKCE must ask for `openid` and send a `nonce` (OAuth 2.1, Section 7.5.1). A `code_challenge` that is sent is
   always checked, and a `code_verifier` for a code issued without one is refused (a downgrade). Turn it off only for
   clients that cannot send PKCE, such as the OpenID conformance suite; public apps can never turn it off.
+
+### Login options for apps (OpenID Connect)
+
+`/authorize` takes the request as a link (`GET`) or as a form post (`POST`, OIDC Core 3.1.2.1). An app can also ask:
+
+| Parameter | What happens |
+|---|---|
+| `prompt=login` | The user logs in again even if already logged in. The login they then make counts once; the next `prompt=login` asks again. |
+| `max_age=N` | A login older than N seconds must be done again. `auth_time` in the ID token says when the user logged in. |
+| `prompt=none` | No page is ever shown: a logged-out user gives `login_required`, a missing consent gives `consent_required`, sent back to the app with its `state`. |
+| `prompt=consent` | The consent page is shown even if the user allowed the app before. |
+| `prompt=select_account` | Accepted; a session holds one account, so there is nothing to choose. |
+
+`none` with any other `prompt` value, an unknown value or a `max_age` that is not a whole number is
+`invalid_request`. Request objects (`request`, `request_uri`) are not supported and are refused with
+`request_not_supported` / `request_uri_not_supported` rather than ignored; discovery says so
+(`request_parameter_supported: false`, `request_uri_parameter_supported: false`).
 
 ### AI agents
 

@@ -18,6 +18,14 @@ public final class SessionKeys {
     /** The {@code /authorize?...} path to return to after login ({@link String}); set only by the server. */
     public static final String CONTINUE = "agentpass.continue";
 
+    /**
+     * When {@code /authorize} last sent the user to log in ({@link java.time.Instant}). An app that asks for a new
+     * login ({@code prompt=login}, or a {@code max_age} older than the login) is satisfied by a login made after
+     * this; without it the request would send the user back to the login page forever. Used up by the next
+     * {@code /authorize} that finds a logged-in user.
+     */
+    public static final String LOGIN_REQUESTED_AT = "agentpass.loginRequestedAt";
+
     /** The checked {@code /authorize} request waiting for the user's consent. */
     public static final String PENDING_AUTHORIZATION = "agentpass.pendingAuthorization";
 

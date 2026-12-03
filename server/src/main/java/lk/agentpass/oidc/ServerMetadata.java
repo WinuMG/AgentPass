@@ -62,6 +62,12 @@ public class ServerMetadata {
         // RFC 9207: every answer from /authorize carries iss, so an app can tell which server answered.
         metadata.put("authorization_response_iss_parameter_supported", true);
         metadata.put("claims_supported", CLAIMS_SUPPORTED);
+        // OIDC: prompt and max_age are read at /authorize. Request objects and the claims parameter are not: these
+        // say so, because Discovery reads a missing request_uri_parameter_supported as true.
+        metadata.put("prompt_values_supported", List.of("none", "login", "consent", "select_account"));
+        metadata.put("request_parameter_supported", false);
+        metadata.put("request_uri_parameter_supported", false);
+        metadata.put("claims_parameter_supported", false);
         // OpenID CIBA, poll mode only: the agent polls /token; the user approves on the /approve page.
         metadata.put("backchannel_authentication_endpoint", issuer + "/bc-authorize");
         metadata.put("backchannel_token_delivery_modes_supported", List.of("poll"));

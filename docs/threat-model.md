@@ -83,6 +83,11 @@
   `test_the_ai_cannot_call_pay_directly`, `test_an_order_not_placed_in_this_chat_is_not_paid`)
 - [x] Two chats running at once never see each other's session or tokens
   (`test_medibot.py::test_two_chats_at_once_each_see_their_own_session_inside_tools`)
+- [x] `prompt=login` and `max_age` force a new login, but only once per request (no login loop); `prompt=none` never
+  shows a page; a request object is refused, not silently ignored (`AuthorizePromptTest`,
+  `AuthorizeRequestValidatorTest`)
+- [x] `POST /authorize` needs no CSRF token by design: it can do exactly what a link with the same parameters does,
+  and a posted request comes back after login unchanged (`AuthorizePromptTest`)
 
 Known gap: anyone can register an app (rate limited per IP). Its name is unchecked, so the consent page warns
 that it registered itself and shows where the user will be sent back. Old unused self-registered apps are not yet

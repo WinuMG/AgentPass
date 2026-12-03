@@ -37,7 +37,15 @@ public class AuthorizeRequestValidator {
     static final int MAX_STATE_OR_NONCE_LENGTH = 512;
 
     private static final List<String> SINGLE_VALUE_PARAMETERS = List.of(
-            "response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce", "resource");
+            "response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce", "resource",
+            "prompt", "max_age");
+
+    /** OIDC Core 3.1.2.1. {@code select_account} is accepted: a session has one account, so there is no choice. */
+    private static final Set<String> PROMPT_VALUES = Set.of(AuthorizationRequest.PROMPT_NONE,
+            AuthorizationRequest.PROMPT_LOGIN, AuthorizationRequest.PROMPT_CONSENT,
+            AuthorizationRequest.PROMPT_SELECT_ACCOUNT);
+
+    private static final Pattern WHOLE_NUMBER = Pattern.compile("[0-9]{1,10}");
 
     private final ClientRepository clients;
     private final AgentAccess agents;
@@ -84,7 +92,21 @@ public class AuthorizeRequestValidator {
             return new RedirectError(uri, "invalid_request", "nonce is too long", state);
         }
 
+        // OIDC Core 6: a request object (by value or by reference) is not supported, and its contents must not be
+        // silently ignored either: the app would believe its signed parameters were used.
+        if (params.containsKey("request")) {
+            return new RedirectError(uri, "request_not_supported",
+                    "Request objects are not supported: send the parameters themselves", state);
+        }
+        if (params.containsKey("request_uri")) {
+            return new RedirectError(uri, "request_uri_not_supported",
+                    "request_uri is not supported: send the parameters themselves", state);
+        }
+
         // c) only the authorization code flow exists in OAuth 2.1
+        if (!params.containsKey("response_type")) {
+            return new RedirectError(uri, "invalid_request", "response_type is missing", state);
+        }
         if (!"code".equals(params.getFirst("response_type"))) {
             return new RedirectError(uri, "unsupported_response_type", "response_type must be code", state);
         }
@@ -155,8 +177,33 @@ public class AuthorizeRequestValidator {
                     "Without PKCE, the openid scope and a nonce are required", state);
         }
 
-        return new Valid(new AuthorizationRequest(
-                client.get().getId(), uri, List.copyOf(scopes), state, codeChallenge, nonce, resource));
+        // g) OIDC: how fresh the login must be, and which pages the app wants shown or not
+        Set<String> prompt = parsePrompt(params.getFirst("prompt"));
+        if (prompt == null) {
+            return new RedirectError(uri, "invalid_request",
+                    "prompt must be none, or any of login, consent and select_account", state);
+        }
+        String maxAgeText = params.getFirst("max_age");
+        Long maxAge = null;
+        if (maxAgeText != null) {
+            if (!WHOLE_NUMBER.matcher(maxAgeText).matches()) {
+                return new RedirectError(uri, "invalid_request", "max_age must be a whole number of seconds", state);
+            }
+            maxAge = Long.parseLong(maxAgeText);
+        }
+
+        return new Valid(new AuthorizationRequest(client.get().getId(), uri, List.copyOf(scopes), state,
+                codeChallenge, nonce, resource, prompt, maxAge));
+    }
+
+    /** The prompt values, or {@code null} when one is unknown or {@code none} comes with another value. */
+    private static Set<String> parsePrompt(String prompt) {
+        Set<String> values = parseScopes(prompt);
+        if (!PROMPT_VALUES.containsAll(values)
+                || values.contains(AuthorizationRequest.PROMPT_NONE) && values.size() > 1) {
+            return null;
+        }
+        return values;
     }
 
     /** The value of a parameter given exactly once; a missing or repeated parameter gives empty. */

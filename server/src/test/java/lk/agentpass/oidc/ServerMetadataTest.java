@@ -46,6 +46,12 @@ class ServerMetadataTest {
         assertThat(document.get("backchannel_user_code_parameter_supported")).isEqualTo(false);
         assertThat(document.get("authorization_details_types_supported")).isEqualTo(List.of("payment"));
         assertThat(document.get("registration_endpoint")).isEqualTo("https://id.example.com/register");
+        assertThat(document.get("prompt_values_supported"))
+                .isEqualTo(List.of("none", "login", "consent", "select_account"));
+        // Discovery reads a missing request_uri_parameter_supported as true: each is said out loud.
+        assertThat(document.get("request_parameter_supported")).isEqualTo(false);
+        assertThat(document.get("request_uri_parameter_supported")).isEqualTo(false);
+        assertThat(document.get("claims_parameter_supported")).isEqualTo(false);
         assertThat(document).doesNotContainKeys("end_session_endpoint", "client_id_metadata_document_supported");
     }
 

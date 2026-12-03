@@ -57,10 +57,12 @@ public class SecurityConfig {
                 // the X-XSRF-TOKEN header on every POST. A page on another site can neither read the cookie nor
                 // set the header.
                 // The OAuth endpoints below use client credentials or a bearer token, never our cookies, so CSRF
-                // does not apply there, and only there.
+                // does not apply there, and only there. /authorize is the exception that uses the session: an app on
+                // another site posting to it (OIDC Core 3.1.2.1) can do exactly what a link with the same
+                // parameters does, and nothing more.
                 .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository)
-                        .ignoringRequestMatchers("/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize",
-                                "/register", "/audit/events"))
+                        .ignoringRequestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect",
+                                "/bc-authorize", "/register", "/audit/events"))
                 .cors(cors -> cors.configurationSource(publicEndpointsCors()))
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(

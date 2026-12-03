@@ -161,13 +161,12 @@ class AuthorizeRequestValidatorTest {
     }
 
     @Test
-    void missingResponseTypeIsRedirectedBack() {
+    void missingResponseTypeIsAnInvalidRequest() {
+        // A required parameter is missing (RFC 6749, Section 4.1.2.1): not an unsupported value.
         MultiValueMap<String, String> params = validParams();
         params.remove("response_type");
 
-        assertThat(validator.validate(params))
-                .isInstanceOfSatisfying(RedirectError.class,
-                        error -> assertThat(error.error()).isEqualTo("unsupported_response_type"));
+        assertInvalidRequest(params);
     }
 
     @Test
@@ -381,6 +380,101 @@ class AuthorizeRequestValidatorTest {
             assertThat(error.error()).isEqualTo("invalid_request");
             assertThat(error.state()).isNull();
         });
+    }
+
+    // g) OpenID Connect request parameters (Day 50)
+
+    @Test
+    void noPromptAndNoMaxAgeByDefault() {
+        assertThat(validator.validate(validParams())).isInstanceOfSatisfying(Valid.class, valid -> {
+            assertThat(valid.request().prompt()).isEmpty();
+            assertThat(valid.request().maxAge()).isNull();
+        });
+    }
+
+    @Test
+    void promptValuesAreRead() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("prompt", "login  consent");
+
+        assertThat(validator.validate(params)).isInstanceOfSatisfying(Valid.class,
+                valid -> assertThat(valid.request().prompt()).containsExactlyInAnyOrder("login", "consent"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"none", "login", "consent", "select_account"})
+    void eachPromptValueIsAccepted(String prompt) {
+        MultiValueMap<String, String> params = validParams();
+        params.set("prompt", prompt);
+
+        assertThat(validator.validate(params)).isInstanceOfSatisfying(Valid.class,
+                valid -> assertThat(valid.request().prompt()).containsExactly(prompt));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"none login", "none consent", "fresh", "LOGIN"})
+    void anUnknownPromptOrNoneWithAnotherValueIsInvalid(String prompt) {
+        // OIDC Core 3.1.2.1: "none" must not be combined with any other value.
+        MultiValueMap<String, String> params = validParams();
+        params.set("prompt", prompt);
+
+        assertInvalidRequest(params);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"prompt", "max_age"})
+    void repeatedOidcParameterIsInvalid(String name) {
+        MultiValueMap<String, String> params = validParams();
+        params.add(name, "login");
+        params.add(name, "60");
+
+        assertInvalidRequest(params);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "1", "3600"})
+    void maxAgeIsRead(String maxAge) {
+        MultiValueMap<String, String> params = validParams();
+        params.set("max_age", maxAge);
+
+        assertThat(validator.validate(params)).isInstanceOfSatisfying(Valid.class,
+                valid -> assertThat(valid.request().maxAge()).isEqualTo(Long.parseLong(maxAge)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-1", "abc", "", "1.5", "99999999999999999999"})
+    void aMaxAgeThatIsNotANonNegativeWholeNumberIsInvalid(String maxAge) {
+        MultiValueMap<String, String> params = validParams();
+        params.set("max_age", maxAge);
+
+        assertInvalidRequest(params);
+    }
+
+    @Test
+    void aRequestObjectIsNotSupported() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("request", "eyJhbGciOiJub25lIn0.e30.");
+
+        assertThat(validator.validate(params)).isEqualTo(new RedirectError(CALLBACK, "request_not_supported",
+                "Request objects are not supported: send the parameters themselves", "xyz"));
+    }
+
+    @Test
+    void aRequestUriIsNotSupported() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("request_uri", "https://app.example/request.jwt");
+
+        assertThat(validator.validate(params)).isEqualTo(new RedirectError(CALLBACK, "request_uri_not_supported",
+                "request_uri is not supported: send the parameters themselves", "xyz"));
+    }
+
+    @Test
+    void aRequestObjectFromAnUntrustedReturnAddressStillShowsTheErrorPage() {
+        MultiValueMap<String, String> params = validParams();
+        params.set("request", "x");
+        params.set("redirect_uri", "https://evil.example/steal");
+
+        assertThat(validator.validate(params)).isEqualTo(new ShowError(Reason.INVALID_REDIRECT_URI));
     }
 
     private void assertInvalidRequest(MultiValueMap<String, String> params) {

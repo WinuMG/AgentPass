@@ -125,3 +125,11 @@
 - Done in the Days 41–43 check: the MediBot agent sends `authorization_details` on `/bc-authorize`, and the tool
   server's `pay` refuses any other order, amount, payee or currency, checked before the one-time approval is spent.
   An approval for one order can no longer pay another, not even one with the same amount.
+
+## Day 50 (27 Dec 2026): OpenID Connect `prompt` and `max_age`
+
+- Learned: `prompt=login` and `max_age` loop for ever if done naively. After the new login the browser comes back
+  with the same request, which asks for a new login again. The fix is to remember when the server asked
+  (`LOGIN_REQUESTED_AT`) and accept a login made after that, once.
+- Learned: a query string written with `+` for spaces is read differently by different readers, so `%20` is used.
+  The test for `POST /authorize` caught it.
