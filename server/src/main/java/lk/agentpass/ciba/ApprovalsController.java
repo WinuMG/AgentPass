@@ -16,7 +16,6 @@ import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.User;
 import lk.agentpass.ciba.CibaRequest.Status;
-import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.oauth.ScopeDescriptions;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.http.CacheControl;
@@ -51,17 +50,17 @@ public class ApprovalsController {
     private final AccountStatus accounts;
     private final CibaRequests requests;
     private final AgentAccess agents;
-    private final AgentConsentService consents;
     private final AuditService audit;
     private final Clock clock;
     private final ApprovalConfirmation confirmation;
+    private final ApprovalValidity validity;
 
     public ApprovalsController(AccountStatus accounts, CibaRequests requests, AgentAccess agents,
-            AgentConsentService consents, AuditService audit, Clock clock, ApprovalConfirmation confirmation) {
+            AuditService audit, Clock clock, ApprovalConfirmation confirmation, ApprovalValidity validity) {
+        this.validity = validity;
         this.accounts = accounts;
         this.requests = requests;
         this.agents = agents;
-        this.consents = consents;
         this.audit = audit;
         this.clock = clock;
         this.confirmation = confirmation;
@@ -153,11 +152,7 @@ public class ApprovalsController {
 
     /** The agent may still act and the very consent the request stood on is still in force. */
     private boolean stillValid(CibaRequest ticket) {
-        boolean agentOk = agents.agentOf(ticket.clientId())
-                .filter(agent -> agent.getId().equals(ticket.agentId()) && agents.mayAct(agent)).isPresent();
-        boolean consentOk = consents.active(ticket.userId(), ticket.agentId())
-                .filter(consent -> consent.getId().equals(ticket.consentId())).isPresent();
-        return agentOk && consentOk;
+        return validity.stillValid(ticket);
     }
 
     private Optional<CibaRequest> mine(String id, UUID userId) {

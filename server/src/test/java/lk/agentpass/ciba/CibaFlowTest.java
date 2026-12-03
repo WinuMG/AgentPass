@@ -338,6 +338,14 @@ class CibaFlowTest {
 
         mvc.perform(get("/api/approvals").session(nimal)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
+        // The Account page's overview counts the same requests the Approvals page lists.
+        mvc.perform(get("/api/account").session(kasunSession))
+                .andExpect(jsonPath("$.approvalsWaiting").value(1))
+                .andExpect(jsonPath("$.connectedAgents").value(1))
+                .andExpect(jsonPath("$.admin").value(false))
+                .andExpect(jsonPath("$.consoleUrl").doesNotExist());
+        mvc.perform(get("/api/account").session(nimal)).andExpect(jsonPath("$.approvalsWaiting").value(0))
+                .andExpect(jsonPath("$.connectedAgents").value(0));
         mvc.perform(get("/api/approvals/" + id).session(nimal)).andExpect(status().isNotFound());
         decide(nimal, id, "deny").andExpect(status().isNotFound());
         mvc.perform(get("/api/approvals")).andExpect(status().isUnauthorized());

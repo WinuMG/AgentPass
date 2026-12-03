@@ -403,7 +403,8 @@ input:-webkit-autofill {
 
 /* ---------- Buttons ---------- */
 
-button {
+button,
+a.button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -427,7 +428,8 @@ button {
     transform 100ms ease;
 }
 
-button:hover:not(:disabled) {
+button:hover:not(:disabled),
+a.button:hover {
   background: var(--brand-hover);
 }
 
@@ -436,7 +438,8 @@ button:active:not(:disabled) {
   transform: translateY(1px);
 }
 
-button:focus-visible {
+button:focus-visible,
+a.button:focus-visible {
   outline: none;
   box-shadow: 0 0 0 4px var(--ring);
 }
@@ -617,6 +620,20 @@ button.link:hover:not(:disabled) {
   align-items: center;
   gap: 8px;
   margin-top: 8px;
+  cursor: pointer;
+}
+
+/* The text-box look above (full width, 46px tall, padding) is for text inputs only: radios and checkboxes keep
+   their normal small size, with the label beside them. */
+input[type='radio'],
+input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--brand);
   cursor: pointer;
 }
 
@@ -953,4 +970,55 @@ button.danger {
 
 .unverified p {
   margin: 0;
+}
+
+/* Account page overview: three numbers that each open their page. */
+.overview-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-cards a {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.overview-cards a:hover {
+  border-color: var(--brand);
+}
+
+.overview-cards strong {
+  font-size: 1.5rem;
+}
+
+.overview-cards span {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.overview-cards .attention a {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+@media (max-width: 420px) {
+  .overview-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+a.button {
+  margin-top: 4px;
+  text-decoration: none;
 }

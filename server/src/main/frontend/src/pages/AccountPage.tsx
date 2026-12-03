@@ -124,6 +124,8 @@ export default function AccountPage() {
             {state.account.loginMethod === 'passkey' && ' with a passkey'}
           </p>
 
+          <Overview account={state.account} passkeys={passkeys.length} />
+
           <TwoStepSection
             enabled={state.account.totpEnabled}
             justTurnedOn={params.get('totp') === 'on'}
@@ -146,7 +148,7 @@ export default function AccountPage() {
             </p>
           </section>
 
-          <h2>Passkeys</h2>
+          <h2 id="passkeys">Passkeys</h2>
           {notice !== undefined && (
             <Alert tone={notice.tone}>
               {notice.text}
@@ -202,6 +204,44 @@ export default function AccountPage() {
         {loggingOut ? 'Logging out…' : 'Log out'}
       </button>
     </AuthLayout>
+  )
+}
+
+/** The page's home view: the user's agents, what waits for them, and how safe their sign-in is, one click away. */
+function Overview({ account, passkeys }: { account: Account; passkeys: number }) {
+  const agents = account.connectedAgents ?? 0
+  const waiting = account.approvalsWaiting ?? 0
+  return (
+    <section aria-labelledby="overview-heading" className="overview">
+      <h2 id="overview-heading">Overview</h2>
+      <ul className="overview-cards">
+        <li>
+          <Link to={ROUTES.connectedAgents}>
+            <strong>{agents}</strong>
+            <span>{agents === 0 ? 'No agents yet' : agents === 1 ? 'Connected agent' : 'Connected agents'}</span>
+          </Link>
+        </li>
+        <li className={waiting > 0 ? 'attention' : undefined}>
+          <Link to={ROUTES.approve}>
+            <strong>{waiting}</strong>
+            <span>{waiting === 1 ? 'Approval waiting' : 'Approvals waiting'}</span>
+          </Link>
+        </li>
+        <li>
+          <a href="#passkeys">
+            <strong>{passkeys}</strong>
+            <span>
+              {passkeys === 1 ? 'Passkey' : 'Passkeys'} · 2-step {account.totpEnabled ? 'on' : 'off'}
+            </span>
+          </a>
+        </li>
+      </ul>
+      {account.admin && account.consoleUrl !== null && (
+        <a className="button" href={account.consoleUrl}>
+          Open the admin console
+        </a>
+      )}
+    </section>
   )
 }
 
