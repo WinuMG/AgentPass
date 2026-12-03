@@ -281,10 +281,17 @@
                                         </limit>
                                     </limits>
                                 </rule>
-                                <!-- The agent rules (Token Exchange, CIBA) are where a gap costs the most. -->
+                                <!-- The security core: each of these packages on its own (Day 57). They were all at 91-97%
+                                     when this was set, so a change that drops a package's tests fails the build. -->
                                 <rule>
                                     <element>PACKAGE</element>
                                     <includes>
+                                        <include>lk.agentpass.oauth</include>
+                                        <include>lk.agentpass.oidc</include>
+                                        <include>lk.agentpass.keys</include>
+                                        <include>lk.agentpass.authn</include>
+                                        <include>lk.agentpass.authn.passkey</include>
+                                        <include>lk.agentpass.authn.totp</include>
                                         <include>lk.agentpass.delegation</include>
                                         <include>lk.agentpass.ciba</include>
                                     </includes>
@@ -292,7 +299,7 @@
                                         <limit>
                                             <counter>LINE</counter>
                                             <value>COVEREDRATIO</value>
-                                            <minimum>0.70</minimum>
+                                            <minimum>0.85</minimum>
                                         </limit>
                                     </limits>
                                 </rule>

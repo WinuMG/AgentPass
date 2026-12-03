@@ -16,8 +16,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -25,7 +25,11 @@ jobs:
       # Checkstyle, unit + Testcontainers integration tests, JaCoCo, SpotBugs.
       # The React pages are checked by the "pages" job, so the Node build is skipped here.
       - run: ./mvnw -B -ntp verify -Dskip.installnodenpm -Dskip.npm
-      - uses: actions/upload-artifact@v4
+      # Line coverage per package on the run's summary page (the README badge is updated from it).
+      - name: Coverage summary
+        if: always() && hashFiles('server/target/site/jacoco/jacoco.csv') != ''
+        run: python3 ../.github/scripts/coverage_summary.py target/site/jacoco/jacoco.csv >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: jacoco-report
@@ -38,8 +42,8 @@ jobs:
       run:
         working-directory: server/src/main/frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -56,14 +60,15 @@ jobs:
       run:
         working-directory: console
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: console/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       - run: npm run build
 
   demo-client:
@@ -73,8 +78,8 @@ jobs:
       run:
         working-directory: tests/demo-client
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no major tag: pinned)
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -90,8 +95,8 @@ jobs:
       run:
         working-directory: medibot/${{ matrix.project }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no major tag: pinned)
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -102,9 +107,11 @@ jobs:
     name: Demo set-up and e2e test (Python, lint)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no major tag: pinned)
       - run: uv sync --locked
-      - run: uv run ruff check scripts tests/e2e
-      - run: uv run ruff format --check scripts tests/e2e
+      - run: uv run ruff check scripts tests/e2e tests/security
+      - run: uv run ruff format --check scripts tests/e2e tests/security
+      # The threat model may only name tests that exist (Day 55).
+      - run: uv run python tests/security/check_threat_model.py
       - run: uv run pytest --collect-only -q tests/e2e

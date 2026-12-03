@@ -33,7 +33,8 @@ PATTERNS: dict[str, re.Pattern[str]] = {
     "bearer credential": re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}"),
     "basic credential": re.compile(r"\bBasic\s+[A-Za-z0-9+/]{16,}={0,2}"),
     "secret form field": re.compile(
-        r"\b(client_secret|code_verifier|refresh_token|subject_token|actor_token|auth_req_id)=[^&\s\"']{8,}"),
+        r"\b(client_secret|code_verifier|refresh_token|subject_token|actor_token|auth_req_id)=[^&\s\"']{8,}"
+    ),
     "TOTP set-up link": re.compile(r"otpauth://\S+"),
 }
 
