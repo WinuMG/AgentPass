@@ -14,6 +14,8 @@ import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.consents.Consent;
 import lk.agentpass.consents.ConsentDuration;
 import lk.agentpass.web.ApiProblems;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -41,6 +43,8 @@ import org.springframework.web.util.WebUtils;
  */
 @RestController
 public class ConsentController {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ConsentController.class);
 
     static final String NO_PENDING_REQUEST = "This sign-in request has ended. Go back to the app and start again.";
     static final String CONSENT_CHANGED =
@@ -116,7 +120,7 @@ public class ConsentController {
             return ApiProblems.problem(HttpStatus.BAD_REQUEST, "invalid_decision", "Choose Allow or Deny");
         }
 
-        AuthorizationRequest authorization;
+        PendingAuthorization taken;
         Optional<Agent> agent;
         Optional<ConsentDuration> duration;
         // Take the pending request out under the session lock: two clicks can never use it twice.
@@ -135,10 +139,25 @@ public class ConsentController {
                         "Choose how long: " + String.join(", ", ConsentDuration.choices()));
             }
             session.removeAttribute(SessionKeys.PENDING_AUTHORIZATION);
-            authorization = pending.request();
+            taken = pending;
         }
 
-        SignedInUser signedIn = user.get();
+        // If saving the answer fails (an error, not a refusal), the request goes back into the session: the user can
+        // simply click again instead of being told the sign-in has ended.
+        boolean answered = false;
+        try {
+            ResponseEntity<?> answer = answer(user.get(), allow, agent, duration, taken.request(), request);
+            answered = true;
+            return answer;
+        } finally {
+            if (!answered) {
+                putBack(session, taken);
+            }
+        }
+    }
+
+    private ResponseEntity<?> answer(SignedInUser signedIn, boolean allow, Optional<Agent> agent,
+            Optional<ConsentDuration> duration, AuthorizationRequest authorization, HttpServletRequest request) {
         if (!allow) {
             agent.ifPresent(found -> agentConsents.denied(signedIn.userId(), found, authorization.scopes(),
                     request.getRemoteAddr()));
@@ -151,6 +170,22 @@ public class ConsentController {
         consents.grant(signedIn.userId(), authorization.clientId(), authorization.scopes());
         String code = codes.issue(AuthorizationCode.of(authorization, signedIn.userId(), signedIn.authTime()));
         return ResponseEntity.ok(new ConsentResult(redirects.code(authorization, code)));
+    }
+
+    /** Puts a request back after a failed answer, unless the user has started another sign-in meanwhile. */
+    private static void putBack(HttpSession session, PendingAuthorization pending) {
+        LOG.warn("Saving the answer to sign-in request {} failed; it was kept so the user can try again",
+                pending.id());
+        try {
+            synchronized (WebUtils.getSessionMutex(session)) {
+                if (session.getAttribute(SessionKeys.PENDING_AUTHORIZATION) == null) {
+                    session.setAttribute(SessionKeys.PENDING_AUTHORIZATION, pending);
+                }
+            }
+        } catch (IllegalStateException e) {
+            // The session ended meanwhile (logout): there is nothing to put it back into.
+            LOG.debug("Session ended before sign-in request {} could be kept", pending.id());
+        }
     }
 
     /**

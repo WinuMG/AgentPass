@@ -251,6 +251,32 @@ class AgentConsentFlowTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void theOwnerAllowsHisOwnAgentAgainAfterHisConsentExpired() throws Exception {
+        // The demo data of 2026-12-04, where Allow failed: Kasun owns MediBot, logged in with a passkey, and his
+        // 1-hour consent from earlier has expired (still unrevoked). MediBot's real login scopes; 7 days chosen.
+        medibot = agentService.register(owner, new Registration("MediBot", kasun.getId().toString(),
+                List.of("openid", "email", "doctors:read", "appointments:book", "medicine:order", "records:read",
+                        "payments:write"),
+                List.of("payments:write"), List.of(CALLBACK), Instant.now().plus(Duration.ofDays(30)).toString(),
+                List.of("https://mcp.medibot.local")), "127.0.0.1");
+        session.setAttribute(SessionKeys.LOGIN_METHOD, "passkey");
+        String scope = "openid email doctors:read appointments:book medicine:order records:read";
+        authorize(scope, challenge(verifier()));
+        allow("1h");
+        jdbc.update("update consents set created_at = now() - interval '11 hours',"
+                + " expires_at = now() - interval '10 hours' where agent_id = ?", medibot.agent().id());
+
+        String verifier = verifier();
+        assertThat(authorize(scope, challenge(verifier)).getPath()).isEqualTo("/consent");
+        String code = allow("7d");
+
+        assertThat(exchange(code, verifier).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString()).contains("access_token");
+        assertThat(jdbc.queryForObject("select count(*) from consents where agent_id = ? and revoked_at is null",
+                Integer.class, medibot.agent().id())).isEqualTo(1);
+    }
+
     // Helpers
 
     private Registered register(Duration lifetime) {

@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { goToServerPage } from '../navigation.ts'
+import { COULD_NOT_SAVE } from './ConsentPage.tsx'
 import { giveCsrfCookie, jsonResponse, mockFetch, renderApp } from '../test/helpers.tsx'
 
 vi.mock('../navigation.ts', () => ({ goToServerPage: vi.fn() }))
@@ -136,6 +137,43 @@ describe('ConsentPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Another sign-in was started')
     expect(screen.getByRole('button', { name: 'Allow' })).toBeEnabled()
     expect(goToServerPage).not.toHaveBeenCalled()
+  })
+
+  it('says the answer was not saved after a server error, and Allow can simply be clicked again', async () => {
+    giveCsrfCookie()
+    mockFetch(
+      jsonResponse(200, AGENT_CONSENT),
+      jsonResponse(500, { status: 500, title: 'Internal Server Error' }),
+      jsonResponse(200, { redirect: 'http://localhost:3000/callback?code=abc&state=xyz' }),
+    )
+    const { user } = renderApp('/consent')
+
+    await user.click(await screen.findByRole('radio', { name: '7 days' }))
+    await user.click(screen.getByRole('button', { name: 'Allow' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(COULD_NOT_SAVE)
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Internal Server Error')
+    expect(screen.getByRole('radio', { name: '7 days' })).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Allow' }))
+    await waitFor(() => expect(goToServerPage).toHaveBeenCalledWith('http://localhost:3000/callback?code=abc&state=xyz'))
+  })
+
+  it('removes the buttons when Allow finds the sign-in request has ended', async () => {
+    giveCsrfCookie()
+    mockFetch(
+      jsonResponse(200, AGENT_CONSENT),
+      jsonResponse(404, {
+        status: 404,
+        code: 'no_pending_request',
+        detail: 'This sign-in request has ended. Go back to the app and start again.',
+      }),
+    )
+    const { user } = renderApp('/consent')
+
+    await user.click(await screen.findByRole('button', { name: 'Allow' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('This sign-in request has ended')
+    expect(screen.queryByRole('button', { name: 'Allow' })).not.toBeInTheDocument()
   })
 
   it('shows the agent version: agent, owner, scopes, risky actions and how long', async () => {

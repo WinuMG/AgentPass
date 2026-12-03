@@ -21,6 +21,8 @@ type State =
 
 const DURATION_LABELS: Record<string, string> = { '1h': '1 hour', '1d': '1 day', '7d': '7 days' }
 
+export const COULD_NOT_SAVE = 'Your answer could not be saved. Please try again.'
+
 export default function ConsentPage() {
   const navigate = useNavigate()
   const [state, setState] = useState<State>({ kind: 'loading' })
@@ -53,7 +55,15 @@ export default function ConsentPage() {
       // Back to the app or agent (its registered redirect_uri), which is another website.
       goToServerPage(redirect)
     } catch (err) {
-      setState({ kind: 'ready', consent, error: messageOf(err) })
+      if (err instanceof ApiError && err.code === 'no_pending_request') {
+        // Nothing left to answer: no buttons, only how to start again.
+        setState({ kind: 'failed', message: messageOf(err) })
+        return
+      }
+      // A refusal says why (e.g. choose a duration); anything else could not be saved and may simply be tried
+      // again: the server keeps the request when saving fails.
+      const message = err instanceof ApiError && err.status < 500 ? messageOf(err) : COULD_NOT_SAVE
+      setState({ kind: 'ready', consent, error: message })
       setSending(undefined)
     }
   }
