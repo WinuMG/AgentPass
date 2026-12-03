@@ -286,6 +286,19 @@ class SecurityChecklistTest {
         refused(token("no-such-code", verifier), "invalid_grant");
     }
 
+    @Test
+    void theTokenApisNeverSetACookie() throws Exception {
+        String accessToken = JsonPath.read(tokens(), "$.access_token");
+
+        // Apps and APIs use client credentials or a bearer token: no cookie of ours, not even the CSRF one.
+        token("no-such-code", verifier()).andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        userinfo(accessToken).andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        mvc.perform(get("/jwks.json")).andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        mvc.perform(get("/.well-known/openid-configuration"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        // The pages still get their readable XSRF-TOKEN cookie: CsrfCookieTest checks that over real HTTP.
+    }
+
     // Helpers
 
     private ResultActions authorize(String redirectUri, String challenge) throws Exception {

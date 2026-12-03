@@ -2,6 +2,8 @@ package lk.agentpass.config;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
+import lk.agentpass.web.PageCsrfTokenRepository;
 import lk.agentpass.web.SpaPages;
 import org.springframework.boot.actuate.autoconfigure.web.server.ManagementPortType;
 import org.springframework.context.annotation.Bean;
@@ -27,6 +29,13 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
+
+    /**
+     * Endpoints for apps and APIs, not for our pages: they authenticate with client credentials or a bearer token,
+     * never with our cookies, so they need no CSRF token and never get the {@code XSRF-TOKEN} cookie.
+     */
+    static final Set<String> TOKEN_APIS = Set.of("/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize",
+            "/register", "/audit/events", "/jwks.json");
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, CsrfTokenRepository csrfTokenRepository,
@@ -73,8 +82,8 @@ public class SecurityConfig {
                 // another site posting to it (OIDC Core 3.1.2.1) can do exactly what a link with the same
                 // parameters does, and nothing more.
                 .csrf(csrf -> csrf.spa().csrfTokenRepository(csrfTokenRepository)
-                        .ignoringRequestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect",
-                                "/bc-authorize", "/register", "/audit/events"))
+                        .ignoringRequestMatchers("/authorize")
+                        .ignoringRequestMatchers(TOKEN_APIS.toArray(String[]::new)))
                 .cors(cors -> cors.configurationSource(publicEndpointsCors()))
                 // Day 56 (OWASP ZAP baseline): base-uri and object-src do not fall back to default-src, so they are
                 // set on their own; the page gets no camera, microphone, location or payment access, keeps passkeys,
@@ -129,9 +138,9 @@ public class SecurityConfig {
      */
     @Bean
     CsrfTokenRepository csrfTokenRepository() {
-        CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
-        repository.setCookieCustomizer(cookie -> cookie.sameSite("Lax").path("/"));
-        return repository;
+        CookieCsrfTokenRepository cookies = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        cookies.setCookieCustomizer(cookie -> cookie.sameSite("Lax").path("/"));
+        return new PageCsrfTokenRepository(cookies, TOKEN_APIS);
     }
 
     /** Argon2id with Spring Security's recommended parameters (FR-01). */
