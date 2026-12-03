@@ -32,6 +32,9 @@ server:
   # address and walk past the per-IP limits or write a false one into the audit log.
   forward-headers-strategy: native
   tomcat:
+    # Connections allowed to wait while Tomcat is busy accepting others (default 100). In the load test (Day 53) a
+    # burst of new connections overflowed 100 and Windows refused about 5,000 of them outright; 1000 absorbs bursts.
+    accept-count: 1000
     remoteip:
       internal-proxies: ${AGENTPASS_TRUSTED_PROXIES:}
       remote-ip-header: X-Forwarded-For
