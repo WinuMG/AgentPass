@@ -1,7 +1,7 @@
 # ADR 0001: Implement OAuth / OIDC ourselves instead of using Spring Authorization Server
 
 - Status: Accepted
-- Date: 2026-11-03
+- Date: 2026-11-03 (checked against the code 2026-12-03)
 
 ## Context
 

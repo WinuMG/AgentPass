@@ -128,7 +128,7 @@ class TokenExchangeTest {
         assertThat(claims.getJWTID()).isNotBlank();
         long lifetime = claims.getExpirationTime().toInstant().getEpochSecond()
                 - claims.getIssueTime().toInstant().getEpochSecond();
-        assertThat(lifetime).isBetween(1L, 15L * 60);
+        assertThat(lifetime).as("delegated tokens live 5 minutes (Section 12.1)").isBetween(1L, 5L * 60);
         assertThat(claims.getExpirationTime().toInstant()).isBefore(consentEnd.plusSeconds(1));
         assertThat(JsonPath.<Integer>read(body, "$.expires_in")).isEqualTo((int) lifetime);
 

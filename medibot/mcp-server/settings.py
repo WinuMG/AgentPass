@@ -13,7 +13,7 @@
   AUDIT_URL. Without a secret, pay refuses every payment and nothing is reported.
 - INTROSPECT_TOOLS: tools that ask AgentPass's /introspect on every call, e.g.
   "book_appointment,order_medicine". Tokens are otherwise checked here only, so a token whose consent was
-  revoked keeps working until it expires (at most 15 minutes). Listed tools see a revocation at once, at the
+  revoked keeps working until it expires (at most 5 minutes). Listed tools see a revocation at once, at the
   price of one call to AgentPass each; they need CLIENT_SECRET. pay always asks, so it is not listed. Empty by
   default.
 - PATIENT_LINKS: which demo record belongs to which AgentPass account, as "<sub>=kasun,<sub>=nimal". Account

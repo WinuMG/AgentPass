@@ -80,6 +80,9 @@ agentpass:
   issuer: ${AGENTPASS_ISSUER:http://localhost:8080}
   access-token-ttl: 15m
   id-token-ttl: 15m
+  # Tokens an agent gets for the user (Token Exchange) are shorter than the user's own (security rules, Section 12.1):
+  # a leaked agent token is useful for minutes only. The agent simply asks again; MediBot renews a minute early.
+  delegated-token-ttl: 5m
   refresh-token-ttl: 30d
   authorization-code-ttl: 60s
   ciba-request-ttl: 2m

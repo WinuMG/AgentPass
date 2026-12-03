@@ -57,7 +57,7 @@ public class TokenService {
     private final Duration delegatedTokenTtl;
 
     public TokenService(KeyService keys, Clock clock, AgentPassProperties properties,
-            @Value("${agentpass.delegated-token-ttl:15m}") Duration delegatedTokenTtl) {
+            @Value("${agentpass.delegated-token-ttl:5m}") Duration delegatedTokenTtl) {
         this.keys = keys;
         this.clock = clock;
         this.delegatedTokenTtl = delegatedTokenTtl;

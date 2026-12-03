@@ -41,7 +41,7 @@ public class KeyRotationService {
 
     public KeyRotationService(KeyService keys, PublicKeySource publicKeys, AuditService audit, Clock clock,
             KeyRotationSettings settings, AgentPassProperties properties,
-            @Value("${agentpass.delegated-token-ttl:15m}") Duration delegatedTokenTtl) {
+            @Value("${agentpass.delegated-token-ttl:5m}") Duration delegatedTokenTtl) {
         this.keys = keys;
         this.publicKeys = publicKeys;
         this.audit = audit;

@@ -9,7 +9,7 @@ A token is accepted only when ALL of these hold:
   is worthless here;
 - it has not expired (30 seconds of clock difference allowed) and has every claim the tools rely on.
 
-Tokens are checked locally, so a revoked token works until it expires (at most 15 minutes). Tools that move
+Tokens are checked locally, so a revoked token works until it expires (at most 5 minutes: agent tokens). Tools that move
 money ask AgentPass instead (pay calls /introspect).
 """
 

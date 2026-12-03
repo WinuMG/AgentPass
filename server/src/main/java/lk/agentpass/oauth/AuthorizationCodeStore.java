@@ -28,7 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class AuthorizationCodeStore {
 
-    static final String KEY_PREFIX = "authcode:";
+    public static final String KEY_PREFIX = "authcode:";
     static final String USED_PREFIX = "authcode-used:";
 
     private static final int CODE_BYTES = 32;

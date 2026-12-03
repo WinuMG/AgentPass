@@ -15,6 +15,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.security.web.header.writers.CrossOriginOpenerPolicyHeaderWriter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -75,10 +76,19 @@ public class SecurityConfig {
                         .ignoringRequestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect",
                                 "/bc-authorize", "/register", "/audit/events"))
                 .cors(cors -> cors.configurationSource(publicEndpointsCors()))
+                // Day 56 (OWASP ZAP baseline): base-uri and object-src do not fall back to default-src, so they are
+                // set on their own; the page gets no camera, microphone, location or payment access, keeps passkeys,
+                // and does not share its window with pages it opens or that open it.
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
-                                "default-src 'self'; frame-ancestors 'none'; form-action 'self'"))
-                        .referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER)))
+                                "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'; "
+                                        + "object-src 'none'"))
+                        .referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER))
+                        .permissionsPolicyHeader(permissions -> permissions.policy(
+                                "camera=(), microphone=(), geolocation=(), payment=(), "
+                                        + "publickey-credentials-get=(self), publickey-credentials-create=(self)"))
+                        .crossOriginOpenerPolicy(opener -> opener.policy(
+                                CrossOriginOpenerPolicyHeaderWriter.CrossOriginOpenerPolicy.SAME_ORIGIN)))
                 .httpBasic(basic -> basic.disable())
                 .formLogin(form -> form.disable())
                 // authn.LoginController owns logout (POST /api/auth/logout).

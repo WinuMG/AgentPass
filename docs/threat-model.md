@@ -1,116 +1,166 @@
 # Threat model (STRIDE)
 
-| Threat | Example in AgentPass | Mitigation |
+What an attacker could try against AgentPass, where, how AgentPass stops it, and **the test that proves it**. Each
+STRIDE letter has its own section (documentation Section 12). A defence without a test is listed under "Accepted
+risks and gaps", not here.
+
+Test names: Class.method is a JUnit test in `server/src/test`; file.py::test_name is a pytest test in
+`medibot/` or `tests/`. Every name in this file exists: `python tests/security/check_threat_model.py` checks it, and
+fails if a test is renamed or removed.
+
+Last reviewed: 2026-12-03.
+
+## Scope and what we protect
+
+| Asset | Why it matters | Where it lives |
 |---|---|---|
-| Spoofing | An attacker pretends to be a user or an agent | Passkeys, TOTP, client authentication, PKCE |
-| Tampering | Someone edits a token to add `payments:write` | Signed JWTs; verify signature; reject `alg: none`; pin allowed algorithms |
-| Repudiation | "The agent did it, not me!" | Append-only audit log with user, agent, time and IP (DB trigger blocks UPDATE/DELETE/TRUNCATE); refusals are written in their own transaction so a rollback cannot hide them |
-| Information disclosure | Tokens leak through logs or URLs | Never log tokens; short expiry; HTTPS; hash or encrypt secrets at rest |
-| Denial of service | Flooding `/token` | Rate limiting in Redis; request timeouts; size limits |
-| Elevation of privilege | An agent asks for more than allowed | Scope intersection rule; audience binding; CIBA for risky scopes |
+| Signing keys | Whoever has one can mint any token | `signing_keys`, private part AES-GCM encrypted with the master key |
+| Master key (`AGENTPASS_MASTER_KEY`) | Opens the signing keys and TOTP secrets | Environment only, never in git or the database |
+| Passwords, TOTP secrets, passkeys | Prove who a user is | Argon2id hashes; TOTP encrypted; passkeys public part only |
+| Access, ID and refresh tokens | Act as the user or the agent | Access/ID: signed JWTs, never stored; refresh: SHA-256 hash only |
+| Client secrets | Prove which app or agent calls | SHA-256 hash only, shown once |
+| Consents and CIBA approvals | What an agent may do for whom | `consents` table; tickets in Redis (hash of `auth_req_id`) |
+| Audit log | Proof of who did what | `audit_events`, append-only (trigger) |
 
-## Security test checklist
+## Trust boundaries
 
-- [x] A login code cannot be used twice, or after 60 seconds (`TokenEndpointTest`)
-- [x] Wrong `code_verifier` is rejected (`PkceTest`, `TokenEndpointTest`)
-- [x] A `redirect_uri` that is not an exact match is rejected (`AuthorizeRequestValidatorTest`)
-- [x] A token with `alg: none` or a changed payload is rejected (`AccessTokenVerifierTest`)
-- [x] A reused refresh token revokes the whole family (`RefreshTokenTest`)
-- [x] An agent asking for scopes the user did not consent to is rejected, not trimmed, and logged as denied
-  (`TokenExchangeTest.anAgentAskingForAScopeKasunDidNotAllowIsRefusedNotTrimmed`)
-- [x] A token for one audience is rejected by a different resource server (`AccessTokenVerifierTest`)
-- [x] Too many login attempts are rate limited (`LoginTest`)
-- [x] A login code used twice stops everything the first use got (its refresh token family and access token), and
-  the attempt is a blocked audit row (`AuthorizationCodeReuseTest`)
-- [x] Ending a refresh token family (reuse, `/revoke`, a disabled user) also stops the access tokens issued with it,
-  and only once the revocation is committed (`RefreshTokenTest.aReusedTokenAlsoStopsTheAccessTokensOfItsFamilyAtOnce`,
-  `RevocationAndIntrospectionTest`, `RefreshFamiliesTest`)
-- [x] A deleted app's tokens stop at once, and never work for a new app given the same id
-  (`RevocationAndIntrospectionTest.anAppsTokensStopWhenTheAppIsDeletedAndNeverComeBackWithANewAppOfTheSameId`)
-- [x] A payment approval names one order, amount and payee; the words the user approves must be exactly those values,
-  and the token and `/introspect` carry them (`PaymentDetailsTest`, `CibaFlowTest`)
-- [x] A made-up `X-Forwarded-For` cannot pick a new address to escape a per-address limit or forge the audit IP;
-  behind a trusted proxy each real client has its own limit (`ClientAddressTest`, `TrustedProxyClientAddressTest`)
-- [x] A revoked access token is refused by `/userinfo` and reported inactive by `/introspect`
-  (`RevocationAndIntrospectionTest`)
-- [x] A risky action needs the user's own approval with their passkey, each time, and its token is collected once
-  (`CibaFlowTest.approvedWithAPasskeyTheAgentCollectsOneShortTokenForThatActionOnce`,
-  `CibaFlowTest.approvingNeedsAFreshConfirmationWithKasunsOwnPasskeyEachTime`)
-- [x] An approval message with HTML, line breaks or invisible characters is refused, never shown
-  (`BindingMessagesTest`, `CibaFlowTest.eachBadRequestSaysWhatIsWrong`)
-- [x] An agent cannot find out which emails have accounts through CIBA
-  (`CibaFlowTest.anUnknownEmailAndAUserWhoNeverAllowedTheAgentGetTheSameAnswer`)
-- [x] A payment token works once: the second introspection says inactive
-  (`CibaFlowTest.thePaymentTokenIsActiveForItsFirstIntrospectionOnly`)
-- [x] A self-registered app cannot get risky scopes, machine grants or a redirect to an http site
-  (`RegistrationTest.eachBadRegistrationSaysWhatIsWrong`)
-- [x] A loopback redirect may change its port but nothing else (`RedirectUrisTest`)
-- [x] A token for one API is refused by another (`ResourceIndicatorTest.aTokenForTheMediBotToolsWorksThereAndNowhereElse`,
-  MediBot: `test_auth.py::test_a_token_for_another_api_is_refused`)
-- [x] An agent cannot get an API token from the user's login and skip delegation
-  (`ResourceIndicatorTest.anAgentCannotSkipDelegationByAskingForTheApiAtLogin`)
-- [x] The MCP server refuses tokens that are unsigned, HS256-forged, ID tokens, expired or from another issuer
-  (`medibot/mcp-server/tests/test_auth.py`)
-- [x] A tool needs its own scope (403 `insufficient_scope`), and a program's own token cannot book for anyone
-  (`medibot/mcp-server/tests/test_server.py`)
-- [x] The tool server refuses a token whose payload was changed after signing, or that is signed by another key
-  (`medibot/mcp-server/tests/test_attacks.py::test_every_forged_or_wrong_token_gets_401`)
-- [x] An agent tricked into asking for someone else's record gets 403, and the attempt is a denied row in the audit
-  log (`test_attacks.py::test_kasuns_token_asking_for_nimals_record_is_403_and_reported`,
-  `AuditEventsControllerTest`)
-- [x] A payment approval cannot be used twice, pays only its own person's order with the exact amount and payee, and
-  a typo does not use it up (`medibot/mcp-server/tests/test_orders_and_payments.py`)
-- [x] An approval pays only the very payment the person saw on the phone: the MediBot agent names it
-  (`authorization_details`), AgentPass signs it into the token, and `pay` refuses any other order, amount, payee or
-  currency, and a token that names none, before spending the approval
-  (`test_orders_and_payments.py::test_an_approval_for_one_order_cannot_pay_another`,
-  `test_the_approval_must_name_exactly_this_payment`, `medibot/agent/tests/test_tools.py`)
-- [x] Only a trusted API can write to the audit log from outside, only `mcp.access_denied`, always as denied
-  (`AuditEventsControllerTest`)
-- [x] The audit log cannot be changed or emptied, and never holds a token, secret or code
-  (`AuditTrailTest.theLogCannotBeChangedOrEmptied`, `AuditTrailTest.theWholeStoryIsInTheLogAndNoSecretEverIs`)
-- [x] The MediBot agent refuses a forged login answer (wrong `state`, wrong `iss`, a reused callback) and forged or
-  replayed tokens (wrong nonce, audience, issuer, `typ`, `at_hash`, key or algorithm)
-  (`medibot/agent/tests/test_web.py`, `test_oauth.py`)
-- [x] The agent's tokens never reach the browser, and its POSTs need the CSRF token and its own `Origin`
-  (`test_web.py::test_no_page_ever_shows_a_token`, `test_chat_without_the_csrf_token_is_refused`,
-  `test_chat_from_another_site_is_refused`)
-- [x] Each tool call carries a token with only that tool's scope; the user's own login token is never sent to a tool
-  (`test_tools.py::test_each_tool_gets_a_token_with_only_its_own_scope`)
-- [x] The AI cannot choose what is paid: amount and payee come from the tool server's order, the approval message is
-  built from them, and the raw `pay` tool is hidden from the AI
-  (`test_tools.py::test_paying_uses_the_orders_amount_and_payee_and_the_approved_token`,
-  `test_the_ai_cannot_call_pay_directly`, `test_an_order_not_placed_in_this_chat_is_not_paid`)
-- [x] Two chats running at once never see each other's session or tokens
-  (`test_medibot.py::test_two_chats_at_once_each_see_their_own_session_inside_tools`)
-- [x] A flood of MediBot `/login` calls cannot log real users out or grow memory without end: sessions that never
-  logged in are capped and evicted first, pending logins are capped, and one address may start 20 logins a minute
-  (`medibot/agent/tests/test_sessions.py`, `test_web.py::test_too_many_login_starts_from_one_address_are_slowed_down`)
-- [x] The whole MediBot story holds end to end against the running services, the trick request ("show Nimal's
-  records") included: 403 from the tool server and a denied row in the audit log (`tests/e2e/test_medibot_story.py`)
-- [x] The `e2e` profile, which lets an approval skip the passkey, cannot run with an issuer that is not this computer
-  (`localhost` / `127.0.0.1`), warns at startup, and audits each such approval as `method: "none (e2e profile)"`;
-  without the profile the passkey is still required (`E2eProfileTest`, `CibaFlowTest`)
-- [x] `prompt=login` and `max_age` force a new login, but only once per request (no login loop); `prompt=none` never
-  shows a page; a request object is refused, not silently ignored (`AuthorizePromptTest`,
-  `AuthorizeRequestValidatorTest`)
-- [x] `POST /authorize` needs no CSRF token by design: it can do exactly what a link with the same parameters does,
-  and a posted request comes back after login unchanged (`AuthorizePromptTest`)
+```
+ Browser (user, admin) ──HTTPS──► AgentPass :8080 ──► PostgreSQL, Redis   (private network)
+ Apps and AI agents   ──HTTPS──► AgentPass :8080
+ APIs (MediBot tools) ──HTTPS──► AgentPass /introspect, /jwks.json, /audit/events
+ Prometheus           ────────► AgentPass :9091 /actuator   (inside the cluster only)
+```
 
-Known gap: anyone can register an app (rate limited per IP). Its name is unchecked, so the consent page warns
-that it registered itself and shows where the user will be sent back. Old unused self-registered apps are not yet
-cleaned up automatically.
+Everything that crosses into AgentPass from the left is untrusted: browsers, apps, agents (and the AI inside them),
+and request headers such as `X-Forwarded-For` (trusted only from `AGENTPASS_TRUSTED_PROXIES`).
 
-Known gap: APIs that check JWTs only locally (by signature) still accept a revoked, deleted-app or revoked-family
-access token until it expires (at most 15 minutes). Every AgentPass endpoint and `/introspect` refuse it at once;
-APIs that do something sensitive must call `/introspect`. The MediBot tool server does so for `pay` always, and for
-any tool listed in `INTROSPECT_TOOLS` (then a revoked token is refused at once:
-`test_freshness.py::test_a_revoked_consent_stops_a_listed_tool_at_once`, also proven live on 2 Dec 2026).
+## S: Spoofing (pretending to be someone else)
 
-Known gap: the AI can be talked into doing something the user did not ask for (prompt injection), within the scopes
-the user allowed: for example booking a slot. Every tool is limited to the user's own data and scopes, payments need
-a fresh approval on the phone, and the model is told that tool results are data, not instructions; this narrows the
-harm but cannot remove it.
+| Attack | Where | Defence | Test |
+|---|---|---|---|
+| Guess a user's password | `POST /api/auth/login` | Argon2id; 5 failures per email and 20 per IP in 15 min, then blocked even with the right password | `LoginTest.sixthAttemptIsBlockedEvenWithTheRightPassword`, `LoginTest.oneIpAddressTryingManyEmailsIsBlocked`, `SecurityChecklistTest.tooManyLoginAttemptsAreRateLimited` |
+| Find out which emails have accounts | Login, CIBA | Same answer and same work for unknown email and wrong password | `LoginTest.wrongPasswordAndUnknownEmailGetTheSameAnswer`, `CibaFlowTest.anUnknownEmailAndAUserWhoNeverAllowedTheAgentGetTheSameAnswer` |
+| Replay a passkey answer, or use a passkey from another site | `/api/auth/passkey/*` | WebAuthn challenge used once; origin and RP ID checked; user verification required | `PasskeyFlowTest.aLoginAnswerCannotBeReplayed`, `PasskeyFlowTest.aPasskeyMadeOnAnotherSiteIsRefused`, `PasskeyFlowTest.aPasskeyWithoutUserVerificationIsRefused` |
+| Brute-force or reuse a TOTP code | 2-step login | 5 wrong codes end the attempt; a code works once, even in two parallel logins | `TotpFlowTest.fiveWrongCodesSendTheUserBackToLogin`, `TotpFlowTest.aCodeWorksOnlyOnce`, `TotpFlowTest.twoParallelLoginsWithOneCodeLetOnlyOneIn` |
+| Pose as an app or agent | `/token`, `/revoke`, `/introspect`, `/bc-authorize` | Client secret (constant-time compare); unknown client and wrong secret answer the same | `ClientAuthenticatorTest.wrongSecretAndUnknownClientGetTheSameAnswer`, `TokenEndpointTest.wrongSecretAndUnknownClientGetTheSameAnswer` |
+| Steal a login code and swap it in (code injection) | `/token` | PKCE (S256) required for public apps and by default; a wrong verifier burns the code | `TokenEndpointTest.wrongVerifierIsRefusedAndBurnsTheCode`, `SecurityChecklistTest.aWrongCodeVerifierIsRefused` |
+| Send the code to the attacker's site | `/authorize` | Redirect URI must match exactly (loopback may change only its port) | `AuthorizeRequestValidatorTest.badRedirectUriIsCheckedBeforeEverythingElse`, `RedirectUrisTest`, `SecurityChecklistTest.aRedirectUriThatIsNotAnExactMatchIsRefused` |
+| Fake answer to an app that logs users in (mix-up, forged callback) | Apps | `iss` and `state` on every redirect; MediBot checks `state`, `iss`, `nonce`, audience and `at_hash` | `AuthorizeRedirectsTest.codeStateAndIssuerAreAdded`, `medibot/agent/tests/test_web.py`, `medibot/agent/tests/test_oauth.py` |
+| A user's own token used as the agent ("actor") | Token Exchange | The actor token must be the agent's own machine token | `TokenExchangeTest.aPersonsTokenIsNotAnActor`, `TokenExchangeTest.anotherAgentsTokenIsNotThisAgentsActor` |
+| Forge `X-Forwarded-For` to dodge limits or fake the audit IP | Every request | Header trusted only from configured proxies | `ClientAddressTest.aNewForwardedAddressForEveryRequestDoesNotEscapeTheLimit`, `TrustedProxyClientAddressTest` |
 
-Known gap: MediBot's sessions, chats and token cache live in memory: a restart logs everyone out, and one process
-cannot be scaled to several. Fine for the demo; a shared store (e.g. Redis, tokens encrypted) would be needed beyond.
+## T: Tampering (changing data or tokens)
+
+| Attack | Where | Defence | Test |
+|---|---|---|---|
+| Edit a token's payload (add `payments:write`) | Every token check | ES256 signature checked over header and payload | `AccessTokenVerifierTest.aChangedPayloadIsRefused`, `SecurityChecklistTest.anAlgNoneTokenOrAChangedPayloadIsRefused` |
+| `alg: none`, or HS256 with the public key as the secret | Every token check | Only ES256 accepted; key chosen by `kid` from AgentPass's own keys | `AccessTokenVerifierTest.algNoneIsRefused`, `AccessTokenVerifierTest.hs256SignedWithThePublicKeyIsRefused`, `AccessTokenVerifierTest.aMissingKidIsRefused` |
+| Token from another issuer, another key, expired or "from the future" | Every token check | `iss`, `exp`, `iat` and required claims checked | `AccessTokenVerifierTest.aWrongIssuerIsRefused`, `AccessTokenVerifierTest.aTokenFromAnotherKeyIsRefused`, `AccessTokenVerifierTest.anExpiredTokenIsRefused`, `AccessTokenVerifierTest.aTokenIssuedInTheFutureIsRefused` |
+| Tamper with stored encrypted secrets (signing key, TOTP) | Database | AES-GCM with a per-row context: any changed byte, or another row's context, is refused | `SecretBoxTest.changingAnyOneByteIsDetected`, `SecretBoxTest.wrongContextIsRefused`, `TotpFlowTest.anEncryptedSecretOpensOnlyForItsOwnUser` |
+| Make the user approve one payment and pay another | CIBA, MediBot `pay` | The approval names one order, amount and payee (RFC 9396); the token carries them; `pay` refuses anything else | `CibaFlowTest.aNamedPaymentIsWhatKasunSeesWhatTheTokenSaysAndWhatTheApiIsTold`, `medibot/mcp-server/tests/test_orders_and_payments.py::test_an_approval_for_one_order_cannot_pay_another` |
+| Cross-site request (CSRF) from another site's page | Page API (`/api/*`, `/admin/api/*`) | Readable `XSRF-TOKEN` cookie must be echoed in `X-XSRF-TOKEN`; JSON only | `CsrfCookieTest.postWithoutTheHeaderIsRefusedEvenWithTheCookie`, `AdminApiTest.everyChangeNeedsTheCsrfToken`, `SecurityChecklistTest.aLoginWithoutTheXsrfHeaderIs403`, `SecurityChecklistTest.aPlainHtmlFormPostToTheApiIs415` |
+| Inject HTML or hidden characters into an approval message | `/bc-authorize` `binding_message` | Plain-text rules; anything else refused, never shown | `BindingMessagesTest`, `CibaFlowTest.eachBadRequestSaysWhatIsWrong` |
+| Script injection (XSS) or framing (clickjacking) of the pages | All pages | CSP `default-src 'self'`, `frame-ancestors 'none'`, no inline scripts; React escapes output | `SecurityChecklistTest.pagesAndApiAnswersCarryTheSecurityHeaders` |
+
+## R: Repudiation ("I never did that")
+
+| Attack | Where | Defence | Test |
+|---|---|---|---|
+| "The agent did it, not me" | Every agent action | Audit row with user, agent, scopes, time and IP; delegated tokens name both (`sub`, `act`) | `CibaFlowTest.theWholeAgentStoryIsInTheLogInOrder`, `TokenExchangeTest.theNewTokenActsForKasunAtOneApiWithOnlyAllowedScopes` |
+| Delete or change audit rows | Database | Trigger refuses UPDATE, DELETE and TRUNCATE | `AuditTrailTest.theLogCannotBeChangedOrEmptied` |
+| Hide a refused attempt by rolling the work back | Audit service | Refusals are written in their own transaction | `AuditTrailTest.aRefusalSurvivesWhenTheWorkAroundItRollsBack` |
+| An admin denies an action | Admin API | Every admin change names the admin | `AuditTrailTest.adminActionsNameTheAdmin` |
+| A blocked tool call leaves no trace | MediBot tools | The tool server reports it to `POST /audit/events` (trusted APIs only, always "denied") | `AuditEventsControllerTest`, `medibot/mcp-server/tests/test_attacks.py::test_kasuns_token_asking_for_nimals_record_is_403_and_reported` |
+| Key changes without a trace | Key rotation | `key.created`, `key.promoted`, `key.deleted` with admin or scheduler | `AdminKeyApiTest.anAdminRotatesPromotesAndDeletesAKey`, `KeyRotationTest.cleanupDeletesARetiredKeyOnlyAfterItsTokensHaveExpired` |
+
+## I: Information disclosure (leaking secrets)
+
+| Attack | Where | Defence | Test |
+|---|---|---|---|
+| Tokens or secrets in the logs | Logs | Tokens, secrets and passwords never logged; `toString()` prints no token; log scan after a full demo | `TokenRedactionTest.aTokenAnswerPrintsWithoutAnyToken`, `LoginTest.neverEchoesThePassword`, `AuditTrailTest.theWholeStoryIsInTheLogAndNoSecretEverIs`, `tests/security/check_logs.py` |
+| Tokens cached by a browser or proxy | `/token` | `Cache-Control: no-store` and `Pragma: no-cache` on every answer, errors included | `TokenEndpointTest.answersSpringGivesBeforeTheEndpointRunsAreNotCachedEither`, `SecurityChecklistTest.tokenAnswersAreNeverCached` |
+| Secrets in URLs (logs, Referer) | `/token` | Parameters in the URL refused; `Referrer-Policy: no-referrer` | `TokenEndpointTest.parametersInTheUrlAreRefused`, `SecurityChecklistTest.pagesAndApiAnswersCarryTheSecurityHeaders` |
+| Database dump reveals secrets | Database | Passwords Argon2id; client secrets and refresh tokens SHA-256; private keys encrypted | `RefreshTokenTest.loginGivesARefreshTokenStoredOnlyAsAHash`, `KeyServiceTest.theStoredPrivateKeyIsEncrypted`, `AdminApiTest.theUserListNeverShowsPasswordHashes` |
+| Key material through the API | `/jwks.json`, `/admin/api/keys` | Public keys only; the admin list shows kids and times only | `KeyServiceTest.jwksShowsOnePublicEcKey`, `AdminKeyApiTest.anAdminRotatesPromotesAndDeletesAKey` |
+| Metrics show traffic and endpoints to anyone | `/actuator/prometheus` | Served only on the management port (never public); labels from fixed lists, no user data | `ManagementPortTest.thePublicPortNeverServesActuator`, `AuditMetricsTest.unknownValuesBecomeOtherSoUserInputIsNeverALabel` |
+| A signing key leaks | Keys | Rotate, promote at once, delete the leaked key: its tokens stop | `KeyRotationTest.aTokenFailsOnceItsKeyIsDeleted` |
+| Agent tokens reach the browser | MediBot agent | Tokens stay on the server side | `medibot/agent/tests/test_web.py::test_no_page_ever_shows_a_token` |
+
+## D: Denial of service
+
+| Attack | Where | Defence | Test |
+|---|---|---|---|
+| Flood login with guesses | Login, passkey, TOTP | Per-email and per-IP limits in Redis | `LoginTest.oneIpAddressTryingManyEmailsIsBlocked`, `PasskeyFlowTest.tooManyFailuresBlockTheIpAddress` |
+| Register thousands of apps | `POST /register` | 10 per IP per hour | `RegistrationTest.oneAddressMayAskTenTimesAnHour` |
+| Flood one user with approval requests | `/bc-authorize` | At most 5 waiting requests per user; `slow_down` for fast polling | `CibaFlowTest.atMostFiveRequestsWaitForOneUser`, `CibaFlowTest.whileKasunThinksTheAgentHearsPendingOrSlowDown` |
+| Huge tokens to burn CPU | Every token check | Size checked before parsing | `AccessTokenVerifierTest.anOversizedTokenIsRefusedBeforeParsing` |
+| Made-up `kid`s to hammer the database | Every token check | Unknown kids reload keys at most once per 5 s | `AccessTokenVerifierTest.unknownKidsReloadTheKeysAtMostOncePerInterval` |
+| Flood MediBot's login | MediBot agent | Capped pending logins and sessions; 20 login starts per address per minute | `medibot/agent/tests/test_web.py::test_too_many_login_starts_from_one_address_are_slowed_down`, `medibot/agent/tests/test_sessions.py` |
+
+## E: Elevation of privilege (getting more rights)
+
+| Attack | Where | Defence | Test |
+|---|---|---|---|
+| Agent asks for scopes the user did not allow | Token Exchange | Refused, never trimmed, and logged as denied | `TokenExchangeTest.anAgentAskingForAScopeKasunDidNotAllowIsRefusedNotTrimmed`, `SecurityChecklistTest.anAgentAskingForUnconsentedScopesIsRefused` |
+| Risky scope without the user's approval | Token Exchange, CIBA | Risky scopes only through CIBA, approved with the user's passkey each time | `TokenExchangeTest.aRiskyScopeIsNeverExchangedAndNamesCiba`, `CibaFlowTest.approvingNeedsAFreshConfirmationWithKasunsOwnPasskeyEachTime` |
+| Token for one API used at another | Resource servers | `aud` is one API; others refuse it | `ResourceIndicatorTest.aTokenForTheMediBotToolsWorksThereAndNowhereElse`, `AccessTokenVerifierTest.anExpectedAudienceIsEnforced`, `SecurityChecklistTest.aTokenForOneApiIsRefusedByAnother` |
+| Agent skips delegation by asking for the API at login | `/authorize` | Agents may not ask for a `resource` there | `ResourceIndicatorTest.anAgentCannotSkipDelegationByAskingForTheApiAtLogin` |
+| Widen scopes on refresh | `/token` refresh | Can only narrow; admin removals apply at the next refresh | `RefreshTokenTest.scopeCannotBeWidened`, `RefreshTokenTest.aScopeTheAdminRemovedIsGoneAtTheNextRefresh` |
+| Stolen refresh token used after the real app used it | `/token` refresh | Reuse revokes the whole family and its access tokens | `RefreshTokenTest.aReusedTokenAlsoStopsTheAccessTokensOfItsFamilyAtOnce`, `SecurityChecklistTest.aReusedRefreshTokenRevokesTheWholeFamily` |
+| Login code used twice (stolen) | `/token` | Second use refused and everything from the first use revoked | `AuthorizationCodeReuseTest.aCodeUsedTwiceStopsEverythingTheFirstUseGot`, `SecurityChecklistTest.aLoginCodeWorksOnceAndNotAfterSixtySeconds` |
+| Machine token used as a person | `/userinfo`, tools | Machine tokens have no user scopes and no `sub` user | `ClientCredentialsTest.userScopesAreNeverGivenToAMachine`, `ClientCredentialsTest.aMachineTokenIsNotAPersonForUserinfo` |
+| Self-registered app gets dangerous rights | `POST /register` | No risky scopes, no machine grants, PKCE always | `RegistrationTest.eachBadRegistrationSaysWhatIsWrong` |
+| Normal user, or password-only admin, uses the admin API | `/admin/api/*` | Admin flag plus a strong login (passkey or password + TOTP) | `AdminApiTest.aNormalUserIs403`, `AdminApiTest.anAdminWithOnlyAPasswordLoginIsRefused` |
+| AI tricked into reading another patient's record | MediBot tools | Tools act on the token's own user only; 403 and an audit row | `medibot/mcp-server/tests/test_attacks.py::test_kasuns_token_asking_for_nimals_record_is_403_and_reported`, `tests/e2e/test_medibot_story.py` |
+
+## The documentation's security checklist (Section 11.3)
+
+Each item has one attacker-style test in `SecurityChecklistTest` (over HTTP, against the whole app), next to the
+deeper tests in the tables above.
+
+| Item | Test |
+|---|---|
+| A login code cannot be used twice, or after 60 seconds | `SecurityChecklistTest.aLoginCodeWorksOnceAndNotAfterSixtySeconds` |
+| Wrong `code_verifier` is rejected | `SecurityChecklistTest.aWrongCodeVerifierIsRefused` |
+| A `redirect_uri` that is not an exact match is rejected | `SecurityChecklistTest.aRedirectUriThatIsNotAnExactMatchIsRefused` |
+| A token with `alg: none` or a changed payload is rejected | `SecurityChecklistTest.anAlgNoneTokenOrAChangedPayloadIsRefused` |
+| A reused refresh token revokes the whole family | `SecurityChecklistTest.aReusedRefreshTokenRevokesTheWholeFamily` |
+| An agent asking for scopes the user did not consent to is rejected | `SecurityChecklistTest.anAgentAskingForUnconsentedScopesIsRefused` |
+| A token for one audience is rejected by a different resource server | `SecurityChecklistTest.aTokenForOneApiIsRefusedByAnother` |
+| Too many login attempts are rate limited | `SecurityChecklistTest.tooManyLoginAttemptsAreRateLimited` |
+
+Plus: login without `X-XSRF-TOKEN` is 403 (`SecurityChecklistTest.aLoginWithoutTheXsrfHeaderIs403`), a plain HTML
+form post to the JSON API is 415 (`SecurityChecklistTest.aPlainHtmlFormPostToTheApiIs415`), security headers are
+present (`SecurityChecklistTest.pagesAndApiAnswersCarryTheSecurityHeaders`) and `/token` is never cached
+(`SecurityChecklistTest.tokenAnswersAreNeverCached`). The OWASP ZAP baseline scan is in
+[tests/security](../tests/security/README.md).
+
+## Accepted risks and gaps
+
+Known, written down on purpose, each with what limits the harm:
+
+- **APIs that check JWTs only by signature** accept a revoked token until it expires (15 minutes; agent tokens 5).
+  AgentPass's own endpoints and `/introspect` refuse it at once; sensitive tools must ask `/introspect` (MediBot's
+  `pay` always does; others when listed in `INTROSPECT_TOOLS`:
+  `medibot/mcp-server/tests/test_freshness.py::test_a_revoked_consent_stops_a_listed_tool_at_once`).
+- **`/token` has no rate limit of its own.** Client authentication is cheap (SHA-256), so a flood costs CPU, not
+  guesses; put a rate limit at the ingress in production. Load numbers: `tests/k6/RESULTS.md` (Day 53).
+- **Redis data loss** would forget revoked token ids until they expire; production Redis needs persistence
+  (ADR 0004).
+- **Anyone can register an app** (`POST /register`, rate limited per IP). Its name is unchecked, so the consent page
+  warns that it registered itself and shows where the user is sent back. Unused self-registered apps are not cleaned
+  up automatically yet.
+- **Prompt injection:** the AI can be talked into something the user did not ask for, within the scopes the user
+  allowed (booking a slot, say). Tools are limited to the user's own data, payments need a fresh approval on the
+  phone, and the model is told tool results are data, not instructions; this narrows the harm but cannot remove it.
+- **Browser sessions live in each server's memory:** a restart logs users out, and several copies need sticky
+  sessions until shared sessions are added (Day 60). MediBot's sessions and token cache are in memory too.
+- **ID tokens are ES256 only.** OIDC asks providers to offer RS256 as well; we chose one modern algorithm.
+- **In local development** cookies are not `Secure` (`COOKIE_SECURE=false`, plain http on localhost); the Helm chart
+  sets it to `true`. The `XSRF-TOKEN` cookie is readable by JavaScript on purpose: that is how the double-submit CSRF
+  defence works; the session cookie stays `HttpOnly`.
+
+## Keeping this up to date
+
+When a new defence is added, add a row with its test. When a test is renamed, `check_threat_model.py` fails until
+this file is fixed.
