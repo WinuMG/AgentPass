@@ -41,15 +41,23 @@ public class PublicKeySource implements JWKSource<SecurityContext> {
 
     @Override
     public List<JWK> get(JWKSelector selector, SecurityContext context) {
-        JWKSet current = keys;
-        if (current == null || clock.instant().isAfter(loadedAt.plus(MAX_AGE))) {
-            current = load(false);
-        }
-        List<JWK> found = selector.select(current);
+        List<JWK> found = selector.select(current());
         if (found.isEmpty()) {
             found = selector.select(load(true));
         }
         return found;
+    }
+
+    /**
+     * The published keys as loaded now: what {@code /jwks.json} serves (Day 53: it no longer reads the database for
+     * every download). At most {@link #MAX_AGE} old, and fresh at once after a rotation step on this server.
+     */
+    public JWKSet current() {
+        JWKSet current = keys;
+        if (current == null || clock.instant().isAfter(loadedAt.plus(MAX_AGE))) {
+            current = load(false);
+        }
+        return current;
     }
 
     /** Forgets the loaded keys; the next check reads them again. */

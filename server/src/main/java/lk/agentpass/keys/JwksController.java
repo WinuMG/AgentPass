@@ -12,14 +12,17 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>Lists the next, active and retired keys. Cached for 5 minutes only, so a key added for rotation is seen quickly;
  * a next key is never promoted sooner than that ({@link KeyRotationSettings#minPublishTime()}).
+ *
+ * <p>Served from memory ({@link PublicKeySource}), not the database: at once after a rotation step on this server,
+ * within a minute for one made on another server copy. Both fit well inside the 10 minutes a next key waits.
  */
 @RestController
 public class JwksController {
 
-    private final KeyService keyService;
+    private final PublicKeySource keys;
 
-    public JwksController(KeyService keyService) {
-        this.keyService = keyService;
+    public JwksController(PublicKeySource keys) {
+        this.keys = keys;
     }
 
     @GetMapping("/jwks.json")
@@ -28,6 +31,6 @@ public class JwksController {
                 .contentType(MediaType.APPLICATION_JSON)
                 .cacheControl(CacheControl.maxAge(KeyRotationSettings.JWKS_CACHE_TIME).cachePublic())
                 // true: public keys only, even if a private key ever got into the set
-                .body(keyService.publicJwks().toJSONObject(true));
+                .body(keys.current().toJSONObject(true));
     }
 }
