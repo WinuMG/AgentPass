@@ -376,7 +376,7 @@ def run() -> None:
     # httpx logs every URL at INFO; uvicorn's access log would print /callback?code=... Neither is needed.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings.from_env()
-    if not settings.anthropic_api_key:
-        raise SystemExit("ANTHROPIC_API_KEY is missing (see .env.example)")
+    if not settings.gemini_api_key:
+        raise SystemExit("GEMINI_API_KEY is missing (see .env.example)")
     print(f"MediBot on http://{settings.host}:{settings.port}  (AgentPass {settings.issuer}, tools {settings.mcp_url})")
     uvicorn.run(create_app(settings), host=settings.host, port=settings.port, access_log=False)

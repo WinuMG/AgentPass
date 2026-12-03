@@ -268,7 +268,7 @@ Done. Demo accounts (password for all three: {state.kasun.password}):
 
 Next (docs/demo/README.md has the whole run):
     1. The tool server:  . scripts/demo-env.ps1; cd medibot/mcp-server; uv run python server.py
-    2. MediBot:          cd medibot/agent; uv run python medibot.py   (needs ANTHROPIC_API_KEY in .env)
+    2. MediBot:          cd medibot/agent; uv run python medibot.py   (needs GEMINI_API_KEY in .env)
     3. On Kasun's phone: log in at {state.issuer}/login and add a passkey (Account > Passkeys)
     4. Check it all:     uv run pytest tests/e2e   (AgentPass with the dev,e2e profiles)"""
     )

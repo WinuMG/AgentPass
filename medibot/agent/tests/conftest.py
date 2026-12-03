@@ -1,6 +1,6 @@
 """A fake AgentPass for the tests: real ES256-signed tokens and AgentPass's answers, over httpx.MockTransport.
 
-No AgentPass, MCP server or Anthropic key is needed. `FakeAgentPass` records every request, and its `answers`
+No AgentPass, MCP server or Gemini key is needed. `FakeAgentPass` records every request, and its `answers`
 can be changed by a test (e.g. `fake.exchange_errors = ["invalid_grant"]`).
 """
 
@@ -47,7 +47,7 @@ def make_settings(**overrides: Any) -> Settings:
         "redirect_uri": "http://localhost:3001/callback",
         "resource": RESOURCE,
         "mcp_url": "http://localhost:8000/mcp",
-        "anthropic_api_key": "test-key",
+        "gemini_api_key": "test-key",
     }
     values.update(overrides)
     return Settings(**values)

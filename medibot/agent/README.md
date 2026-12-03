@@ -1,6 +1,6 @@
 # MediBot agent
 
-The AI chatbot of the demo. Kasun logs in to MediBot through AgentPass, then chats with it. Claude (through
+The AI chatbot of the demo. Kasun logs in to MediBot through AgentPass, then chats with it. Google Gemini (through
 LangGraph) decides which tool to call; the tools live on the [MediBot MCP server](../mcp-server).
 
 MediBot never hands Kasun's own token to the tools:
@@ -28,7 +28,7 @@ Copy the client id (`agent-medibot-xxxx`) and the secret (shown once).
 ```bash
 cd medibot/agent
 uv sync
-cp .env.example .env     # then fill in ANTHROPIC_API_KEY, AGENTPASS_CLIENT_ID, AGENTPASS_CLIENT_SECRET
+cp .env.example .env     # then fill in GEMINI_API_KEY, AGENTPASS_CLIENT_ID, AGENTPASS_CLIENT_SECRET
 uv run python medibot.py # http://localhost:3001
 ```
 
@@ -37,8 +37,8 @@ uv run python medibot.py # http://localhost:3001
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | none | Your key for Claude. |
-| `MEDIBOT_MODEL` | `claude-sonnet-5` | The Claude model. |
+| `GEMINI_API_KEY` | none | Your Google Gemini key (https://aistudio.google.com/apikey). |
+| `MEDIBOT_MODEL` | `gemini-3.5-flash` | The Gemini model (`gemini-3.5-flash-lite` when that one is busy). |
 | `AGENTPASS_ISSUER` | `http://localhost:8080` | AgentPass, exactly as in `iss`. |
 | `AGENTPASS_CLIENT_ID`, `AGENTPASS_CLIENT_SECRET` | none | MediBot's agent client (step 1). |
 | `REDIRECT_URI` | `http://localhost:3001/callback` | Must be the agent's redirect URI. |
@@ -70,7 +70,7 @@ Any URL other than localhost must be https: the secret and the tokens travel to 
 | `tokens.py` | MediBot's own token (client credentials) and the small token per scope (Token Exchange). |
 | `tools.py` | The MCP tools, each called with its own small token; `pay_for_order` for payments. |
 | `ciba.py` | Asking Kasun to approve a payment on his phone, and waiting for his answer. |
-| `medibot.py` | The agent: Claude in a LangGraph loop (think → call a tool → read the result → answer). |
+| `medibot.py` | The agent: Gemini in a LangGraph loop (think → call a tool → read the result → answer). |
 
 **Logging in.** `/login` sends the browser to AgentPass with PKCE (S256), a one-time `state` and a `nonce`, kept on
 this server. `/callback` checks `state` (the login started here), `iss` (RFC 9207: from our AgentPass), swaps the code
@@ -121,7 +121,7 @@ AgentPass answers at once without asking.
 uv run ruff check . && uv run ruff format --check . && uv run pytest
 ```
 
-No AgentPass, MCP server or Anthropic key is needed: `tests/conftest.py` is a fake AgentPass that signs real ES256
+No AgentPass, MCP server or Gemini key is needed: `tests/conftest.py` is a fake AgentPass that signs real ES256
 tokens and answers like the real one.
 
 - `test_oauth.py`: forged, replayed or misdirected tokens (nonce, audience, issuer, `typ`, `at_hash`, HS256, another

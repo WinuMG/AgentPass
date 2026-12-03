@@ -45,7 +45,7 @@ The audit log can never be deleted (a database trigger refuses it), so every dem
    . scripts/demo-env.ps1; cd medibot/mcp-server; uv run python server.py
    ```
 
-5. **MediBot**: put `ANTHROPIC_API_KEY` in `medibot/agent/.env`, then `cd medibot/agent; uv run python medibot.py`
+5. **MediBot**: put `GEMINI_API_KEY` in `medibot/agent/.env`, then `cd medibot/agent; uv run python medibot.py`
    (http://localhost:3001).
 
 6. **The console**: `cd console; $env:AGENTPASS_URL = "https://<tunnel-host>"; npm run dev`. Log in as

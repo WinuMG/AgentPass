@@ -1,4 +1,4 @@
-"""MediBot, the AI agent: Claude (through LangChain) in a small LangGraph loop.
+"""MediBot, the AI agent: Google Gemini (through LangChain) in a small LangGraph loop.
 
     think (the model) -> call a tool -> read the result -> think again ... -> answer
 
@@ -16,11 +16,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage, trim_messages
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
@@ -28,7 +28,8 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from settings import Settings
 
 CLINIC_TIME = timezone(timedelta(hours=5, minutes=30), "Asia/Colombo")
-MAX_TOKENS = 1024
+# Gemini counts its thinking inside this limit, so it is larger than a short answer needs.
+MAX_TOKENS = 4096
 MAX_HISTORY_MESSAGES = 40
 # Model -> tools -> model ... at most this many steps per message, so a confused model cannot loop for ever.
 RECURSION_LIMIT = 16
@@ -45,11 +46,14 @@ Rules:
 - Keep answers short and friendly. Show prices in LKR. Times are Sri Lanka time."""
 
 
-def make_model(settings: Settings) -> ChatAnthropic:
-    return ChatAnthropic(
+def make_model(settings: Settings) -> ChatGoogleGenerativeAI:
+    # Gemini 3 sends a "thought signature" with each tool call; LangChain keeps it on the AIMessage and the
+    # checkpointer stores that message as it is, so the model gets it back on the next step.
+    return ChatGoogleGenerativeAI(
         model=settings.model,
-        api_key=settings.anthropic_api_key,
-        max_tokens=MAX_TOKENS,
+        google_api_key=settings.gemini_api_key,
+        max_output_tokens=MAX_TOKENS,
+        thinking_level="low",  # short tool-using chats: fast answers matter more than deep reasoning
         timeout=60,
         max_retries=2,
     )

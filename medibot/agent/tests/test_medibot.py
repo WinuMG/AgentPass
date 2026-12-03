@@ -6,13 +6,16 @@ import asyncio
 
 import httpx
 import pytest
+from conftest import CLIENT_ID, CLIENT_SECRET, make_settings
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.checkpoint.memory import InMemorySaver
 
-from medibot import SYSTEM_PROMPT, build_graph, close_unanswered_tool_calls
+from medibot import MAX_TOKENS, SYSTEM_PROMPT, build_graph, close_unanswered_tool_calls, make_model
 from sessions import Session
+from settings import Settings
 from tools import current_session, refusal
 
 pytestmark = pytest.mark.anyio
@@ -145,3 +148,22 @@ def test_answered_tool_calls_are_left_alone():
         ToolMessage("done", tool_call_id="c1"),
     ]
     assert close_unanswered_tool_calls(messages) == messages
+
+
+def test_the_model_is_gemini_with_the_settings_key_and_model():
+    model = make_model(make_settings(gemini_api_key="test-key", model="gemini-3.5-flash"))
+    assert isinstance(model, ChatGoogleGenerativeAI)
+    assert model.model.removeprefix("models/") == "gemini-3.5-flash"
+    assert model.google_api_key.get_secret_value() == "test-key"
+    assert model.max_output_tokens == MAX_TOKENS
+
+
+def test_the_gemini_key_and_model_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("AGENTPASS_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("AGENTPASS_CLIENT_SECRET", CLIENT_SECRET)
+    monkeypatch.setenv("GEMINI_API_KEY", "env-key")
+    monkeypatch.delenv("MEDIBOT_MODEL", raising=False)
+    settings = Settings.from_env()
+    assert settings.gemini_api_key == "env-key"
+    assert settings.model == "gemini-3.5-flash"
+    assert "env-key" not in repr(settings)

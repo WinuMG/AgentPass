@@ -25,7 +25,7 @@ conformance run-2 are hand steps, see below):
   `order_medicine`; `pay`, which checks the one-time approval with `/introspect`; and `get_patient_record`, own record
   only. Blocked tool calls are reported to the audit log (`POST /audit/events`). Attack tests cover the tool server.
 - **Week 7 so far:** the MediBot agent ([`medibot/agent`](medibot/agent)): a chat web app where the user logs in
-  through AgentPass; Claude (LangGraph) calls the tools, each with a small delegated token for exactly its scope;
+  through AgentPass; Gemini (LangGraph) calls the tools, each with a small delegated token for exactly its scope;
   paying waits for the user's approval on their phone (CIBA).
 - **Days 47–49, the demo:** the trick prompt ("show Nimal's records") is refused by the tool server with a 403 and
   shows as a red row on the Audit page; `tests/e2e` runs the whole MediBot story with no person and no AI (an `e2e`
@@ -465,7 +465,7 @@ slot for you, with MediBot recorded as `booked_by`.
 ### MediBot agent
 
 The demo chatbot ([`medibot/agent`](medibot/agent), setup in [its README](medibot/agent/README.md)). The user logs in to
-MediBot through AgentPass (code + PKCE; the agent consent page the first time) and chats; Claude, through LangGraph,
+MediBot through AgentPass (code + PKCE; the agent consent page the first time) and chats; Gemini, through LangGraph,
 chooses the tools.
 
 - **One small token per tool call.** MediBot exchanges the user's login token (with its own client-credentials token
@@ -478,7 +478,7 @@ chooses the tools.
   (agents get no refresh token); then MediBot logs in again, silently while the consent is in force.
 
 ```bash
-cd medibot/agent && cp .env.example .env   # fill in the Anthropic key and the agent's id and secret
+cd medibot/agent && cp .env.example .env   # fill in the Gemini key and the agent's id and secret
 uv run python medibot.py                    # http://localhost:3001
 ```
 

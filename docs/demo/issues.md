@@ -27,5 +27,5 @@ should be tracked there.
 
 ## Still to do by the user (Milestone 4)
 
-- Three timed rehearsals with the real AI (an Anthropic key) and the phone, each under 3 minutes, logged in the
+- Three timed rehearsals with the real AI (a Gemini key) and the phone, each under 3 minutes, logged in the
   table at the end of [README.md](README.md). Add anything new to the table above.
