@@ -68,6 +68,14 @@ agentpass:
   refresh-token-ttl: 30d
   authorization-code-ttl: 60s
   ciba-request-ttl: 2m
+  # Signing key rotation (FR-17): publish a next key, start signing with it later, delete the old one once every token
+  # it signed has expired. Admins can do each step by hand: /admin/api/keys (see README, "Key rotation").
+  keys:
+    rotation-cron: ${AGENTPASS_KEY_ROTATION_CRON:0 15 3 * * *} # daily job, server time; "-" turns it off
+    rotation-period: 30d      # a key signs this long before the job publishes a next key
+    next-key-min-age: 1d      # a next key is published this long before the job promotes it
+    min-publish-time: 10m     # an admin may promote earlier only with force=true (must exceed the 5-min JWKS cache)
+    retired-key-margin: 1h    # a retired key stays published for the longest token lifetime plus this
   # The APIs AgentPass issues tokens for (RFC 8707 "resource"): a token's aud is one of these names, and it holds only
   # the scopes listed for it. Every API must refuse tokens whose aud is not its own name.
   resources:

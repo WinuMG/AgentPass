@@ -64,7 +64,14 @@ public enum AuditEventType {
     ADMIN_USER_DISABLED("admin.user_disabled", Set.of("admin_id")),
     ADMIN_USER_ENABLED("admin.user_enabled", Set.of("admin_id")),
     ADMIN_USER_DELETED("admin.user_deleted", Set.of("admin_id")),
-    ADMIN_TOTP_RESET("admin.totp_reset", Set.of("admin_id"));
+    ADMIN_TOTP_RESET("admin.totp_reset", Set.of("admin_id")),
+
+    // Signing keys (FR-17). by: admin or scheduler; admin_id only when an admin acted. Never any key material.
+    KEY_CREATED("key.created", Set.of("kid", "by", "admin_id")),
+    /** kid: the key that signs now; retired_kid: the one that signed before; forced: promoted before its time. */
+    KEY_PROMOTED("key.promoted", Set.of("kid", "retired_kid", "forced", "by", "admin_id")),
+    /** reason: expired (every token it signed has expired) or manual (an admin deleted it, e.g. after a leak). */
+    KEY_DELETED("key.deleted", Set.of("kid", "reason", "by", "admin_id"));
 
     private final String eventType;
     private final Set<String> detailKeys;

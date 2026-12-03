@@ -12,8 +12,8 @@ AgentPass for authorization.
 
 ## Progress
 
-Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 50 (27 Dec)** (the timed demo rehearsals and the
-conformance run-2 are hand steps, see below):
+Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 52 (29 Dec)**, except Day 51, which waits for the
+conformance run-2 (the timed demo rehearsals and the conformance runs are hand steps, see below):
 
 - **Weeks 1–3:** sign-up and login (passwords, passkeys, TOTP), the authorization code flow with PKCE, ES256 tokens,
   `/jwks.json`, ID tokens and `/userinfo`, refresh token rotation, client credentials, `/revoke`, `/introspect`,
@@ -33,6 +33,9 @@ conformance run-2 are hand steps, see below):
   the same way every time; the 3-minute runbook is [docs/demo](docs/demo/README.md).
 - **Day 50, OpenID fixes:** `prompt` (`login`, `none`, `consent`), `max_age`, `POST /authorize`, `request` /
   `request_uri` refused as unsupported, a missing `response_type` is `invalid_request`, and discovery lists all of it.
+- **Day 52, key rotation:** signing keys change without breaking issued tokens (next → active → retired → deleted),
+  by a daily job or by hand through `/admin/api/keys`, and a leaked key can be dropped at once
+  ([Signing key rotation](#signing-key-rotation)).
 
 - **Review of Days 1–43 (2 Dec):** AgentPass trusts `X-Forwarded-For` only from `AGENTPASS_TRUSTED_PROXIES`; a
   login code used twice revokes what it issued; ending a refresh token family stops its access tokens at once; a
@@ -112,6 +115,38 @@ they are stored. It must be Base64 of exactly 32 random bytes; the server refuse
 - Keep the same value across restarts: with a different key the stored signing key cannot be decrypted and the
   server stops at startup. Losing the key means deleting the `signing_keys` rows, which invalidates issued tokens.
 - Tests use a fixed test-only key from `server/src/test/resources/application.properties`.
+
+### Signing key rotation
+
+AgentPass changes its token-signing key without breaking tokens it has already given out (FR-17). A key goes
+`next → active → retired → deleted`:
+
+1. **next**: a new key is published in `/jwks.json` but does not sign yet, so every API can download it first.
+2. **active**: after at least a day (by hand: at least 10 minutes, longer than the 5-minute `/jwks.json` cache) it
+   starts signing. The old key becomes **retired**: it signs nothing, but stays published, so its tokens still check
+   out (a token names its key with `kid`).
+3. **deleted**: once every token it signed has expired (the longest token lifetime, 15 minutes, plus a 1-hour
+   margin).
+
+A daily job (03:15 server time) does all of this by itself: a next key when the active key is 30 days old, the promote
+a day later, and the cleanup. Settings: `agentpass.keys.*` in `application.yml` (`AGENTPASS_KEY_ROTATION_CRON=-` turns
+the job off). With several servers, each runs the job, but the database lets only one make each change, and every
+server follows the new active key within a minute.
+
+Admins can do each step by hand (admin login, as for the console):
+
+| Request | What it does |
+|---|---|
+| `GET /admin/api/keys` | Every key: kid, status, times. Never any key material. |
+| `POST /admin/api/keys/rotate` | Publishes a next key (409 `next_key_exists` if one is waiting). |
+| `POST /admin/api/keys/promote` | The next key starts signing (409 `next_key_too_new` within 10 minutes). |
+| `POST /admin/api/keys/promote?force=true` | The same, at once. |
+| `DELETE /admin/api/keys/{kid}` | Deletes a **retired** key at once: its tokens stop working. |
+
+**If the signing key leaks:** `rotate`, then `promote?force=true`, then `DELETE` the old (now retired) kid. Tokens
+signed with the leaked key stop working at once in AgentPass, and at each API when its copy of `/jwks.json` expires
+(at most 5 minutes); users of those tokens simply get new ones. Every step is in the audit log (`key.created`,
+`key.promoted`, `key.deleted`).
 
 ### Behind a reverse proxy
 

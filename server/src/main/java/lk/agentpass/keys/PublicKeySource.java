@@ -14,13 +14,20 @@ import org.springframework.stereotype.Component;
 /**
  * AgentPass's own public keys for checking token signatures, read from {@link KeyService} (never over HTTP).
  *
- * <p>Kept in memory. An unknown {@code kid} triggers a reload, at most once per {@link #MIN_REFRESH_INTERVAL}, so a
- * stream of tokens with made-up kids cannot turn into a stream of database queries.
+ * <p>Kept in memory, and read again:
+ * <ul>
+ *   <li>when a token names an unknown {@code kid} (a key another instance has just published), at most once per
+ *       {@link #MIN_REFRESH_INTERVAL}, so a stream of tokens with made-up kids cannot turn into a stream of database
+ *       queries;</li>
+ *   <li>after {@link #MAX_AGE}, so a retired key deleted on another instance stops being trusted here too;</li>
+ *   <li>at once after a rotation step on this instance ({@link #invalidate()}).</li>
+ * </ul>
  */
 @Component
 public class PublicKeySource implements JWKSource<SecurityContext> {
 
     static final Duration MIN_REFRESH_INTERVAL = Duration.ofSeconds(5);
+    static final Duration MAX_AGE = Duration.ofMinutes(1);
 
     private final KeyService keyService;
     private final Clock clock;
@@ -35,23 +42,36 @@ public class PublicKeySource implements JWKSource<SecurityContext> {
     @Override
     public List<JWK> get(JWKSelector selector, SecurityContext context) {
         JWKSet current = keys;
-        List<JWK> found = selector.select(current != null ? current : load(true));
+        if (current == null || clock.instant().isAfter(loadedAt.plus(MAX_AGE))) {
+            current = load(false);
+        }
+        List<JWK> found = selector.select(current);
         if (found.isEmpty()) {
-            found = selector.select(load(false));
+            found = selector.select(load(true));
         }
         return found;
     }
 
+    /** Forgets the loaded keys; the next check reads them again. */
+    public void invalidate() {
+        keys = null;
+    }
+
     /**
-     * @param onlyIfMissing load only when nothing is loaded yet; otherwise reload unless the last load was recent
+     * @param unknownKid reload unless the last load was very recent; otherwise reload only when nothing is loaded or
+     *                   the keys are older than {@link #MAX_AGE} (another thread may have just done it)
      */
-    private synchronized JWKSet load(boolean onlyIfMissing) {
+    private synchronized JWKSet load(boolean unknownKid) {
         Instant now = clock.instant();
-        if (keys != null && (onlyIfMissing || now.isBefore(loadedAt.plus(MIN_REFRESH_INTERVAL)))) {
-            return keys;
+        JWKSet current = keys;
+        if (current != null && (unknownKid
+                ? now.isBefore(loadedAt.plus(MIN_REFRESH_INTERVAL))
+                : !now.isAfter(loadedAt.plus(MAX_AGE)))) {
+            return current;
         }
-        keys = keyService.publicJwks();
+        current = keyService.publicJwks();
+        keys = current;
         loadedAt = now;
-        return keys;
+        return current;
     }
 }

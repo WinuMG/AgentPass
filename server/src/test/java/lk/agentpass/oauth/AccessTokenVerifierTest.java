@@ -205,6 +205,23 @@ class AccessTokenVerifierTest {
         assertThat(movable.verify(jwt.serialize())).isInstanceOf(Verified.class);
     }
 
+    @Test
+    void aKeyDeletedElsewhereStopsBeingTrustedAfterAMinute() throws Exception {
+        MovableClock clock = new MovableClock(NOW);
+        AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents,
+                clients, clock, properties());
+        String token = token(claims -> { });
+        assertThat(movable.verify(token)).isInstanceOf(Verified.class);
+        // Another instance deletes the (retired) key.
+        when(keyService.publicJwks()).thenReturn(new JWKSet(List.of()));
+
+        clock.advance(Duration.ofSeconds(59));
+        assertThat(movable.verify(token)).as("still the copy in memory").isInstanceOf(Verified.class);
+
+        clock.advance(Duration.ofSeconds(2));
+        assertThat(movable.verify(token)).isInstanceOf(Rejected.class);
+    }
+
     /** A clock a test can move forward. */
     private static final class MovableClock extends Clock {
 

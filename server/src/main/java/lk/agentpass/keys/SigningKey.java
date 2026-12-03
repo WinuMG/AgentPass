@@ -54,24 +54,33 @@ public class SigningKey {
     }
 
     private SigningKey(String kid, String algorithm, byte[] privateKeyEncrypted, String publicJwk, String status,
-            Instant activatedAt) {
+            Instant createdAt, Instant activatedAt) {
         this.kid = kid;
         this.algorithm = algorithm;
         this.privateKeyEncrypted = privateKeyEncrypted;
         this.publicJwk = publicJwk;
         this.status = status;
+        this.createdAt = createdAt;
         this.activatedAt = activatedAt;
     }
 
     /** A new key that signs from now on. */
     static SigningKey active(String kid, String algorithm, byte[] privateKeyEncrypted, String publicJwk,
             Instant now) {
-        return new SigningKey(kid, algorithm, privateKeyEncrypted, publicJwk, STATUS_ACTIVE, now);
+        return new SigningKey(kid, algorithm, privateKeyEncrypted, publicJwk, STATUS_ACTIVE, now, now);
     }
 
+    /** A new key that is published in {@code /jwks.json} but does not sign yet (key rotation, step 1). */
+    static SigningKey next(String kid, String algorithm, byte[] privateKeyEncrypted, String publicJwk, Instant now) {
+        return new SigningKey(kid, algorithm, privateKeyEncrypted, publicJwk, STATUS_NEXT, now, null);
+    }
+
+    /** The time comes from the shared {@code Clock} (so tests can age a key); this is only a fallback. */
     @PrePersist
     void onCreate() {
-        createdAt = Instant.now();
+        if (createdAt == null) {
+            createdAt = Instant.now();
+        }
     }
 
     public String getKid() {

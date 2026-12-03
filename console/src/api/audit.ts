@@ -88,6 +88,9 @@ const EVENT_TEXT: Record<string, string> = {
   'admin.user_enabled': 'Account enabled',
   'admin.user_deleted': 'Account deleted',
   'admin.totp_reset': '2-step reset by admin',
+  'key.created': 'Signing key created',
+  'key.promoted': 'Signing key changed',
+  'key.deleted': 'Signing key deleted',
 }
 
 export const eventText = (type: string) => EVENT_TEXT[type] ?? type
