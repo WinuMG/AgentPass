@@ -28,10 +28,13 @@ public class AuditService {
 
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
+    private final AuditMetrics metrics;
     private final TransactionTemplate withCaller;
     private final TransactionTemplate onItsOwn;
 
-    public AuditService(JdbcTemplate jdbc, JsonMapper json, PlatformTransactionManager transactions) {
+    public AuditService(JdbcTemplate jdbc, JsonMapper json, PlatformTransactionManager transactions,
+            AuditMetrics metrics) {
+        this.metrics = metrics;
         this.jdbc = jdbc;
         this.json = json;
         this.withCaller = new TransactionTemplate(transactions);
@@ -53,7 +56,11 @@ public class AuditService {
         }
         String ip = event.ip() != null ? event.ip() : currentRequestIp();
         TransactionTemplate transaction = event.result() == AuditResult.SUCCESS ? withCaller : onItsOwn;
-        transaction.executeWithoutResult(status -> insert(event, ip));
+        transaction.executeWithoutResult(status -> {
+            insert(event, ip);
+            // Counted when this transaction commits (see AuditMetrics), so a rolled-back action is never counted.
+            metrics.count(event);
+        });
     }
 
     private void insert(AuditEvent event, String ip) {

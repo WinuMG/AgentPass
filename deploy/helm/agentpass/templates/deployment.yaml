@@ -16,6 +16,10 @@ spec:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        # Prometheus inside the cluster reads the metrics from the management port (never in the Service).
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.management.port | quote }}
+        prometheus.io/path: /actuator/prometheus
     spec:
       securityContext:
         runAsNonRoot: true
@@ -26,6 +30,9 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            # Health and metrics only. Not in the Service, so the ingress can never route to it.
+            - name: management
+              containerPort: {{ .Values.management.port }}
           envFrom:
             - configMapRef:
                 name: {{ include "agentpass.fullname" . }}
@@ -34,13 +41,13 @@ spec:
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: http
+              port: management
             initialDelaySeconds: 10
             periodSeconds: 5
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: http
+              port: management
             initialDelaySeconds: 30
             periodSeconds: 10
           resources:

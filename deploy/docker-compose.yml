@@ -3,6 +3,8 @@
 #     docker compose -f deploy/docker-compose.yml up -d
 #   Everything, including the AgentPass server image:
 #     docker compose -f deploy/docker-compose.yml --profile app up -d --build
+#   Monitoring (Prometheus, Grafana, Tempo), see README "Monitoring":
+#     docker compose -f deploy/docker-compose.yml --profile monitoring up -d
 services:
   postgres:
     image: postgres:16
@@ -44,5 +46,57 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
 
+  # Monitoring (Day 54), only with --profile monitoring. Every port is bound to this computer only (127.0.0.1).
+  #   Prometheus  http://localhost:9090  reads AgentPass's /actuator/prometheus on its management port every 5 s
+  #   Grafana     http://localhost:3002  dashboard "AgentPass" (3001 is the MediBot agent)
+  #   Tempo       :4318 (OTLP/HTTP) and :4317 (gRPC) receive traces from the OpenTelemetry Java agent
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.16.0
+    # Prometheus does not read environment variables in its config, so the target is filled in before it starts.
+    # AGENTPASS_METRICS_TARGET: host.docker.internal:9091 (AgentPass on this computer, the default) or server:9091
+    # (the "app" profile above).
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        sed "s|__AGENTPASS_METRICS_TARGET__|$${AGENTPASS_METRICS_TARGET}|" /etc/prometheus/prometheus.tmpl.yml
+        > /tmp/prometheus.yml
+        && exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus
+        --storage.tsdb.retention.time=7d
+    environment:
+      AGENTPASS_METRICS_TARGET: ${AGENTPASS_METRICS_TARGET:-host.docker.internal:9091}
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.tmpl.yml:ro
+      - prometheus-data:/prometheus
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:9090:9090"]
+
+  tempo:
+    profiles: [monitoring]
+    image: grafana/tempo:3.1.1
+    command: ["-target=all", "-config.file=/etc/tempo.yml"]
+    volumes:
+      - ./tempo/tempo.yml:/etc/tempo.yml:ro
+      - tempo-data:/var/tempo
+    ports: ["127.0.0.1:3200:3200", "127.0.0.1:4317:4317", "127.0.0.1:4318:4318"]
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:13.3.2
+    environment:
+      # Local only. Anyone on this computer may look (Viewer) without logging in; changes need the admin login.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/agentpass.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboard.json:/var/lib/grafana/dashboards/agentpass.json:ro
+    ports: ["127.0.0.1:3002:3000"]
+    depends_on: [prometheus, tempo]
+
 volumes:
   pgdata:
+  prometheus-data:
+  tempo-data:

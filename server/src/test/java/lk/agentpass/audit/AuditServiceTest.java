@@ -20,7 +20,7 @@ class AuditServiceTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final AuditService audit = new AuditService(jdbc, JsonMapper.builder().build(),
-            mock(PlatformTransactionManager.class));
+            mock(PlatformTransactionManager.class), mock(AuditMetrics.class));
 
     @Test
     void aDetailKeyTheEventDoesNotAllowIsRefusedAndNothingIsWritten() {

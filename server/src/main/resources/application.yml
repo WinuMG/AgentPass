@@ -49,6 +49,11 @@ server:
         same-site: lax
 
 management:
+  # Health and metrics live on their own port, never published to the internet (Kubernetes probes and Prometheus
+  # reach it inside the cluster). Prometheus reads /actuator/prometheus there without logging in; the public port
+  # does not serve actuator at all. config.SecurityConfig unlocks the metrics only when this port is separate.
+  server:
+    port: ${MANAGEMENT_PORT:9091}
   endpoints:
     web:
       exposure:
@@ -60,6 +65,16 @@ management:
   observations:
     key-values:
       application: agentpass
+  metrics:
+    distribution:
+      # Buckets for p99 per endpoint in Grafana (histogram_quantile). Bounded to 1 ms .. 2 s so the bucket count
+      # stays small.
+      percentiles-histogram:
+        http.server.requests: true
+      minimum-expected-value:
+        http.server.requests: 1ms
+      maximum-expected-value:
+        http.server.requests: 2s
 
 agentpass:
   issuer: ${AGENTPASS_ISSUER:http://localhost:8080}
@@ -109,3 +124,7 @@ agentpass:
 logging:
   level:
     lk.agentpass: INFO
+  pattern:
+    # With the OpenTelemetry agent (README, "Monitoring"), each line names its trace: search it in Grafana → Tempo.
+    # Without the agent there is no trace id, and nothing is printed.
+    correlation: "%replace(trace=%X{trace_id} ){'^trace= $', ''}"

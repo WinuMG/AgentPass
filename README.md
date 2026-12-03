@@ -101,7 +101,8 @@ Run the whole stack in containers instead:
 docker compose -f deploy/docker-compose.yml --profile app up -d --build
 ```
 
-Check it is up: `curl http://localhost:8080/actuator/health`
+Check it is up: `curl http://localhost:9091/actuator/health` (health and metrics are on their own port,
+`MANAGEMENT_PORT`, see [Monitoring](#monitoring))
 
 ### Master key
 
@@ -575,6 +576,61 @@ and "Only this agent" shortcuts. **Auto-refresh** asks again 5 seconds after eac
 hidden, and shows when it last updated. The API is `GET /admin/api/audit?type&userId&agentId&from&to&result&page&size`
 (ISO-8601 times, both ends included; newest first; at most 100 per page; a filter that does not parse is a 400 with
 field errors) and `GET /admin/api/audit/options` for the event types and results.
+
+### Monitoring
+
+![Grafana dashboard during a k6 load test](docs/images/grafana.png)
+
+**Health and metrics have their own port**, `MANAGEMENT_PORT` (default **9091**), which is never published to the
+internet (in Kubernetes it is not in the Service; probes and Prometheus reach it inside the cluster). The public port
+does not serve `/actuator` at all:
+
+```powershell
+curl http://localhost:9091/actuator/health          # {"status":"UP",...}
+curl http://localhost:9091/actuator/prometheus      # metrics, no login (internal port only)
+curl -i http://localhost:8091/actuator/prometheus   # 404 on the public port
+```
+
+AgentPass's own counters, counted from the audit log (so the two never disagree; a rolled-back action is not
+counted):
+
+| Metric | Labels |
+|---|---|
+| `agentpass_tokens_issued_total` | `grant_type`: authorization_code, refresh_token, client_credentials, ciba, token_exchange |
+| `agentpass_login_failures_total` | `method` (password, passkey, totp), `reason` (bad_password, bad_passkey, bad_code, unknown_account, disabled, rate_limited) |
+| `agentpass_ciba_decisions_total` | `decision`: approved, denied |
+
+Time per endpoint comes from Spring Boot (`http_server_requests_seconds`, with buckets for p99). Label values come
+from fixed lists only, so no email or other input ever becomes a label.
+
+**Prometheus, Grafana and Tempo** (all bound to this computer only):
+
+```powershell
+docker compose -f deploy/docker-compose.yml --profile monitoring up -d
+# AgentPass's management port is not 9091? $env:AGENTPASS_METRICS_TARGET = 'host.docker.internal:<port>' first.
+```
+
+- Grafana: http://localhost:3002, dashboard **AgentPass** (tokens per second by grant, p99 per endpoint, login
+  failures, CIBA approved vs denied, requests per second). It is loaded from `deploy/grafana/dashboard.json` at start
+  (provisioning); to change it, edit that file. Port 3002, because the MediBot agent uses 3001.
+- Prometheus: http://localhost:9090 (Status → Targets: `agentpass` must be UP).
+
+**Traces** (one per request, with its SQL and Redis calls) come from the OpenTelemetry Java agent, no code needed:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/get-otel-agent.ps1   # once: tools/opentelemetry-javaagent.jar, SHA-256 checked
+$env:OTEL_SERVICE_NAME = 'agentpass'
+$env:OTEL_EXPORTER_OTLP_ENDPOINT = 'http://localhost:4318'
+$env:OTEL_EXPORTER_OTLP_PROTOCOL = 'http/protobuf'
+$env:OTEL_METRICS_EXPORTER = 'none'   # metrics stay on Prometheus
+$env:OTEL_LOGS_EXPORTER = 'none'      # Tempo stores traces only
+java -javaagent:tools/opentelemetry-javaagent.jar -jar server/target/agentpass-0.1.0-SNAPSHOT.jar
+```
+
+In Grafana: Explore → Tempo → Search, service `agentpass`. With the agent, each log line starts with
+`trace=<id>`: paste the id into Tempo to see that request. SQL in traces has its values replaced by `?`.
+
+Live check: run `k6 run tests/k6/token.js` (with `BASE_URL`) and watch the panels move.
 
 ## Build and test
 

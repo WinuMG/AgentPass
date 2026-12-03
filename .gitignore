@@ -34,3 +34,6 @@ tests/k6/*.json
 
 # Raw conformance exports: they contain client secrets, tokens and codes. Only results.md is committed.
 tests/conformance/*/raw/
+
+# Downloaded tools, e.g. the OpenTelemetry Java agent (scripts/get-otel-agent.ps1)
+tools/

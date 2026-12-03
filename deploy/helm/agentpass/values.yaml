@@ -9,6 +9,10 @@ service:
   type: ClusterIP
   port: 8080
 
+# Health probes and Prometheus metrics (/actuator/*) are served on this port only, inside the cluster.
+management:
+  port: 9091
+
 config:
   issuer: http://agentpass.local
   dbUrl: jdbc:postgresql://postgres:5432/agentpass

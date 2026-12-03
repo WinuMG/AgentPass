@@ -1,0 +1,11 @@
+# Loads every dashboard file in /var/lib/grafana/dashboards (deploy/grafana/dashboard.json is mounted there).
+apiVersion: 1
+
+providers:
+  - name: AgentPass
+    folder: AgentPass
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

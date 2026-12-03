@@ -11,3 +11,4 @@ data:
   REDIS_PORT: {{ .Values.config.redisPort | quote }}
   COOKIE_SECURE: {{ .Values.config.cookieSecure | quote }}
   AGENTPASS_TRUSTED_PROXIES: {{ .Values.config.trustedProxies | quote }}
+  MANAGEMENT_PORT: {{ .Values.management.port | quote }}

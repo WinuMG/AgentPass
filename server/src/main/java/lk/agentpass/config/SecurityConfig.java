@@ -3,8 +3,10 @@ package lk.agentpass.config;
 import java.time.Duration;
 import java.util.List;
 import lk.agentpass.web.SpaPages;
+import org.springframework.boot.actuate.autoconfigure.web.server.ManagementPortType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -26,10 +28,18 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, CsrfTokenRepository csrfTokenRepository)
-            throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, CsrfTokenRepository csrfTokenRepository,
+            Environment environment) throws Exception {
+        // Metrics are served only on the separate management port (MANAGEMENT_PORT, default 9091), which is never
+        // published to the internet; there Prometheus reads them without logging in. When actuator shares the public
+        // port (tests), /actuator/prometheus stays locked.
+        boolean metricsOnOwnPort = ManagementPortType.get(environment) == ManagementPortType.DIFFERENT;
         http
-                .authorizeHttpRequests(auth -> auth
+                .authorizeHttpRequests(auth -> {
+                    if (metricsOnOwnPort) {
+                        auth.requestMatchers("/actuator/prometheus").permitAll();
+                    }
+                    auth
                         .requestMatchers(
                                 "/.well-known/**",
                                 "/jwks.json",
@@ -52,7 +62,8 @@ public class SecurityConfig {
                         // Trusted APIs report blocked attempts; oauth.AuditEventsController checks their credentials.
                         .requestMatchers(HttpMethod.POST, "/audit/events").permitAll()
                         // Locked down until each feature adds its own rules.
-                        .anyRequest().denyAll())
+                        .anyRequest().denyAll();
+                })
                 // Single-page app CSRF: the token is in the XSRF-TOKEN cookie, and the React app sends it back in
                 // the X-XSRF-TOKEN header on every POST. A page on another site can neither read the cookie nor
                 // set the header.

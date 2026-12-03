@@ -54,6 +54,7 @@ cd <repo>\server; .\mvnw.cmd package -DskipTests
 ```powershell
 # (creates the database agentpass_conformance once, then:)
 $env:PORT = '8090'
+$env:MANAGEMENT_PORT = '9191'                             # health/metrics; 9091 may be your normal AgentPass
 $env:AGENTPASS_ISSUER = 'https://host.docker.internal:9443'
 $env:AGENTPASS_WEBAUTHN_RP_ID = 'localhost'                # passkeys only on http://localhost:8090
 $env:AGENTPASS_WEBAUTHN_ORIGINS = 'http://localhost:8090'
