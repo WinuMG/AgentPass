@@ -1,0 +1,7 @@
+# The e2e profile (Day 47): ONLY for the automated end-to-end test (tests/e2e) on this computer.
+#   ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev,e2e"
+# It turns OFF the passkey check on payment approvals (ciba.SkippedApprovalConfirmation), so a test can approve
+# without a phone. The server refuses to start with it unless agentpass.issuer is localhost or 127.0.0.1.
+agentpass:
+  # The test polls /token for the approved payment; no need to wait 5 seconds each time.
+  ciba-poll-interval: 1s

@@ -1,7 +1,6 @@
 package lk.agentpass.ciba;
 
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpSession;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -15,13 +14,11 @@ import lk.agentpass.audit.AuditEvent;
 import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.AccountStatus;
-import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.User;
 import lk.agentpass.ciba.CibaRequest.Status;
 import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.oauth.ScopeDescriptions;
 import lk.agentpass.web.ApiProblems;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -30,7 +27,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.util.WebUtils;
 
 /**
  * The user's side of CIBA (FR-13): the requests waiting for their approval, and their decision. Used by the
@@ -42,7 +38,8 @@ import org.springframework.web.util.WebUtils;
  *   <li>{@code POST /api/approvals/{id}} {@code {"decision": "approve" | "deny"}}: 200 {@code {"status": ...}}.
  *       Approving needs a passkey confirmation of this user ({@code /api/auth/passkey/confirm/*}) no older than
  *       {@code agentpass.ciba-confirm-window}, and uses it up: one confirmation, one approval (403
- *       {@code passkey_required}). Denying never needs one. 409 {@code already_decided}, or
+ *       {@code passkey_required}; see {@link ApprovalConfirmation}, which only the {@code e2e} test profile skips).
+ *       Denying never needs one. 409 {@code already_decided}, or
  *       {@code no_longer_valid} when the consent or the agent ended meanwhile; 400 {@code invalid_decision}.</li>
  * </ul>
  * Every path answers 401 {@code not_logged_in} without a session, and 404 {@code not_found} for a request that is
@@ -57,18 +54,17 @@ public class ApprovalsController {
     private final AgentConsentService consents;
     private final AuditService audit;
     private final Clock clock;
-    private final Duration confirmWindow;
+    private final ApprovalConfirmation confirmation;
 
     public ApprovalsController(AccountStatus accounts, CibaRequests requests, AgentAccess agents,
-            AgentConsentService consents, AuditService audit, Clock clock,
-            @Value("${agentpass.ciba-confirm-window:5m}") Duration confirmWindow) {
+            AgentConsentService consents, AuditService audit, Clock clock, ApprovalConfirmation confirmation) {
         this.accounts = accounts;
         this.requests = requests;
         this.agents = agents;
         this.consents = consents;
         this.audit = audit;
         this.clock = clock;
-        this.confirmWindow = confirmWindow;
+        this.confirmation = confirmation;
     }
 
     @GetMapping("/api/approvals")
@@ -122,7 +118,7 @@ public class ApprovalsController {
         }
         boolean approve = "approve".equals(decision);
         if (approve) {
-            if (!useConfirmation(request.getSession(false))) {
+            if (!confirmation.use(request.getSession(false))) {
                 return ApiProblems.problem(HttpStatus.FORBIDDEN, "passkey_required",
                         "Confirm it's you with your passkey to approve");
             }
@@ -142,7 +138,7 @@ public class ApprovalsController {
                                 .withAgent(ticket.agentId(), ticket.clientId())
                                 .withScopes(ticket.scopes())
                                 .withDetails(Map.of("request_id", ticket.requestId(),
-                                        "binding_message", ticket.bindingMessage(), "method", "passkey"))
+                                        "binding_message", ticket.bindingMessage(), "method", confirmation.method()))
                         : AuditEvent.of(AuditEventType.CIBA_DENIED)
                                 .withUser(userId)
                                 .withAgent(ticket.agentId(), ticket.clientId())
@@ -154,20 +150,6 @@ public class ApprovalsController {
         };
     }
 
-    /**
-     * Takes the session's passkey confirmation if it is fresh. It is removed either way: a confirmation is good for
-     * one approval only.
-     */
-    private boolean useConfirmation(HttpSession session) {
-        if (session == null) {
-            return false;
-        }
-        synchronized (WebUtils.getSessionMutex(session)) {
-            Object confirmedAt = session.getAttribute(SessionKeys.PASSKEY_CONFIRMED_AT);
-            session.removeAttribute(SessionKeys.PASSKEY_CONFIRMED_AT);
-            return confirmedAt instanceof Instant at && !at.isBefore(clock.instant().minus(confirmWindow));
-        }
-    }
 
     /** The agent may still act and the very consent the request stood on is still in force. */
     private boolean stillValid(CibaRequest ticket) {

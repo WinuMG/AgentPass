@@ -83,6 +83,9 @@
   `test_the_ai_cannot_call_pay_directly`, `test_an_order_not_placed_in_this_chat_is_not_paid`)
 - [x] Two chats running at once never see each other's session or tokens
   (`test_medibot.py::test_two_chats_at_once_each_see_their_own_session_inside_tools`)
+- [x] The `e2e` profile, which lets an approval skip the passkey, cannot run with an issuer that is not this computer
+  (`localhost` / `127.0.0.1`), warns at startup, and audits each such approval as `method: "none (e2e profile)"`;
+  without the profile the passkey is still required (`E2eProfileTest`, `CibaFlowTest`)
 - [x] `prompt=login` and `max_age` force a new login, but only once per request (no login loop); `prompt=none` never
   shows a page; a request object is refused, not silently ignored (`AuthorizePromptTest`,
   `AuthorizeRequestValidatorTest`)

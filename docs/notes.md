@@ -128,6 +128,9 @@
 
 ## Day 50 (27 Dec 2026): OpenID Connect `prompt` and `max_age`
 
+- Learned: a security check that tests must skip belongs behind an interface with two implementations, not an
+  `if`. The `e2e` profile swaps in an approval check that needs no passkey, and it guards itself: it will not start
+  with an issuer off this computer, and it writes its own name into the audit log.
 - Learned: `prompt=login` and `max_age` loop for ever if done naively. After the new login the browser comes back
   with the same request, which asks for a new login again. The fix is to remember when the server asked
   (`LOGIN_REQUESTED_AT`) and accept a login made after that, once.
