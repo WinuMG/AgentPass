@@ -19,6 +19,12 @@ public final class SessionKeys {
     public static final String CONTINUE = "agentpass.continue";
 
     /**
+     * Where a login that did not come from {@code /authorize} should end: {@code "console"} (the admin console) or
+     * nothing (the account page). Only ever this word, never an address; see {@link SessionLogin}.
+     */
+    public static final String LOGIN_TARGET = "agentpass.loginTarget";
+
+    /**
      * When {@code /authorize} last sent the user to log in ({@link java.time.Instant}). An app that asks for a new
      * login ({@code prompt=login}, or a {@code max_age} older than the login) is satisfied by a login made after
      * this; without it the request would send the user back to the login page forever. Used up by the next

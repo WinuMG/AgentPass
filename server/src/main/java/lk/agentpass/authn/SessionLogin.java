@@ -6,11 +6,16 @@ import jakarta.servlet.http.HttpSession;
 import java.time.Clock;
 import java.util.Set;
 import java.util.UUID;
+import lk.agentpass.config.ConsoleSettings;
 import lk.agentpass.web.CsrfTokens;
 import org.springframework.stereotype.Component;
 
 /**
  * Logs a user in to this browser session, the same way for every login method (password, password + TOTP, passkey).
+ *
+ * <p>Where the browser goes afterwards ({@link #nextPage}): back to the {@code /authorize} request that sent the
+ * user here; else, for a login started from the admin console, back to the console, but only for an admin with a
+ * strong login (the console accepts nothing less); else the account page.
  */
 @Component
 public class SessionLogin {
@@ -25,12 +30,32 @@ public class SessionLogin {
     /** Where the browser goes for the second step. */
     public static final String MFA_PAGE = "/mfa";
 
+    /** The one target a login request may name. */
+    public static final String CONSOLE = "console";
+
     private final CsrfTokens csrfTokens;
     private final Clock clock;
+    private final UserRepository users;
+    private final ConsoleSettings console;
 
-    public SessionLogin(CsrfTokens csrfTokens, Clock clock) {
+    public SessionLogin(CsrfTokens csrfTokens, Clock clock, UserRepository users, ConsoleSettings console) {
         this.csrfTokens = csrfTokens;
         this.clock = clock;
+        this.users = users;
+        this.console = console;
+    }
+
+    /**
+     * Remembers where this login should end, for the step that completes it (now, or after the 2-step code).
+     *
+     * @param to {@link #CONSOLE}, or anything else (including {@code null}) for the default
+     */
+    public void rememberTarget(HttpServletRequest request, String to) {
+        if (CONSOLE.equals(to)) {
+            request.getSession(true).setAttribute(SessionKeys.LOGIN_TARGET, CONSOLE);
+        } else if (request.getSession(false) != null) {
+            request.getSession(false).removeAttribute(SessionKeys.LOGIN_TARGET);
+        }
     }
 
     public static boolean isStrong(Object loginMethod) {
@@ -51,7 +76,7 @@ public class SessionLogin {
         session.setAttribute(SessionKeys.LOGIN_METHOD, loginMethod);
         // An old CSRF token must not survive a change of who is logged in.
         csrfTokens.rotate(request, response);
-        return nextPage(session);
+        return nextPage(session, userId, loginMethod);
     }
 
     /**
@@ -87,15 +112,26 @@ public class SessionLogin {
     }
 
     /**
-     * Back to the {@code /authorize} request that sent the user here, else the account page. The saved value is
-     * checked again so that nothing but our own {@code /authorize} can ever be the destination (no open redirect).
+     * Back to the {@code /authorize} request that sent the user here; else the console for an admin with a strong
+     * login who came from there; else the account page. The saved values are checked again, and the console address
+     * comes from {@link ConsoleSettings} only, so nothing a browser sends can choose the destination (no open
+     * redirect).
      */
-    private static String nextPage(HttpSession session) {
+    private String nextPage(HttpSession session, UUID userId, String loginMethod) {
         Object saved = session.getAttribute(SessionKeys.CONTINUE);
+        Object target = session.getAttribute(SessionKeys.LOGIN_TARGET);
         session.removeAttribute(SessionKeys.CONTINUE);
+        session.removeAttribute(SessionKeys.LOGIN_TARGET);
         if (saved instanceof String path && (path.equals("/authorize") || path.startsWith("/authorize?"))) {
             return path;
         }
+        if (CONSOLE.equals(target) && isStrong(loginMethod) && isAdmin(userId)) {
+            return console.url();
+        }
         return "/account";
+    }
+
+    private boolean isAdmin(UUID userId) {
+        return users.findById(userId).map(user -> user.isAdmin() && !user.isDisabled()).orElse(false);
     }
 }

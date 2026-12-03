@@ -42,11 +42,17 @@ public class LoginController {
     ResponseEntity<?> login(@RequestBody LoginRequest body, HttpServletRequest request, HttpServletResponse response) {
         LoginResult result = loginService.login(body.email(), body.password(), request.getRemoteAddr());
         return switch (result) {
-            case LoginResult.Success success -> ResponseEntity.ok(new LoginResponse(
-                    sessionLogin.login(request, response, success.userId(), SessionLogin.PASSWORD)));
-            case LoginResult.SecondStepRequired secondStep -> ResponseEntity.ok(new LoginResponse(
-                    sessionLogin.beginSecondStep(request, response, secondStep.userId(),
-                            secondStep.normalizedEmail())));
+            case LoginResult.Success success -> {
+                sessionLogin.rememberTarget(request, body.to());
+                yield ResponseEntity.ok(new LoginResponse(
+                        sessionLogin.login(request, response, success.userId(), SessionLogin.PASSWORD)));
+            }
+            // The target waits in the session for the 2-step code (MfaController finishes the login).
+            case LoginResult.SecondStepRequired secondStep -> {
+                sessionLogin.rememberTarget(request, body.to());
+                yield ResponseEntity.ok(new LoginResponse(sessionLogin.beginSecondStep(request, response,
+                        secondStep.userId(), secondStep.normalizedEmail())));
+            }
             case LoginResult.InvalidCredentials invalid ->
                     ApiProblems.problem(HttpStatus.UNAUTHORIZED, "invalid_credentials", INVALID_CREDENTIALS);
             case LoginResult.Blocked blocked ->

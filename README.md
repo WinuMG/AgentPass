@@ -231,6 +231,12 @@ the AgentPass login page, with a **passkey or password + 2-step verification**. 
 UPDATE users SET is_admin = TRUE WHERE email = 'you@example.com';
 ```
 
+**Logging in from the console:** "Open AgentPass login" opens `/login?to=console` in the same tab. After the login
+(and the 2-step code), an admin with a strong login is sent straight back to the console; everyone else lands on
+their Account page. The console's address comes from AgentPass's setting `AGENTPASS_CONSOLE_URL` (default
+`http://localhost:5174`; https, or plain http on localhost only), never from the link, so the login page cannot be
+used to send people to another site. Admins also find an **Open the admin console** button on their Account page.
+
 The console relies on the session cookie (`SameSite=Lax`, HttpOnly), and the Admin API never allows CORS with
 cookies. In development Vite proxies `/admin/api` and `/api` to `AGENTPASS_URL` (default `http://localhost:8080`;
 for example `AGENTPASS_URL=http://localhost:8090 npm run dev`). **In production the console must be served from the

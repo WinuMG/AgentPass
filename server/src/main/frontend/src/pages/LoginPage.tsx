@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { login } from '../api/auth.ts'
+import { login, type LoginTarget } from '../api/auth.ts'
 import { messageOf } from '../api/client.ts'
 import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
@@ -19,6 +19,8 @@ export default function LoginPage() {
   const [passkeyBusy, setPasskeyBusy] = useState(false)
   // The waiting autofill request; a passkey prompt can only run when it is stopped.
   const autofill = useRef<AbortController | undefined>(undefined)
+  // Opened from the admin console's "Open AgentPass login": after login an admin goes back there.
+  const to: LoginTarget | undefined = params.get('to') === 'console' ? 'console' : undefined
 
   const info = params.has('registered')
     ? 'Account created, please log in'
@@ -30,7 +32,9 @@ export default function LoginPage() {
           ? 'Too many wrong codes. Please log in again.'
           : params.get('mfa') === 'expired'
             ? 'Your sign-in expired. Please log in again.'
-            : undefined
+            : to === 'console'
+              ? 'Log in to open the admin console'
+              : undefined
 
   const goNext = useGoNext()
 
@@ -41,7 +45,7 @@ export default function LoginPage() {
       if (!supported || controller.signal.aborted) {
         return
       }
-      signInWithPasskey({ conditional: true, signal: controller.signal })
+      signInWithPasskey({ conditional: true, signal: controller.signal, to })
         .then(({ next }) => goNext(next))
         .catch((err: unknown) => {
           // A stopped or dismissed autofill request is not an error the user caused.
@@ -51,14 +55,14 @@ export default function LoginPage() {
         })
     })
     return () => controller.abort()
-  }, [goNext])
+  }, [goNext, to])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError(undefined)
     setSubmitting(true)
     try {
-      const { next } = await login({ email, password })
+      const { next } = await login({ email, password, ...(to !== undefined && { to }) })
       goNext(next)
     } catch (err) {
       // The server sends one message for "wrong password" and "unknown email" on purpose.
@@ -73,7 +77,7 @@ export default function LoginPage() {
     setError(undefined)
     setPasskeyBusy(true)
     try {
-      const { next } = await signInWithPasskey()
+      const { next } = await signInWithPasskey({ to })
       goNext(next)
     } catch (err) {
       if (!(err instanceof PasskeyError && err.cancelled)) {

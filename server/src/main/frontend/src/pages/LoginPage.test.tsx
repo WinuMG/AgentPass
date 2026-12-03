@@ -23,6 +23,49 @@ describe('LoginPage', () => {
     await waitFor(() => expect(goToServerPage).toHaveBeenCalledWith(next))
   })
 
+  it('from the admin console: sends to=console and follows the console address the server answers with', async () => {
+    giveCsrfCookie()
+    const fetchMock = mockFetch(jsonResponse(200, { next: 'http://localhost:5174' }))
+    const { user } = renderApp('/login?to=console')
+
+    expect(screen.getByRole('status')).toHaveTextContent('Log in to open the admin console')
+    await user.type(screen.getByLabelText('Email'), 'admin@example.com')
+    await user.type(screen.getByLabelText('Password'), 'correct horse battery')
+    await user.click(screen.getByRole('button', { name: 'Log in' }))
+
+    await waitFor(() => expect(goToServerPage).toHaveBeenCalledWith('http://localhost:5174'))
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toEqual({
+      email: 'admin@example.com',
+      password: 'correct horse battery',
+      to: 'console',
+    })
+  })
+
+  it('from the admin console: keeps to=console on the way to the 2-step page', async () => {
+    giveCsrfCookie()
+    mockFetch(jsonResponse(200, { next: '/mfa' }))
+    const { user } = renderApp('/login?to=console')
+
+    await user.type(screen.getByLabelText('Email'), 'admin@example.com')
+    await user.type(screen.getByLabelText('Password'), 'correct horse battery')
+    await user.click(screen.getByRole('button', { name: 'Log in' }))
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/mfa?to=console'))
+  })
+
+  it('never follows another site unless the login came from the console', async () => {
+    giveCsrfCookie()
+    mockFetch(jsonResponse(200, { next: 'https://evil.example/' }))
+    const { user } = renderApp('/login')
+
+    await user.type(screen.getByLabelText('Email'), 'kasun@example.com')
+    await user.type(screen.getByLabelText('Password'), 'correct horse battery')
+    await user.click(screen.getByRole('button', { name: 'Log in' }))
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/account'))
+    expect(goToServerPage).not.toHaveBeenCalled()
+  })
+
   it('says the account was created after sign-up', () => {
     renderApp('/login?registered')
 

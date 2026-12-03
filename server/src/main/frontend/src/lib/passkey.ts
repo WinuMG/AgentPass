@@ -3,6 +3,7 @@
 // The server sends the options as JSON with binary values in base64url; the browser needs ArrayBuffers. New
 // browsers convert with PublicKeyCredential.parse*OptionsFromJSON and credential.toJSON(); older ones (Safari
 // before 18.4, Firefox before 119) get the small fallback below. Raw browser error messages are never shown.
+import type { LoginTarget } from '../api/auth.ts'
 import { apiPost } from '../api/client.ts'
 import type { PasskeyInfo } from '../api/passkeys.ts'
 
@@ -70,7 +71,8 @@ export async function createPasskey(name?: string): Promise<PasskeyInfo> {
 export async function signInWithPasskey({
   conditional = false,
   signal,
-}: { conditional?: boolean; signal?: AbortSignal } = {}): Promise<{ next: string }> {
+  to,
+}: { conditional?: boolean; signal?: AbortSignal; to?: LoginTarget } = {}): Promise<{ next: string }> {
   const options = await apiPost<Json>('/api/auth/passkey/login/start')
   if (signal?.aborted) {
     throw new PasskeyError('Cancelled or timed out', true)
@@ -88,7 +90,10 @@ export async function signInWithPasskey({
   if (!(credential instanceof PublicKeyCredential)) {
     throw new PasskeyError('Cancelled or timed out', true)
   }
-  return apiPost<{ next: string }>('/api/auth/passkey/login/finish', { credential: credentialJson(credential) })
+  return apiPost<{ next: string }>('/api/auth/passkey/login/finish', {
+    credential: credentialJson(credential),
+    ...(to !== undefined && { to }),
+  })
 }
 
 /**

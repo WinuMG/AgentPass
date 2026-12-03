@@ -11,9 +11,9 @@ describe('AdminGate', () => {
 
     expect(await screen.findByRole('heading', { name: 'Please log in to AgentPass' })).toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'Open AgentPass login' })
-    expect(link).toHaveAttribute('href', 'http://localhost:8080/login')
-    expect(link).toHaveAttribute('target', '_blank')
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    // Same tab: after the login AgentPass sends an admin straight back to the console.
+    expect(link).toHaveAttribute('href', 'http://localhost:8080/login?to=console')
+    expect(link).not.toHaveAttribute('target')
   })
 
   it('says when the account is not an admin', async () => {

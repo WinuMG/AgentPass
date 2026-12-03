@@ -7,9 +7,14 @@ export interface SignupInput {
   confirmPassword: string
 }
 
+/** Where a login should end besides the default: only "console" (the admin console) exists. */
+export type LoginTarget = 'console'
+
 export interface LoginInput {
   email: string
   password: string
+  /** "console" when the login started from the admin console; the server decides the address. */
+  to?: LoginTarget
 }
 
 export interface Account {
@@ -20,6 +25,14 @@ export interface Account {
   loginMethod: string
   /** Two-step verification (an authenticator app code after the password) is on. */
   totpEnabled: boolean
+  /** An admin account (the console still needs a passkey or 2-step login). */
+  admin: boolean
+  /** Where the admin console is; only for admins, otherwise null. */
+  consoleUrl: string | null
+  /** AI agents allowed to act for the user right now (the Connected agents page). */
+  connectedAgents: number
+  /** Agent requests waiting for the user's OK (the Approvals page). */
+  approvalsWaiting: number
 }
 
 /** 201 on success; 400 validation_failed (with errors per field); 409 email_taken. */

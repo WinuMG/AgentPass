@@ -5,8 +5,9 @@ package lk.agentpass.authn;
  *
  * @param email    as typed by the user
  * @param password as typed by the user; never logged
+ * @param to       {@code "console"} when the login started from the admin console; otherwise absent
  */
-public record LoginRequest(String email, String password) {
+public record LoginRequest(String email, String password, String to) {
 
     /** Turns missing fields into empty strings. */
     public LoginRequest {

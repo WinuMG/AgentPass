@@ -73,6 +73,7 @@ public class PasskeyLoginController {
             case Login.LoggedIn loggedIn -> {
                 audit.record(AuditEvent.of(AuditEventType.LOGIN_SUCCESS).withUser(loggedIn.userId()).withIp(ip)
                         .withDetails(Map.of("method", SessionLogin.PASSKEY)));
+                sessionLogin.rememberTarget(request, body.to());
                 yield ResponseEntity.ok(new LoginResponse(
                         sessionLogin.login(request, response, loggedIn.userId(), SessionLogin.PASSKEY)));
             }
@@ -94,7 +95,8 @@ public class PasskeyLoginController {
      * The browser's answer.
      *
      * @param credential {@code PublicKeyCredential.toJSON()}
+     * @param to         {@code "console"} when the login started from the admin console; otherwise absent
      */
-    record FinishRequest(JsonNode credential) {
+    record FinishRequest(JsonNode credential, String to) {
     }
 }

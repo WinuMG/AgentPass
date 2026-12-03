@@ -4,8 +4,15 @@ import { getMe, type UserView } from '../api/users.ts'
 
 // The console has no login form of its own: the admin logs in on the AgentPass login page (password + 2-step, or
 // a passkey) and the session cookie does the rest. Only a fixed URL is linked, never one taken from the address bar,
-// so the console cannot be used as an open redirect.
-const LOGIN_URL = import.meta.env.VITE_AGENTPASS_LOGIN_URL ?? '/login'
+// so the console cannot be used as an open redirect. "to=console" asks AgentPass to send an admin back here after
+// the login (in the same tab); AgentPass takes the console's address from its own settings, not from this link.
+const LOGIN_URL = withConsoleTarget(import.meta.env.VITE_AGENTPASS_LOGIN_URL ?? '/login')
+
+function withConsoleTarget(loginUrl: string): string {
+  const url = new URL(loginUrl, window.location.origin)
+  url.searchParams.set('to', 'console')
+  return loginUrl.startsWith('/') ? `${url.pathname}${url.search}` : url.toString()
+}
 
 type State = { kind: 'loading' } | { kind: 'ready'; me: UserView } | { kind: 'blocked'; error: unknown }
 
@@ -75,7 +82,7 @@ function Blocked({ error, onRetry }: { error: unknown; onRetry: () => void }) {
       <p>{text}</p>
       <div className="actions">
         {(status === 401 || status === 403) && (
-          <a className="button primary" href={LOGIN_URL} target="_blank" rel="noopener noreferrer">
+          <a className="button primary" href={LOGIN_URL}>
             Open AgentPass login
           </a>
         )}

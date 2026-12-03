@@ -348,6 +348,23 @@ class TotpFlowTest {
     // Helpers
 
     /** Turns TOTP on directly (step 0 used); returns the secret. */
+    @Test
+    void anAdminWhoCameFromTheConsoleIsSentBackThereAfterTheCode() throws Exception {
+        // The console's "Open AgentPass login" link is /login?to=console; the login page passes "to" along.
+        jdbc.update("update users set is_admin = true where id = ?", user.getId());
+        String secret = enableTotp();
+        MockHttpSession browser = new MockHttpSession();
+        mvc.perform(post("/api/auth/login").session(browser).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + user.getEmail() + "\",\"password\":\"" + PASSWORD
+                                + "\",\"to\":\"console\"}"))
+                .andExpect(jsonPath("$.next").value("/mfa"));
+
+        mfa(browser, code(secret, 1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.next").value("http://localhost:5174"));
+        // Who else gets the account page (normal users, password-only admins, any other "to") is SessionLoginTest.
+    }
+
     private String enableTotp() {
         String secret = totp.newSecret();
         totp.enable(user.getId(), secret, currentStep() - 5);

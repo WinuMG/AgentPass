@@ -78,6 +78,10 @@ management:
 
 agentpass:
   issuer: ${AGENTPASS_ISSUER:http://localhost:8080}
+  # The admin console (console/). An admin whose login started there is sent back after login; the Account page links
+  # to it for admins. https, or plain http on localhost only.
+  console:
+    url: ${AGENTPASS_CONSOLE_URL:http://localhost:5174}
   access-token-ttl: 15m
   id-token-ttl: 15m
   # Tokens an agent gets for the user (Token Exchange) are shorter than the user's own (security rules, Section 12.1):

@@ -23,6 +23,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -45,6 +46,9 @@ class LoginTest {
 
     @Autowired
     private StringRedisTemplate redis;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     /** MockMvc always calls from 127.0.0.1, so the per-IP counter must start at zero in every test. */
     @BeforeEach
@@ -182,7 +186,15 @@ class LoginTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value(user.getEmail()))
                 .andExpect(jsonPath("$.loginMethod").value("password"))
-                .andExpect(jsonPath("$.authTime").isNotEmpty());
+                .andExpect(jsonPath("$.authTime").isNotEmpty())
+                .andExpect(jsonPath("$.admin").value(false))
+                .andExpect(jsonPath("$.consoleUrl").doesNotExist());
+
+        // An admin's Account page links to the console (its address comes from the server's settings).
+        jdbc.update("update users set is_admin = true where id = ?", user.getId());
+        mvc.perform(get("/api/account").session(session))
+                .andExpect(jsonPath("$.admin").value(true))
+                .andExpect(jsonPath("$.consoleUrl").value("http://localhost:5174"));
     }
 
     @Test
