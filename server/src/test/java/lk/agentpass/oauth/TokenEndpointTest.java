@@ -3,6 +3,7 @@ package lk.agentpass.oauth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.awaitility.Awaitility.await;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -362,6 +363,19 @@ class TokenEndpointTest {
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(body).doesNotContain("access_token");
+    }
+
+    @Test
+    void answersSpringGivesBeforeTheEndpointRunsAreNotCachedEither() throws Exception {
+        // A 405 or 415 never reaches TokenController; Spring Security's default headers still forbid caching.
+        mvc.perform(get("/token"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
+                        containsString("no-store")));
+        mvc.perform(post("/token").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
+                        containsString("no-store")));
     }
 
     // CSRF is off for /token only
