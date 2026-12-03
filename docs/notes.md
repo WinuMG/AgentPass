@@ -130,7 +130,7 @@
   never logged in are now capped (1000), end sooner (10 minutes) and always go first; pending logins are capped and
   `/login` is limited to 20 a minute per address.
 
-## Day 50 (27 Dec 2026): OpenID Connect `prompt` and `max_age`
+## Days 47–50 (24–27 Dec 2026): the full demo and OpenID fixes
 
 - Learned: a security check that tests must skip belongs behind an interface with two implementations, not an
   `if`. The `e2e` profile swaps in an approval check that needs no passkey, and it guards itself: it will not start
@@ -140,3 +140,6 @@
   (`LOGIN_REQUESTED_AT`) and accept a login made after that, once.
 - Learned: a query string written with `+` for spaces is read differently by different readers, so `%20` is used.
   The test for `POST /authorize` caught it.
+- The dry run of the demo found 12 problems, listed with their fixes in `docs/demo/issues.md`. The biggest were the
+  demo script not matching the demo data, and no repeatable set-up (now `scripts/seed_demo.py`).
+- Still by hand: three timed rehearsals with the phone and the real AI (Milestone 4), and conformance run 2.

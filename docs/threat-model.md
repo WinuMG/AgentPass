@@ -86,6 +86,8 @@
 - [x] A flood of MediBot `/login` calls cannot log real users out or grow memory without end: sessions that never
   logged in are capped and evicted first, pending logins are capped, and one address may start 20 logins a minute
   (`medibot/agent/tests/test_sessions.py`, `test_web.py::test_too_many_login_starts_from_one_address_are_slowed_down`)
+- [x] The whole MediBot story holds end to end against the running services, the trick request ("show Nimal's
+  records") included: 403 from the tool server and a denied row in the audit log (`tests/e2e/test_medibot_story.py`)
 - [x] The `e2e` profile, which lets an approval skip the passkey, cannot run with an issuer that is not this computer
   (`localhost` / `127.0.0.1`), warns at startup, and audits each such approval as `method: "none (e2e profile)"`;
   without the profile the passkey is still required (`E2eProfileTest`, `CibaFlowTest`)

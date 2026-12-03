@@ -96,3 +96,15 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q
+
+  demo-tools:
+    # scripts/ and tests/e2e: linted here; the e2e test itself needs every service running (README).
+    name: Demo set-up and e2e test (Python, lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run ruff check scripts tests/e2e
+      - run: uv run ruff format --check scripts tests/e2e
+      - run: uv run pytest --collect-only -q tests/e2e

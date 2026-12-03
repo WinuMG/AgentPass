@@ -12,7 +12,8 @@ AgentPass for authorization.
 
 ## Progress
 
-Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 50 (27 Dec)**:
+Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 50 (27 Dec)** (the timed demo rehearsals and the
+conformance run-2 are hand steps, see below):
 
 - **Weeks 1–3:** sign-up and login (passwords, passkeys, TOTP), the authorization code flow with PKCE, ES256 tokens,
   `/jwks.json`, ID tokens and `/userinfo`, refresh token rotation, client credentials, `/revoke`, `/introspect`,
@@ -26,6 +27,10 @@ Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 50 (27 Dec)**:
 - **Week 7 so far:** the MediBot agent ([`medibot/agent`](medibot/agent)): a chat web app where the user logs in
   through AgentPass; Claude (LangGraph) calls the tools, each with a small delegated token for exactly its scope;
   paying waits for the user's approval on their phone (CIBA).
+- **Days 47–49, the demo:** the trick prompt ("show Nimal's records") is refused by the tool server with a 403 and
+  shows as a red row on the Audit page; `tests/e2e` runs the whole MediBot story with no person and no AI (an `e2e`
+  profile lets the test approve without a passkey, on this computer only); `scripts/seed_demo.py` sets up the demo
+  the same way every time; the 3-minute runbook is [docs/demo](docs/demo/README.md).
 - **Day 50, OpenID fixes:** `prompt` (`login`, `none`, `consent`), `max_age`, `POST /authorize`, `request` /
   `request_uri` refused as unsupported, a missing `response_type` is `invalid_request`, and discovery lists all of it.
 
@@ -35,9 +40,10 @@ Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 50 (27 Dec)**:
   and the tool server's `pay` refuses anything else. The tool server warns at startup when `AUTHORIZATION_SERVER`
   does not match AgentPass, and `INTROSPECT_TOOLS` lets chosen tools see a revoked consent at once.
 
-**Next:** the rest of Week 7 (the full demo), then load tests, deployment and the handover. Still open:
-Client ID Metadata Documents, recovery codes, `id_token_hint`, and sharing browser sessions between server copies
-(Day 60).
+**Hand steps:** three timed demo rehearsals with a phone and the real AI (Milestone 4, [docs/demo](docs/demo/README.md))
+and the OpenID conformance run-2 ([tests/conformance/run-2](tests/conformance/run-2/README.md)).
+**Next:** more conformance fixes, load tests, deployment and the handover. Still open: Client ID Metadata Documents,
+recovery codes, `id_token_hint`, and sharing browser sessions between server copies (Day 60).
 
 ## Repository layout
 
@@ -51,6 +57,8 @@ Client ID Metadata Documents, recovery codes, `id_token_hint`, and sharing brows
 | [`deploy/`](deploy) | Docker Compose and Helm chart | Docker, Kubernetes |
 | [`tests/demo-client/`](tests/demo-client) | Demo "customer" app: logs in through AgentPass, verifies the token | Python, Flask, PyJWT |
 | [`tests/scripts/`](tests/scripts) | `delegation.py`: the whole agent delegation flow in one command | Python, httpx, PyJWT |
+| [`tests/e2e/`](tests/e2e) | The whole MediBot story against the running services | Python, pytest, httpx |
+| [`scripts/`](scripts) | `seed_demo.py`: demo accounts, an admin and the MediBot agent | Python, httpx |
 | [`tests/`](tests) | k6 load tests and OpenID conformance results | k6 |
 | [`docs/`](docs) | Architecture, threat model, ADRs | |
 
@@ -464,7 +472,7 @@ chooses the tools.
   as the actor) for a token with only that tool's scope and `aud` = the tools API. Kept per scope until a minute
   before it expires; a 401 is retried once with a fresh token, a 403 never.
 - **Payments need the phone.** The AI only names an order; the amount and payee come from the tool server's own
-  answer, the approval message (`Pay LKR 2,500 to medibot-pharmacy`) is built from them, and `pay` runs with the
+  answer, the approval message (`Pay LKR 1,450 to medibot-pharmacy`) is built from them, and `pay` runs with the
   one-time CIBA token after the user approves.
 - **Tokens stay on the server**, never in the browser, the AI's context or the logs. The login lasts 15 minutes
   (agents get no refresh token); then MediBot logs in again, silently while the consent is in force.
@@ -473,6 +481,27 @@ chooses the tools.
 cd medibot/agent && cp .env.example .env   # fill in the Anthropic key and the agent's id and secret
 uv run python medibot.py                    # http://localhost:3001
 ```
+
+### Demo set-up and the end-to-end test
+
+The audit log can never be deleted, so a demo starts from a fresh database; `scripts/seed_demo.py` then creates
+Kasun and Nimal, an admin (with 2-step login, for the console) and the MediBot agent through AgentPass's own APIs,
+and writes MediBot's `.env` and the tool server's `PATIENT_LINKS`. The full 3-minute run is in
+[docs/demo](docs/demo/README.md).
+
+```bash
+docker compose -f deploy/docker-compose.yml down -v && docker compose -f deploy/docker-compose.yml up -d
+cd server && ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev,e2e"   # e2e only for the test below
+uv run python scripts/seed_demo.py                                       # from the repo root
+. scripts/demo-env.ps1; cd medibot/mcp-server; uv run python server.py   # PowerShell
+uv run pytest tests/e2e                                                  # from the repo root
+```
+
+`tests/e2e` plays Kasun and MediBot with no person and no AI: login and consent through the JSON API, booking,
+ordering, the payment approval (`POST /api/approvals/{id}`) and payment, the trick request (a 403 from the tool
+server) and the audit log. The **`e2e` profile** is what lets it approve without a passkey: it refuses to start
+unless the issuer is `localhost` or `127.0.0.1`, logs a warning, and audits each such approval with
+`method: "none (e2e profile)"`. Never use it anywhere else.
 
 ### Audit log
 
@@ -522,6 +551,7 @@ cd console && npm run lint && npm test && npm run build
 cd tests/scripts && uvx ruff check . && uvx ruff format --check .
 cd medibot/mcp-server && uv run ruff check . && uv run pytest
 cd medibot/agent && uv run ruff check . && uv run pytest
+uv run ruff check scripts tests/e2e  # repo root; uv run pytest tests/e2e needs everything running (above)
 k6 run tests/k6/token.js            # once /token supports client_credentials (week 6)
 ```
 

@@ -25,6 +25,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# Written by scripts/seed_demo.py: demo passwords, the admin's 2-step secret, MediBot's client secret
+scripts/.demo-seed.json
+scripts/demo-env.ps1
+
 # Load test output
 tests/k6/*.json
 
