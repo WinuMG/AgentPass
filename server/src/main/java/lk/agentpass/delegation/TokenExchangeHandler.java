@@ -300,10 +300,6 @@ public class TokenExchangeHandler {
         return earliest;
     }
 
-    private static ResponseEntity<?> invalidGrant(String description) {
-        return error(HttpStatus.BAD_REQUEST, "invalid_grant", description);
-    }
-
     /** RFC 8693, Section 2.2.1. No refresh token: the agent exchanges again while the consent lasts. */
     record ExchangeResponse(
             @JsonProperty("access_token") String accessToken,

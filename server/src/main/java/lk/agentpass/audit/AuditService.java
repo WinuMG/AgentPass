@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -17,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <ul>
  *   <li>A successful action joins the caller's transaction: the action and its row are saved together or not at
- *       all.</li>
+ *       all. Without a caller transaction the row is one autocommit INSERT, its own transaction.</li>
  *   <li>A failure, denial or block is written in a transaction of its own, so a rollback of the surrounding work can
  *       never hide an attempt.</li>
  *   <li>The address is the caller's ({@link HttpServletRequest#getRemoteAddr()}) unless the event names one.</li>
@@ -55,6 +56,15 @@ public class AuditService {
             }
         }
         String ip = event.ip() != null ? event.ip() : currentRequestIp();
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            // No caller transaction (most token endpoints): a single INSERT in autocommit mode is a transaction of its
+            // own, committed and durable when it returns, exactly like a new transaction around it, but one database
+            // round trip instead of three and no JPA session. On /token this was most of each request's time holding
+            // a pooled connection (system hardening review).
+            insert(event, ip);
+            metrics.count(event);
+            return;
+        }
         TransactionTemplate transaction = event.result() == AuditResult.SUCCESS ? withCaller : onItsOwn;
         transaction.executeWithoutResult(status -> {
             insert(event, ip);

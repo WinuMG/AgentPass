@@ -1,6 +1,8 @@
 package lk.agentpass.audit;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -19,8 +21,22 @@ import tools.jackson.databind.json.JsonMapper;
 class AuditServiceTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final AuditService audit = new AuditService(jdbc, JsonMapper.builder().build(),
-            mock(PlatformTransactionManager.class), mock(AuditMetrics.class));
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+    private final AuditMetrics metrics = mock(AuditMetrics.class);
+    private final AuditService audit = new AuditService(jdbc, JsonMapper.builder().build(), transactions, metrics);
+
+    @Test
+    void withoutACallerTransactionTheRowIsOneAutocommitInsertAndIsCountedAtOnce() {
+        AuditEvent event = AuditEvent.of(AuditEventType.TOKEN_ISSUED)
+                .withDetails(Map.of("grant_type", "client_credentials"));
+
+        audit.record(event);
+
+        verify(jdbc).update(anyString(), eq("token.issued"), any(), any(), any(), any(), any(), eq("success"),
+                anyString());
+        verify(metrics).count(event);
+        verifyNoInteractions(transactions);
+    }
 
     @Test
     void aDetailKeyTheEventDoesNotAllowIsRefusedAndNothingIsWritten() {
