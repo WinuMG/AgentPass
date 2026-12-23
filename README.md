@@ -181,6 +181,9 @@ PostgreSQL and Redis:
 - The container runs as a non-root user with a read-only file system (`/tmp` is a small writable volume), no extra
   Linux capabilities, and stops gracefully (in-flight requests get up to 30 s).
 
+Database and Redis calls fail fast during an outage (Redis 2 s, a database connection 3 s) instead of waiting a
+minute, and every security check that needs them answers "no".
+
 ### Passkeys
 
 Users can add passkeys (fingerprint, face or PIN) on the account page and log in with them without typing an
