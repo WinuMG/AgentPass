@@ -125,6 +125,11 @@ public class TokenController {
         if (!client.getGrantTypes().contains(grantType)) {
             return error(HttpStatus.BAD_REQUEST, "unauthorized_client", "This client may not use this grant type");
         }
+        // Agents never hold refresh tokens (they ask again while the consent lasts). Their clients never list the
+        // grant; this holds even if one somehow did.
+        if (GrantTypes.REFRESH_TOKEN.equals(grantType) && agents.agentOf(client.getId()).isPresent()) {
+            return error(HttpStatus.BAD_REQUEST, "unauthorized_client", "AI agents do not use refresh tokens");
+        }
         return switch (grantType) {
             case GrantTypes.AUTHORIZATION_CODE -> authorizationCodeGrant(client, form);
             case GrantTypes.REFRESH_TOKEN -> refreshTokenGrant(client, form);
@@ -195,7 +200,7 @@ public class TokenController {
                 : null;
         String refreshToken = null;
         UUID familyId = null;
-        if (client.getGrantTypes().contains(GrantTypes.REFRESH_TOKEN)) {
+        if (client.getGrantTypes().contains(GrantTypes.REFRESH_TOKEN) && agents.agentOf(client.getId()).isEmpty()) {
             IssuedRefreshToken issued = refreshTokens.issue(grant.userId(), client.getId(), grant.scopes(),
                     grant.authTime(), grant.resource(), token.jti(), token.expiresAt());
             refreshToken = issued.token();
