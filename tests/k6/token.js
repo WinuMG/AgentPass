@@ -4,7 +4,7 @@
 //   k6 run -e BASE_URL=http://localhost:8091 tests/k6/token.js        (run from the repository root)
 //
 // Needs the dev profile's machine client "bench" / "bench-secret" (allowed doctors:read). See lib.js for RATE and
-// DURATION, and tests/k6/RESULTS.md for measured numbers.
+// DURATION, and docs/review/system-hardening/03-performance-optimization.md for measured numbers.
 import http from 'k6/http';
 import { check } from 'k6';
 import encoding from 'k6/encoding';

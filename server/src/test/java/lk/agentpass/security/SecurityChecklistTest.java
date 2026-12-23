@@ -120,7 +120,7 @@ class SecurityChecklistTest {
 
         String verifier2 = verifier();
         String code2 = code(verifier2);
-        String key = AuthorizationCodeStore.KEY_PREFIX + code2;
+        String key = AuthorizationCodeStore.redisKey(code2);
         assertThat(redis.getExpire(key)).as("a code lives 60 seconds at most").isBetween(1L, 60L);
         // Let the 60 seconds pass (Redis deletes the code by itself).
         redis.expire(key, Duration.ofSeconds(1));

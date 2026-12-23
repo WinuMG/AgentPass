@@ -146,7 +146,7 @@ Known, written down on purpose, each with what limits the harm:
   `medibot/mcp-server/tests/test_freshness.py::test_a_revoked_consent_stops_a_listed_tool_at_once`).
 - **`/token` limits wrong app secrets, not traffic.** Wrong secrets are limited per IP address (table above); a flood
   of valid requests costs CPU, not guesses, so put a request-rate limit at the ingress in production. Load numbers:
-  `tests/k6/RESULTS.md` (Day 53).
+  `docs/review/system-hardening/03-performance-optimization.md`.
 - **Redis data loss** would forget revoked token ids until they expire; production Redis needs persistence
   (ADR 0004).
 - **Anyone can register an app** (`POST /register`, rate limited per IP). Its name is unchecked, so the consent page

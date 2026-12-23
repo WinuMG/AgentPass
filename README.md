@@ -690,6 +690,7 @@ Token Revocation (RFC 7009), Introspection (RFC 7662), Dynamic Client Registrati
 - [Architecture](docs/architecture.md)
 - [Threat model](docs/threat-model.md)
 - [Architecture Decision Records](docs/adr)
+- [System hardening review](docs/review/system-hardening/10-production-readiness-report.md)
 
 ## License
 
