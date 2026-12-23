@@ -214,7 +214,7 @@ class TokenEndpointTest {
         String code = code(appA, verifier);
 
         await().atMost(Duration.ofSeconds(15))
-                .until(() -> !Boolean.TRUE.equals(redis.hasKey(AuthorizationCodeStore.KEY_PREFIX + code)));
+                .until(() -> !Boolean.TRUE.equals(redis.hasKey(AuthorizationCodeStore.redisKey(code))));
 
         refused(mvc.perform(tokenRequest(code, verifier).with(httpBasic(appA, SECRET_A))), 400, "invalid_grant");
     }

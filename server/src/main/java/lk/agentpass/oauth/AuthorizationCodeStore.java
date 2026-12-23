@@ -23,7 +23,8 @@ import tools.jackson.databind.json.JsonMapper;
  * token lives: who the code was for, and later the refresh family and access token it produced. When the same code
  * comes back, someone else has it (RFC 6749, Section 4.1.2), and {@link #reuse} hands over what must be revoked.
  *
- * <p>Codes are never logged, and the marker holds only the code's hash.
+ * <p>Codes are never logged, and Redis holds only their hashes ({@link #redisKey}): someone who can read Redis cannot
+ * redeem a waiting code. Secrets are hashed at rest, like client secrets, refresh tokens and CIBA tickets.
  */
 @Component
 public class AuthorizationCodeStore {
@@ -89,7 +90,7 @@ public class AuthorizationCodeStore {
         random.nextBytes(bytes);
         String code = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         // One SET ... NX PX command: the key can never exist without its expiry, and a code is never overwritten.
-        Boolean saved = redis.opsForValue().setIfAbsent(KEY_PREFIX + code, json.writeValueAsString(data), ttl);
+        Boolean saved = redis.opsForValue().setIfAbsent(redisKey(code), json.writeValueAsString(data), ttl);
         if (!Boolean.TRUE.equals(saved)) {
             throw new IllegalStateException("Could not save the authorization code");
         }
@@ -104,7 +105,7 @@ public class AuthorizationCodeStore {
         if (code == null || code.isEmpty()) {
             return Optional.empty();
         }
-        String value = redis.execute(CONSUME, List.of(KEY_PREFIX + code, usedKey(code)),
+        String value = redis.execute(CONSUME, List.of(redisKey(code), usedKey(code)),
                 Long.toString(usedMarkerTtl.toMillis()));
         return Optional.ofNullable(value).map(saved -> json.readValue(saved, AuthorizationCode.class));
     }
@@ -139,6 +140,11 @@ public class AuthorizationCodeStore {
             marker.put(String.valueOf(fields.get(i)), String.valueOf(fields.get(i + 1)));
         }
         return Optional.of(UsedCode.of(marker));
+    }
+
+    /** Where a waiting code's data is kept: its SHA-256, never the code itself. */
+    public static String redisKey(String code) {
+        return KEY_PREFIX + ClientSecrets.hash(code);
     }
 
     private static String usedKey(String code) {
