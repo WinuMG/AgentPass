@@ -31,9 +31,14 @@ spring:
   mvc:
     problemdetails:
       enabled: true # framework errors (bad JSON, 404...) answer in RFC 9457 format like our own API errors
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
 
 server:
   port: ${PORT:8080}
+  # On SIGTERM (a rolling update, kubectl delete pod), stop taking new requests and finish the ones in flight before
+  # the JVM exits (spring.lifecycle.timeout-per-shutdown-phase bounds the wait; Helm's grace period is longer).
+  shutdown: graceful
   # Who is calling, behind a reverse proxy (nginx, Kubernetes ingress). Tomcat's RemoteIpValve believes
   # X-Forwarded-For / X-Forwarded-Proto ONLY from the proxies listed in AGENTPASS_TRUSTED_PROXIES (comma-separated
   # addresses or CIDR ranges, e.g. "10.0.0.5, 10.1.0.0/16"), and then takes the right-most address that is not one of

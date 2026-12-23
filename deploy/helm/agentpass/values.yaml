@@ -14,7 +14,9 @@ management:
   port: 9091
 
 config:
-  issuer: http://agentpass.local
+  # The public https address of AgentPass (TLS ends at the ingress). It becomes the iss of every token, so it must be
+  # exactly what apps and browsers use. AgentPass refuses plain http except on localhost, and so does this chart.
+  issuer: https://agentpass.local
   # The admin console's address: admins who log in from it are sent back there (https in production).
   consoleUrl: https://console.agentpass.local
   dbUrl: jdbc:postgresql://postgres:5432/agentpass
@@ -24,13 +26,24 @@ config:
   # The ingress controller's pod addresses (comma-separated IPs or CIDR ranges). Only these may tell AgentPass the
   # client's address (X-Forwarded-For). Empty trusts nobody: every client then looks like the ingress, so set it.
   trustedProxies: ""
+  # Passkeys (WebAuthn). The relying party id is the issuer's host name unless set here (a parent domain is
+  # allowed); origins are the exact https addresses of the pages that use passkeys (comma-separated). Empty means the
+  # issuer itself: the login, account and approval pages are all served there.
+  webauthn:
+    rpId: ""
+    origins: ""
 
 # Override at install time (--set secrets.dbPassword=...) or use an external secret manager.
 secrets:
   dbUsername: agentpass
-  dbPassword: change-me
+  # Required: no default, so a known password can never reach a real cluster.
+  dbPassword: ""
   # Required: Base64 of 32 random bytes (openssl rand -base64 32). Same value for every replica and every upgrade.
   masterKey: ""
+
+# Seconds Kubernetes waits after SIGTERM. Spring Boot finishes requests in flight (graceful shutdown, up to 30 s)
+# before the JVM exits, so this must be longer than that.
+terminationGracePeriodSeconds: 45
 
 resources:
   requests:

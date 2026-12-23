@@ -175,6 +175,11 @@ PostgreSQL and Redis:
   apps and APIs call (`/token`, `/introspect`, `/jwks.json`, ...) never create a session.
 - **Caches are short and announced.** Each copy keeps apps for 30 s and public keys for 60 s; a change is announced
   through Redis (`agentpass:events:*`) right after it is saved, so the other copies drop their copy at once.
+- Required chart values: `config.issuer` must be `https://` (TLS ends at the ingress); `secrets.dbPassword` and
+  `secrets.masterKey` have no defaults. `config.webauthn.rpId` / `config.webauthn.origins` default to the issuer's
+  host and origin, so passkeys work without extra settings.
+- The container runs as a non-root user with a read-only file system (`/tmp` is a small writable volume), no extra
+  Linux capabilities, and stops gracefully (in-flight requests get up to 30 s).
 
 ### Passkeys
 
