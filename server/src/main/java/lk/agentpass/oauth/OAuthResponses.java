@@ -51,6 +51,11 @@ public final class OAuthResponses {
 
     /** 401 {@code invalid_client} (with a Basic challenge when Basic was tried), or 400 for a malformed attempt. */
     public static ResponseEntity<?> clientError(Failed failed) {
+        if (failed.tooManyAttempts()) {
+            return noStore(ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS))
+                    .header(HttpHeaders.RETRY_AFTER, Long.toString(ClientAuthLimiter.WINDOW.toSeconds()))
+                    .body(new OAuthError(failed.error(), failed.description()));
+        }
         if (!"invalid_client".equals(failed.error())) {
             return error(HttpStatus.BAD_REQUEST, failed.error(), failed.description());
         }

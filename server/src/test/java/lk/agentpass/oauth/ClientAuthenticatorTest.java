@@ -2,7 +2,11 @@ package lk.agentpass.oauth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
@@ -22,8 +26,10 @@ class ClientAuthenticatorTest {
     private static final String SECRET = "test-secret";
 
     private final ClientRepository clients = mock(ClientRepository.class);
+    private final ClientAuthLimiter limiter = mock(ClientAuthLimiter.class);
+    private final AgentAccess agentAccess = mock(AgentAccess.class);
     private final ClientAuthenticator authenticator = new ClientAuthenticator(new ClientCache(clients),
-            mock(AgentAccess.class));
+            agentAccess, limiter);
 
     @BeforeEach
     void registerClients() {
@@ -59,6 +65,58 @@ class ClientAuthenticatorTest {
         String header = "Basic " + Base64.getEncoder().encodeToString(encoded.getBytes(StandardCharsets.UTF_8));
 
         assertAuthenticated(authenticator.authenticate(header, form()), "odd-app");
+    }
+
+    // Failed logins are counted per address (ClientAuthLimiter)
+
+    @Test
+    void wrongAndUnknownCredentialsAreCounted() {
+        authenticator.authenticate(basic("test-app", "wrong"), form());
+        authenticator.authenticate(basic("no-such-app", SECRET), form());
+
+        verify(limiter, times(2)).recordFailure(any());
+    }
+
+    @Test
+    void aRightSecretIsNotCounted() {
+        authenticator.authenticate(basic("test-app", SECRET), form());
+
+        verify(limiter, never()).recordFailure(any());
+    }
+
+    @Test
+    void aBlockedAgentWithItsRightSecretIsRefusedButNotCounted() {
+        // Otherwise a suspended agent that keeps retrying would block its whole address (and the APIs next to it).
+        when(agentAccess.isBlocked("test-app")).thenReturn(true);
+
+        assertInvalidClient(authenticator.authenticate(basic("test-app", SECRET), form()));
+        verify(limiter, never()).recordFailure(any());
+    }
+
+    @Test
+    void pastTheLimitWrongSecretsGetTooManyAndAreNoLongerCounted() {
+        when(limiter.isBlocked(any())).thenReturn(true);
+
+        assertThat(authenticator.authenticate(basic("test-app", "wrong"), form()))
+                .isEqualTo(new Failed("invalid_client", ClientAuthenticator.TOO_MANY, true, true));
+        verify(limiter, never()).recordFailure(any());
+    }
+
+    @Test
+    void pastTheLimitTheRightSecretStillWorks() {
+        // Otherwise one bad caller could lock out every app behind the same address.
+        when(limiter.isBlocked(any())).thenReturn(true);
+
+        assertAuthenticated(authenticator.authenticate(basic("test-app", SECRET), form()), "test-app");
+    }
+
+    @Test
+    void pastTheLimitASuspendedAgentStillGetsTheSameAnswerAsAWrongSecret() {
+        when(limiter.isBlocked(any())).thenReturn(true);
+        when(agentAccess.isBlocked("test-app")).thenReturn(true);
+
+        assertThat(authenticator.authenticate(basic("test-app", SECRET), form()))
+                .isEqualTo(authenticator.authenticate(basic("test-app", "wrong"), form()));
     }
 
     @Test

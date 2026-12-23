@@ -217,6 +217,10 @@ environment" → add an authenticator (ctap2, internal, resident keys and user v
   takes its whole family with it, an access token goes on a Redis deny-list until it would have expired. The answer
   is always 200. `POST /introspect` (RFC 7662) tells an API whether a token is still active; only clients listed in
   `agentpass.introspection-clients` (`AGENTPASS_INTROSPECTION_CLIENTS`, default `medibot-mcp`, the MediBot MCP server) may ask.
+- **Wrong app secrets are limited.** After 50 wrong app secrets from one IP address within 15 minutes
+  (`agentpass.client-auth-max-failures`), further wrong ones from it get `429 invalid_client` with
+  `Retry-After`, and one audit row is written. The right secret always works, so an attacker cannot lock a real app
+  out, even one behind the same address.
 - **Client credentials** (`grant_type=client_credentials`) are for programs, not people: only confidential
   clients that have the grant type, `sub` is the client id, there is no refresh or ID token. Without a `scope`
   parameter the token gets every scope the client is allowed, except the user scopes `openid`, `profile` and

@@ -95,6 +95,7 @@ and request headers such as `X-Forwarded-For` (trusted only from `AGENTPASS_TRUS
 | Flood one user with approval requests | `/bc-authorize` | At most 5 waiting requests per user; `slow_down` for fast polling | `CibaFlowTest.atMostFiveRequestsWaitForOneUser`, `CibaFlowTest.whileKasunThinksTheAgentHearsPendingOrSlowDown` |
 | Huge tokens to burn CPU | Every token check | Size checked before parsing | `AccessTokenVerifierTest.anOversizedTokenIsRefusedBeforeParsing` |
 | Made-up `kid`s to hammer the database | Every token check | Unknown kids reload keys at most once per 5 s | `AccessTokenVerifierTest.unknownKidsReloadTheKeysAtMostOncePerInterval` |
+| Guess an app's secret | `/token`, `/introspect`, `/revoke`, `/bc-authorize`, `/audit/events` | After 50 wrong app secrets from one IP address in 15 minutes, further wrong ones from it get `429`; the right secret always works, so nobody can lock a real app out; audited once | `ClientAuthRateLimitTest.afterTheLimitWrongSecretsGet429ButTheRightSecretStillWorks`, `ClientAuthRateLimitTest.theBlockIsInTheAuditLog`, `ClientAuthLimiterTest.askingWhetherAnAddressIsBlockedNeverCallsRedis` |
 | Flood MediBot's login | MediBot agent | Capped pending logins and sessions; 20 login starts per address per minute | `medibot/agent/tests/test_web.py::test_too_many_login_starts_from_one_address_are_slowed_down`, `medibot/agent/tests/test_sessions.py` |
 
 ## E: Elevation of privilege (getting more rights)
@@ -143,8 +144,9 @@ Known, written down on purpose, each with what limits the harm:
   AgentPass's own endpoints and `/introspect` refuse it at once; sensitive tools must ask `/introspect` (MediBot's
   `pay` always does; others when listed in `INTROSPECT_TOOLS`:
   `medibot/mcp-server/tests/test_freshness.py::test_a_revoked_consent_stops_a_listed_tool_at_once`).
-- **`/token` has no rate limit of its own.** Client authentication is cheap (SHA-256), so a flood costs CPU, not
-  guesses; put a rate limit at the ingress in production. Load numbers: `tests/k6/RESULTS.md` (Day 53).
+- **`/token` limits wrong app secrets, not traffic.** Wrong secrets are limited per IP address (table above); a flood
+  of valid requests costs CPU, not guesses, so put a request-rate limit at the ingress in production. Load numbers:
+  `tests/k6/RESULTS.md` (Day 53).
 - **Redis data loss** would forget revoked token ids until they expire; production Redis needs persistence
   (ADR 0004).
 - **Anyone can register an app** (`POST /register`, rate limited per IP). Its name is unchecked, so the consent page
