@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.stereotype.Component;
 
 /**
@@ -33,6 +34,7 @@ public class PublicKeySource implements JWKSource<SecurityContext> {
     private final Clock clock;
     private volatile JWKSet keys;
     private volatile Instant loadedAt = Instant.MIN;
+    private final ReentrantLock lock = new ReentrantLock();
 
     public PublicKeySource(KeyService keyService, Clock clock) {
         this.keyService = keyService;
@@ -54,8 +56,19 @@ public class PublicKeySource implements JWKSource<SecurityContext> {
      */
     public JWKSet current() {
         JWKSet current = keys;
-        if (current == null || clock.instant().isAfter(loadedAt.plus(MAX_AGE))) {
-            current = load(false);
+        if (current == null) {
+            return load(false);
+        }
+        if (clock.instant().isAfter(loadedAt.plus(MAX_AGE))) {
+            // Old enough to read again. One thread does it; the others keep using the keys they have meanwhile
+            // instead of all queueing behind one database read.
+            if (lock.tryLock()) {
+                try {
+                    return reloadIfDue(false);
+                } finally {
+                    lock.unlock();
+                }
+            }
         }
         return current;
     }
@@ -69,7 +82,19 @@ public class PublicKeySource implements JWKSource<SecurityContext> {
      * @param unknownKid reload unless the last load was very recent; otherwise reload only when nothing is loaded or
      *                   the keys are older than {@link #MAX_AGE} (another thread may have just done it)
      */
-    private synchronized JWKSet load(boolean unknownKid) {
+    private JWKSet load(boolean unknownKid) {
+        // A lock, not synchronized: a virtual thread blocked on a monitor pins its carrier thread (Java 21), and this
+        // waits for the database. With every carrier pinned, the request holding the lock could not finish.
+        lock.lock();
+        try {
+            return reloadIfDue(unknownKid);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Must hold {@link #lock}. */
+    private JWKSet reloadIfDue(boolean unknownKid) {
         Instant now = clock.instant();
         JWKSet current = keys;
         if (current != null && (unknownKid

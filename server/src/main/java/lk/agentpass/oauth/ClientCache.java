@@ -15,8 +15,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * <ul>
  *   <li>Every change to an app on this server (admin edit, new secret, delete, agent change) calls {@link #evict},
  *       which takes effect once the change is committed, so this server never uses an old copy.</li>
- *   <li>Another server copy may use its old copy for up to {@link #TTL}: an old secret or a deleted app keeps
- *       working there for at most 30 seconds (docs/threat-model.md, "Accepted risks").</li>
+ *   <li>Every other server copy is told at once ({@link ClientCacheEvictor}, Redis publish/subscribe). Only when that
+ *       message is lost (Redis down) may another copy use its old copy, for at most {@link #TTL}
+ *       (docs/threat-model.md, "Accepted risks").</li>
  *   <li>Unknown ids are never cached, so made-up client ids cannot fill the memory.</li>
  * </ul>
  * The {@link Client} returned is shared: callers read it and never change it. Code that changes an app reads it
@@ -46,6 +47,11 @@ public class ClientCache {
         Optional<Client> found = clients.findById(clientId);
         found.ifPresent(client -> cache.put(clientId, client));
         return found;
+    }
+
+    /** Forgets the app on this server copy only (a change made through another copy). */
+    void forget(String clientId) {
+        cache.invalidate(clientId);
     }
 
     /**

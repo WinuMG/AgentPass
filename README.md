@@ -173,6 +173,8 @@ PostgreSQL and Redis:
   works on the other and survives a restart. The cookie keeps its name `AGENTPASS_SESSION` and its rules
   (`HttpOnly`, `SameSite=Lax`, `Secure` when `COOKIE_SECURE=true` or the request came over https). Endpoints that
   apps and APIs call (`/token`, `/introspect`, `/jwks.json`, ...) never create a session.
+- **Caches are short and announced.** Each copy keeps apps for 30 s and public keys for 60 s; a change is announced
+  through Redis (`agentpass:events:*`) right after it is saved, so the other copies drop their copy at once.
 
 ### Passkeys
 

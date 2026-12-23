@@ -156,6 +156,10 @@ Known, written down on purpose, each with what limits the harm:
 - **Browser sessions are kept in Redis** (Spring Session), so any server copy serves any user and a restart keeps
   people logged in (`RedisSessionTest.aLoginOnOneServerCopyWorksOnTheOther`). If Redis is down, logins and pages that
   need a session fail closed. MediBot's sessions and token cache are still in its own memory (one MediBot copy).
+- **Short-lived caches across copies:** each server copy keeps apps for 30 s and public keys for 60 s. A change is
+  announced to the other copies through Redis right after it is saved, so they drop their copy at once
+  (`ClusterCacheEvictionTest.aDeletionAnnouncedByAnotherCopyStopsTheAppAtOnce`); if Redis cannot deliver the
+  message, the 30/60-second limits still apply.
 - **ID tokens are ES256 only.** OIDC asks providers to offer RS256 as well; we chose one modern algorithm.
 - **In local development** cookies are not `Secure` (`COOKIE_SECURE=false`, plain http on localhost); the Helm chart
   sets it to `true`. The `XSRF-TOKEN` cookie is readable by JavaScript on purpose: that is how the double-submit CSRF

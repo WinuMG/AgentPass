@@ -2,7 +2,9 @@
 
 AgentPass is a stateless Spring Boot identity server. Permanent data lives in PostgreSQL and short-lived
 data (authorization codes, sessions, CIBA requests, rate-limit counters) lives in Redis with automatic expiry,
-so several copies can run behind a load balancer. Browser sessions are stored by Spring Session in Redis.
+so several copies can run behind a load balancer. Browser sessions are stored by Spring Session in Redis. Each copy
+keeps a few short in-memory caches (apps 30 s, public keys 60 s); a change is announced to every copy through Redis
+pub/sub right after it is saved, so the others drop their copy at once.
 
 ```
 User pages (React, served  --JSON API /api/*-----> AgentPass server (Java 21, Spring Boot)

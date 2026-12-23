@@ -15,6 +15,7 @@ import lk.agentpass.audit.AuditService;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.keys.KeyService.KeyInfo;
 import lk.agentpass.keys.KeyService.Promoted;
+import lk.agentpass.web.ClusterEvents;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,10 +39,18 @@ public class KeyRotationService {
     private final Clock clock;
     private final KeyRotationSettings settings;
     private final Duration longestTokenLifetime;
+    private final ClusterEvents events;
 
     public KeyRotationService(KeyService keys, PublicKeySource publicKeys, AuditService audit, Clock clock,
             KeyRotationSettings settings, AgentPassProperties properties,
-            @Value("${agentpass.delegated-token-ttl:5m}") Duration delegatedTokenTtl) {
+            @Value("${agentpass.delegated-token-ttl:5m}") Duration delegatedTokenTtl, ClusterEvents events) {
+        this.events = events;
+        // A key step taken through another server copy: sign with the active key and trust the published keys
+        // exactly as the database has them now, at once rather than at the next minute's refresh.
+        events.subscribe(ClusterEvents.KEYS_CHANGED, kid -> {
+            keys.refreshActive();
+            publicKeys.invalidate();
+        });
         this.keys = keys;
         this.publicKeys = publicKeys;
         this.audit = audit;
@@ -59,7 +68,7 @@ public class KeyRotationService {
     /** Step 1: a next key, published at once. */
     public KeyInfo rotate(UUID adminId) {
         KeyInfo created = keys.createNext();
-        publicKeys.invalidate();
+        keysChanged(created.kid());
         record(AuditEventType.KEY_CREATED, adminId, Map.of("kid", created.kid()));
         return created;
     }
@@ -78,7 +87,7 @@ public class KeyRotationService {
     public List<String> cleanup(UUID adminId) {
         List<String> deleted = keys.deleteRetiredBefore(cleanupCutoff());
         if (!deleted.isEmpty()) {
-            publicKeys.invalidate();
+            keysChanged(String.join(",", deleted));
         }
         deleted.forEach(kid -> record(AuditEventType.KEY_DELETED, adminId, Map.of("kid", kid, "reason", "expired")));
         return deleted;
@@ -94,7 +103,7 @@ public class KeyRotationService {
         if (!keys.deleteRetired(kid)) {
             return false;
         }
-        publicKeys.invalidate();
+        keysChanged(kid);
         record(AuditEventType.KEY_DELETED, adminId, Map.of("kid", kid, "reason", "manual"));
         return true;
     }
@@ -125,6 +134,12 @@ public class KeyRotationService {
         cleanup(null);
     }
 
+    /** This copy reloads its public keys now; every other copy is told to do the same (and to follow the promote). */
+    private void keysChanged(String kids) {
+        publicKeys.invalidate();
+        events.publishAfterCommit(ClusterEvents.KEYS_CHANGED, kids);
+    }
+
     /** Keys retired before this have signed nothing that is still valid. */
     Instant cleanupCutoff() {
         return clock.instant().minus(longestTokenLifetime).minus(settings.retiredKeyMargin());
@@ -134,7 +149,7 @@ public class KeyRotationService {
         Promoted promoted = keys.promote(minPublished);
         // Committed: sign with the new key from now on.
         keys.refreshActive();
-        publicKeys.invalidate();
+        keysChanged(promoted.activeKid());
         Map<String, Object> details = new HashMap<>();
         details.put("kid", promoted.activeKid());
         details.put("forced", forced);
