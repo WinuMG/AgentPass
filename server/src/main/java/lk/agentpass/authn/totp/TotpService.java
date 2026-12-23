@@ -11,6 +11,7 @@ import dev.samstevens.totp.secret.DefaultSecretGenerator;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.util.Base64;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
@@ -127,6 +128,27 @@ public class TotpService {
     @Transactional
     public void disable(UUID userId) {
         secrets.deleteById(userId);
+    }
+
+    /**
+     * Encrypts a secret whose setup is not confirmed yet, for the session (which lives in Redis). Bound to the user
+     * and to "pending", so it never opens as anyone's stored secret or for another user.
+     *
+     * @return Base64 of the encrypted secret
+     */
+    public String sealPending(UUID userId, String secret) {
+        return Base64.getEncoder().encodeToString(
+                secretBox.encrypt(secret.getBytes(StandardCharsets.US_ASCII), pendingContext(userId)));
+    }
+
+    /** The secret {@link #sealPending} encrypted for this user. */
+    public String openPending(UUID userId, String sealed) {
+        return new String(secretBox.decrypt(Base64.getDecoder().decode(sealed), pendingContext(userId)),
+                StandardCharsets.US_ASCII);
+    }
+
+    private static byte[] pendingContext(UUID userId) {
+        return ("totp-pending:" + userId).getBytes(StandardCharsets.UTF_8);
     }
 
     /** A secret encrypted for one user does not open for another, even if the row is copied. */

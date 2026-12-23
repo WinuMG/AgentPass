@@ -14,8 +14,13 @@ import com.jayway.jsonpath.JsonPath;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.stream.IntStream;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.agents.AgentRules.Registration;
 import lk.agentpass.agents.AgentService;
@@ -107,6 +112,53 @@ class ConsentRetryTest {
 
         assertThat(jdbc.queryForObject("select count(*) from consents where agent_id = ?", Integer.class,
                 medibot.agent().id())).isEqualTo(1);
+    }
+
+    @Test
+    void twoCopiesOfTheSessionCanUseTheRequestOnlyOnce() throws Exception {
+        // Sessions live in Redis: two clicks that reach two server copies each work on their own copy of the session,
+        // and both copies still hold the request. Only one may turn it into a code.
+        String requestId = pendingRequest();
+        MockHttpSession copy = copyOf(session);
+
+        allow(requestId).andExpect(status().isOk());
+        mvc.perform(post("/api/consent").session(copy).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"" + requestId + "\",\"decision\":\"allow\",\"duration\":\"7d\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("no_pending_request"));
+
+        assertThat(jdbc.queryForObject("select count(*) from consents where agent_id = ?", Integer.class,
+                medibot.agent().id())).isEqualTo(1);
+    }
+
+    @Test
+    void manyClicksAtTheSameMomentGiveExactlyOneCode() throws Exception {
+        String requestId = pendingRequest();
+        List<MockHttpSession> copies = IntStream.range(0, 8).mapToObj(i -> copyOf(session)).toList();
+
+        List<Integer> statuses;
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<Integer>> answers = copies.stream().map(copy -> pool.submit(() ->
+                    mvc.perform(post("/api/consent").session(copy).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"requestId\":\"" + requestId
+                                    + "\",\"decision\":\"allow\",\"duration\":\"7d\"}"))
+                            .andReturn().getResponse().getStatus())).toList();
+            statuses = new ArrayList<>();
+            for (var answer : answers) {
+                statuses.add(answer.get());
+            }
+        }
+
+        assertThat(statuses).containsOnlyOnce(200).filteredOn(code -> code != 200).containsOnly(404);
+    }
+
+    private static MockHttpSession copyOf(MockHttpSession original) {
+        MockHttpSession copy = new MockHttpSession(original.getServletContext(), original.getId());
+        Collections.list(original.getAttributeNames())
+                .forEach(name -> copy.setAttribute(name, original.getAttribute(name)));
+        return copy;
     }
 
     private String pendingRequest() throws Exception {

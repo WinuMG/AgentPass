@@ -157,8 +157,9 @@ class TotpFlowTest {
     void aSetupExpires() throws Exception {
         MockHttpSession session = session(user);
         String secret = startSetup(session);
+        String sealed = totp.sealPending(user.getId(), secret);
         session.setAttribute(SessionKeys.TOTP_PENDING,
-                new PendingTotpSetup(secret, Instant.now().minus(Duration.ofMinutes(11)), 0));
+                new PendingTotpSetup(sealed, Instant.now().minus(Duration.ofMinutes(11)), 0));
 
         confirm(session, code(secret, 0)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("setup_expired"));

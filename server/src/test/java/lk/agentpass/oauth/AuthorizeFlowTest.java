@@ -200,7 +200,9 @@ class AuthorizeFlowTest {
         String code = queryParam(redirect, "code");
         assertThat(code).matches("[A-Za-z0-9_-]{43}");
 
-        String key = AuthorizationCodeStore.KEY_PREFIX + code;
+        String key = AuthorizationCodeStore.redisKey(code);
+        assertThat(redis.hasKey(AuthorizationCodeStore.KEY_PREFIX + code)).as("only the code's hash is stored")
+                .isFalse();
         AuthorizationCode saved = json.readValue(redis.opsForValue().get(key), AuthorizationCode.class);
         assertThat(saved.clientId()).isEqualTo(clientId);
         assertThat(saved.userId()).isEqualTo(user.getId());

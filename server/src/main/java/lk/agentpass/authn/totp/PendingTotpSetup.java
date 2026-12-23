@@ -5,19 +5,20 @@ import java.io.Serializable;
 import java.time.Instant;
 
 /**
- * A two-step setup that the user has not confirmed yet, kept only in the server session.
+ * A two-step setup that the user has not confirmed yet, kept only in the server session. Sessions are stored in
+ * Redis, so the new secret is kept there encrypted ({@link TotpService#sealPending}), like every stored secret.
  *
- * @param secret   the new secret (base32); never log it
+ * @param sealedSecret the new secret (base32), encrypted for this user, Base64; never log it
  * @param started  when setup began; it expires after {@link TotpSetupController#SETUP_TTL}
  * @param attempts wrong codes so far
  */
-record PendingTotpSetup(String secret, Instant started, int attempts) implements Serializable {
+record PendingTotpSetup(String sealedSecret, Instant started, int attempts) implements Serializable {
 
     @Serial
     private static final long serialVersionUID = 1L;
 
     PendingTotpSetup withFailedAttempt() {
-        return new PendingTotpSetup(secret, started, attempts + 1);
+        return new PendingTotpSetup(sealedSecret, started, attempts + 1);
     }
 
     @Override

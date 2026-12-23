@@ -153,8 +153,9 @@ Known, written down on purpose, each with what limits the harm:
 - **Prompt injection:** the AI can be talked into something the user did not ask for, within the scopes the user
   allowed (booking a slot, say). Tools are limited to the user's own data, payments need a fresh approval on the
   phone, and the model is told tool results are data, not instructions; this narrows the harm but cannot remove it.
-- **Browser sessions live in each server's memory:** a restart logs users out, and several copies need sticky
-  sessions until shared sessions are added (Day 60). MediBot's sessions and token cache are in memory too.
+- **Browser sessions are kept in Redis** (Spring Session), so any server copy serves any user and a restart keeps
+  people logged in (`RedisSessionTest.aLoginOnOneServerCopyWorksOnTheOther`). If Redis is down, logins and pages that
+  need a session fail closed. MediBot's sessions and token cache are still in its own memory (one MediBot copy).
 - **ID tokens are ES256 only.** OIDC asks providers to offer RS256 as well; we chose one modern algorithm.
 - **In local development** cookies are not `Secure` (`COOKIE_SECURE=false`, plain http on localhost); the Helm chart
   sets it to `true`. The `XSRF-TOKEN` cookie is readable by JavaScript on purpose: that is how the double-submit CSRF

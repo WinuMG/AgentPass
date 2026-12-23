@@ -23,7 +23,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.util.WebUtils;
 
 /**
  * The second step of a password login (FR-08): {@code POST /api/auth/mfa/totp {"code": "123456"}}.
@@ -66,42 +65,43 @@ public class MfaController {
         if (session == null) {
             return expired();
         }
-        // One code at a time per session: the attempt counter must not be raced.
-        synchronized (WebUtils.getSessionMutex(session)) {
-            if (!(session.getAttribute(SessionKeys.MFA_PENDING) instanceof MfaPending pending)
-                    || pending.started().plus(PENDING_TTL).isBefore(clock.instant())) {
-                session.removeAttribute(SessionKeys.MFA_PENDING);
-                return expired();
-            }
-            if (rateLimiter.isTotpBlocked(pending.userId())) {
-                audit.record(AuditEvent.of(AuditEventType.LOGIN_RATE_LIMITED).withResult(AuditResult.BLOCKED)
-                        .withUser(pending.userId()).withDetails(Map.of("method", "totp")));
-                return ApiProblems.problem(HttpStatus.TOO_MANY_REQUESTS, "too_many_attempts",
-                        LoginController.TOO_MANY_ATTEMPTS);
-            }
-            if (!accounts.isActive(pending.userId())) {
-                session.removeAttribute(SessionKeys.MFA_PENDING);
-                return restart();
-            }
-            if (totp.verifyAndUse(pending.userId(), body == null ? null : body.code())) {
-                rateLimiter.clearEmail(pending.email());
-                rateLimiter.clearTotp(pending.userId());
-                audit.record(AuditEvent.of(AuditEventType.LOGIN_SUCCESS)
-                        .withUser(pending.userId()).withDetails(Map.of("method", SessionLogin.PASSWORD_TOTP)));
-                return ResponseEntity.ok(new LoginResponse(
-                        sessionLogin.login(request, response, pending.userId(), SessionLogin.PASSWORD_TOTP)));
-            }
-            rateLimiter.recordTotpFailure(pending.userId());
-            audit.record(AuditEvent.of(AuditEventType.LOGIN_FAILURE).withResult(AuditResult.FAILURE)
-                    .withUser(pending.userId()).withDetails(Map.of("method", "totp", "reason", "bad_code")));
-            MfaPending failed = pending.withFailedAttempt();
-            if (failed.attempts() >= MAX_ATTEMPTS) {
-                session.removeAttribute(SessionKeys.MFA_PENDING);
-                return restart();
-            }
-            session.setAttribute(SessionKeys.MFA_PENDING, failed);
-            return ApiProblems.problem(HttpStatus.UNAUTHORIZED, "invalid_code", "That code is not right. Try again.");
+        // No session lock: sessions live in Redis and each request has its own copy, so a lock would not hold. What
+        // limits guessing is the per-account counter in Redis (LoginRateLimiter, atomic, every server copy), which
+        // blocks at the same count as MAX_ATTEMPTS; a code can be used once only (TotpService locks the row). Two
+        // wrong codes sent at the same moment may count once in this session's own counter, never in that one.
+        if (!(session.getAttribute(SessionKeys.MFA_PENDING) instanceof MfaPending pending)
+                || pending.started().plus(PENDING_TTL).isBefore(clock.instant())) {
+            session.removeAttribute(SessionKeys.MFA_PENDING);
+            return expired();
         }
+        if (rateLimiter.isTotpBlocked(pending.userId())) {
+            audit.record(AuditEvent.of(AuditEventType.LOGIN_RATE_LIMITED).withResult(AuditResult.BLOCKED)
+                    .withUser(pending.userId()).withDetails(Map.of("method", "totp")));
+            return ApiProblems.problem(HttpStatus.TOO_MANY_REQUESTS, "too_many_attempts",
+                    LoginController.TOO_MANY_ATTEMPTS);
+        }
+        if (!accounts.isActive(pending.userId())) {
+            session.removeAttribute(SessionKeys.MFA_PENDING);
+            return restart();
+        }
+        if (totp.verifyAndUse(pending.userId(), body == null ? null : body.code())) {
+            rateLimiter.clearEmail(pending.email());
+            rateLimiter.clearTotp(pending.userId());
+            audit.record(AuditEvent.of(AuditEventType.LOGIN_SUCCESS)
+                    .withUser(pending.userId()).withDetails(Map.of("method", SessionLogin.PASSWORD_TOTP)));
+            return ResponseEntity.ok(new LoginResponse(
+                    sessionLogin.login(request, response, pending.userId(), SessionLogin.PASSWORD_TOTP)));
+        }
+        rateLimiter.recordTotpFailure(pending.userId());
+        audit.record(AuditEvent.of(AuditEventType.LOGIN_FAILURE).withResult(AuditResult.FAILURE)
+                .withUser(pending.userId()).withDetails(Map.of("method", "totp", "reason", "bad_code")));
+        MfaPending failed = pending.withFailedAttempt();
+        if (failed.attempts() >= MAX_ATTEMPTS) {
+            session.removeAttribute(SessionKeys.MFA_PENDING);
+            return restart();
+        }
+        session.setAttribute(SessionKeys.MFA_PENDING, failed);
+        return ApiProblems.problem(HttpStatus.UNAUTHORIZED, "invalid_code", "That code is not right. Try again.");
     }
 
     private static ResponseEntity<?> expired() {

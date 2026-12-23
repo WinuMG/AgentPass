@@ -18,6 +18,16 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+  # Browser sessions live in Redis (config.SessionConfig), so any server copy can answer any request. A session ends
+  # after 30 minutes without a request, as before. Only changed attributes are written back, at the end of a request.
+  session:
+    timeout: 30m
+    data:
+      redis:
+        namespace: agentpass:session
+        repository-type: default
+        flush-mode: on-save
+        save-mode: on-set-attribute
   mvc:
     problemdetails:
       enabled: true # framework errors (bad JSON, 404...) answer in RFC 9457 format like our own API errors

@@ -78,6 +78,13 @@
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
 
+        <!-- Browser sessions in Redis (system hardening review): every server copy sees the same logins, so the
+             Helm chart's replicas need no sticky sessions and a restart logs nobody out. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-session-data-redis</artifactId>
+        </dependency>
+
         <!-- Spring Security is used ONLY for CSRF, headers and the password encoder.
              All OAuth / OIDC logic is our own code: do NOT add spring-security-oauth2-authorization-server. -->
         <dependency>

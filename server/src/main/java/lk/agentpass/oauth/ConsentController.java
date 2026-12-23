@@ -3,6 +3,7 @@ package lk.agentpass.oauth;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.net.URI;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import lk.agentpass.agents.Agent;
@@ -14,6 +15,7 @@ import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.consents.Consent;
 import lk.agentpass.consents.ConsentDuration;
 import lk.agentpass.web.ApiProblems;
+import lk.agentpass.web.OneTimeClaims;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -23,7 +25,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.util.WebUtils;
 
 /**
  * The "Allow test-app to see your email?" step, for the React consent page.
@@ -46,6 +47,9 @@ public class ConsentController {
 
     private static final Logger LOG = LoggerFactory.getLogger(ConsentController.class);
 
+    /** Longer than a sign-in request can wait for its answer (the session's own lifetime). */
+    static final Duration PENDING_CLAIM_TTL = Duration.ofHours(1);
+
     static final String NO_PENDING_REQUEST = "This sign-in request has ended. Go back to the app and start again.";
     static final String CONSENT_CHANGED =
             "Another sign-in was started in this browser. Reload this page to see what is being asked.";
@@ -58,10 +62,12 @@ public class ConsentController {
     private final AgentAccess agents;
     private final AgentConsentService agentConsents;
     private final ResourceServers resources;
+    private final OneTimeClaims claims;
 
     public ConsentController(ClientRepository clients, AppConsentStore consents, AuthorizationCodeStore codes,
             AuthorizeRedirects redirects, AccountStatus accounts, AgentAccess agents,
-            AgentConsentService agentConsents, ResourceServers resources) {
+            AgentConsentService agentConsents, ResourceServers resources, OneTimeClaims claims) {
+        this.claims = claims;
         this.accounts = accounts;
         this.clients = clients;
         this.consents = consents;
@@ -123,24 +129,26 @@ public class ConsentController {
         PendingAuthorization taken;
         Optional<Agent> agent;
         Optional<ConsentDuration> duration;
-        // Take the pending request out under the session lock: two clicks can never use it twice.
-        synchronized (WebUtils.getSessionMutex(session)) {
-            if (!(session.getAttribute(SessionKeys.PENDING_AUTHORIZATION) instanceof PendingAuthorization pending)) {
-                return noPendingRequest();
-            }
-            if (!pending.id().equals(body.requestId())) {
-                return ApiProblems.problem(HttpStatus.CONFLICT, "consent_changed", CONSENT_CHANGED);
-            }
-            agent = agents.agentOf(pending.request().clientId());
-            duration = ConsentDuration.of(body.duration());
-            // Checked before the request is used up, so the user can simply choose again.
-            if (allow && agent.isPresent() && duration.isEmpty()) {
-                return ApiProblems.problem(HttpStatus.BAD_REQUEST, "invalid_duration",
-                        "Choose how long: " + String.join(", ", ConsentDuration.choices()));
-            }
-            session.removeAttribute(SessionKeys.PENDING_AUTHORIZATION);
-            taken = pending;
+        if (!(session.getAttribute(SessionKeys.PENDING_AUTHORIZATION) instanceof PendingAuthorization pending)) {
+            return noPendingRequest();
         }
+        if (!pending.id().equals(body.requestId())) {
+            return ApiProblems.problem(HttpStatus.CONFLICT, "consent_changed", CONSENT_CHANGED);
+        }
+        agent = agents.agentOf(pending.request().clientId());
+        duration = ConsentDuration.of(body.duration());
+        // Checked before the request is used up, so the user can simply choose again.
+        if (allow && agent.isPresent() && duration.isEmpty()) {
+            return ApiProblems.problem(HttpStatus.BAD_REQUEST, "invalid_duration",
+                    "Choose how long: " + String.join(", ", ConsentDuration.choices()));
+        }
+        // Two clicks (two requests, maybe on two server copies, each with its own copy of the session) can never
+        // both use the request: only the one that claims its id goes on.
+        if (!claims.claim(claimName(pending), PENDING_CLAIM_TTL)) {
+            return noPendingRequest();
+        }
+        session.removeAttribute(SessionKeys.PENDING_AUTHORIZATION);
+        taken = pending;
 
         // If saving the answer fails (an error, not a refusal), the request goes back into the session: the user can
         // simply click again instead of being told the sign-in has ended.
@@ -172,15 +180,17 @@ public class ConsentController {
         return ResponseEntity.ok(new ConsentResult(redirects.code(authorization, code)));
     }
 
-    /** Puts a request back after a failed answer, unless the user has started another sign-in meanwhile. */
-    private static void putBack(HttpSession session, PendingAuthorization pending) {
+    /**
+     * Puts a request back after a failed answer, unless the user has started another sign-in meanwhile, and gives
+     * its claim back so the next click can use it.
+     */
+    private void putBack(HttpSession session, PendingAuthorization pending) {
         LOG.warn("Saving the answer to sign-in request {} failed; it was kept so the user can try again",
                 pending.id());
         try {
-            synchronized (WebUtils.getSessionMutex(session)) {
-                if (session.getAttribute(SessionKeys.PENDING_AUTHORIZATION) == null) {
-                    session.setAttribute(SessionKeys.PENDING_AUTHORIZATION, pending);
-                }
+            if (session.getAttribute(SessionKeys.PENDING_AUTHORIZATION) == null) {
+                session.setAttribute(SessionKeys.PENDING_AUTHORIZATION, pending);
+                claims.release(claimName(pending));
             }
         } catch (IllegalStateException e) {
             // The session ended meanwhile (logout): there is nothing to put it back into.
@@ -221,6 +231,10 @@ public class ConsentController {
         String code = codes.issue(AuthorizationCode.forConsent(granted, signedIn.userId(), signedIn.authTime(),
                 consent.getId(), consent.getExpiresAt()));
         return ResponseEntity.ok(new ConsentResult(redirects.code(granted, code)));
+    }
+
+    private static String claimName(PendingAuthorization pending) {
+        return "consent-request:" + pending.id();
     }
 
     private static List<ScopeView> views(List<String> scopes) {

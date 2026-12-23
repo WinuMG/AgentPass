@@ -17,10 +17,17 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.agents.AgentService;
 import lk.agentpass.agents.AgentService.Registered;
@@ -419,6 +426,26 @@ class CibaFlowTest {
     }
 
     @Test
+    void manyPollsAndManyIntrospectionsAtTheSameMomentEachSucceedExactlyOnce() throws Exception {
+        String ticket = ticket();
+        String id = onlyApprovalId(kasunSession);
+        confirm(kasunSession, addPasskey(kasunSession)).andExpect(status().isNoContent());
+        decide(kasunSession, id, "approve").andExpect(status().isOk());
+        Thread.sleep(INTERVAL.toMillis());
+
+        List<String> polls = inParallel(8, () -> poll(medibot, ticket).andReturn().getResponse()
+                .getContentAsString());
+        List<String> tokens = polls.stream().filter(body -> body.contains("access_token")).toList();
+        assertThat(tokens).as("one approval gives one token: " + polls).hasSize(1);
+
+        String token = JsonPath.read(tokens.getFirst(), "$.access_token");
+        List<String> answers = inParallel(8, () -> introspect(token).andReturn().getResponse()
+                .getContentAsString());
+        assertThat(answers.stream().filter(body -> body.contains("\"active\":true")))
+                .as("a single-use token is active once: " + answers).hasSize(1);
+    }
+
+    @Test
     void exchangeTokensAreNotSingleUse() throws Exception {
         String subject = fixture.subjectToken(kasunSession, medibot, "openid doctors:read", "1h");
         String delegated = fixture.delegatedToken(medibot, subject, "doctors:read");
@@ -511,6 +538,26 @@ class CibaFlowTest {
     }
 
     // Helpers
+
+    /** Runs the same request on {@code copies} threads released together; returns every answer. */
+    private static List<String> inParallel(int copies, Callable<String> request) throws Exception {
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(copies)) {
+            List<Future<String>> answers = new ArrayList<>();
+            for (int i = 0; i < copies; i++) {
+                answers.add(pool.submit(() -> {
+                    start.await();
+                    return request.call();
+                }));
+            }
+            start.countDown();
+            List<String> bodies = new ArrayList<>();
+            for (Future<String> answer : answers) {
+                bodies.add(answer.get(30, TimeUnit.SECONDS));
+            }
+            return bodies;
+        }
+    }
 
     /** The whole CIBA flow for one payment; returns the access token. */
     private String approvedPaymentToken() throws Exception {

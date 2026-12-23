@@ -28,7 +28,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.util.WebUtils;
 
 /**
  * Turning two-step login (TOTP, FR-08) on and off, for the React account pages.
@@ -79,7 +78,8 @@ public class TotpSetupController {
             return alreadyEnabled();
         }
         String secret = totp.newSecret();
-        request.getSession().setAttribute(SessionKeys.TOTP_PENDING, new PendingTotpSetup(secret, clock.instant(), 0));
+        request.getSession().setAttribute(SessionKeys.TOTP_PENDING,
+                new PendingTotpSetup(totp.sealPending(user.get().getId(), secret), clock.instant(), 0));
         return noStore(ResponseEntity.ok()).body(new SetupView(grouped(secret),
                 totp.otpauthUri(user.get().getEmail(), secret)));
     }
@@ -95,8 +95,9 @@ public class TotpSetupController {
             return ApiProblems.problem(HttpStatus.NOT_FOUND, "no_setup", "Start the setup again");
         }
         // The picture IS the secret: never cached anywhere.
+        String secret = totp.openPending(user.get().getId(), pending.get().sealedSecret());
         return noStore(ResponseEntity.ok()).contentType(MediaType.IMAGE_PNG)
-                .body(totp.qrPng(user.get().getEmail(), pending.get().secret()));
+                .body(totp.qrPng(user.get().getEmail(), secret));
     }
 
     @PostMapping("/api/account/totp/confirm")
@@ -106,37 +107,39 @@ public class TotpSetupController {
             return notLoggedIn();
         }
         HttpSession session = request.getSession();
-        synchronized (WebUtils.getSessionMutex(session)) {
-            Optional<PendingTotpSetup> pending = pending(session);
-            if (pending.isEmpty()) {
+        // No session lock (sessions live in Redis; each request has its own copy). Two codes sent at the same moment
+        // may count as one wrong attempt here; turning two-step login on twice is stopped by the database (one row
+        // per user), and only the account's own logged-in user can be here at all.
+        Optional<PendingTotpSetup> pending = pending(session);
+        if (pending.isEmpty()) {
+            return setupExpired();
+        }
+        String secret = totp.openPending(user.get().getId(), pending.get().sealedSecret());
+        OptionalLong step = totp.matchingStep(secret, body == null ? null : body.code());
+        if (step.isEmpty()) {
+            PendingTotpSetup failed = pending.get().withFailedAttempt();
+            if (failed.attempts() >= MAX_SETUP_ATTEMPTS) {
+                session.removeAttribute(SessionKeys.TOTP_PENDING);
                 return setupExpired();
             }
-            OptionalLong step = totp.matchingStep(pending.get().secret(), body == null ? null : body.code());
-            if (step.isEmpty()) {
-                PendingTotpSetup failed = pending.get().withFailedAttempt();
-                if (failed.attempts() >= MAX_SETUP_ATTEMPTS) {
-                    session.removeAttribute(SessionKeys.TOTP_PENDING);
-                    return setupExpired();
-                }
-                session.setAttribute(SessionKeys.TOTP_PENDING, failed);
-                return invalidCode();
-            }
-            try {
-                totp.enable(user.get().getId(), pending.get().secret(), step.getAsLong());
-            } catch (DataIntegrityViolationException e) {
-                // Turned on at the same moment from another session.
-                session.removeAttribute(SessionKeys.TOTP_PENDING);
-                return alreadyEnabled();
-            }
-            session.removeAttribute(SessionKeys.TOTP_PENDING);
-            // This session has now shown both the password and a code.
-            if (SessionLogin.PASSWORD.equals(session.getAttribute(SessionKeys.LOGIN_METHOD))) {
-                session.setAttribute(SessionKeys.LOGIN_METHOD, SessionLogin.PASSWORD_TOTP);
-            }
-            audit.record(AuditEvent.of(AuditEventType.TOTP_ENABLED).withUser(user.get().getId()));
-            // TODO(later): recovery codes for a lost phone; today an admin resets two-step login.
-            return ResponseEntity.ok(Map.of("totpEnabled", true));
+            session.setAttribute(SessionKeys.TOTP_PENDING, failed);
+            return invalidCode();
         }
+        try {
+            totp.enable(user.get().getId(), secret, step.getAsLong());
+        } catch (DataIntegrityViolationException e) {
+            // Turned on at the same moment from another session.
+            session.removeAttribute(SessionKeys.TOTP_PENDING);
+            return alreadyEnabled();
+        }
+        session.removeAttribute(SessionKeys.TOTP_PENDING);
+        // This session has now shown both the password and a code.
+        if (SessionLogin.PASSWORD.equals(session.getAttribute(SessionKeys.LOGIN_METHOD))) {
+            session.setAttribute(SessionKeys.LOGIN_METHOD, SessionLogin.PASSWORD_TOTP);
+        }
+        audit.record(AuditEvent.of(AuditEventType.TOTP_ENABLED).withUser(user.get().getId()));
+        // TODO(later): recovery codes for a lost phone; today an admin resets two-step login.
+        return ResponseEntity.ok(Map.of("totpEnabled", true));
     }
 
     @PostMapping("/api/account/totp/disable")

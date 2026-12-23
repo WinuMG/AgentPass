@@ -164,6 +164,16 @@ would block login for everybody behind it. Set `AGENTPASS_TRUSTED_PROXIES` to th
 - Never list a range that clients can connect from. Spring Boot's own default (every private address) is replaced
   on purpose.
 
+### Running several copies (Kubernetes, Helm)
+
+The Helm chart (`deploy/helm/agentpass`) runs two copies behind one Service. They share everything through
+PostgreSQL and Redis:
+
+- **Browser sessions are kept in Redis** (Spring Session, keys `agentpass:session:*`), so a login made on one copy
+  works on the other and survives a restart. The cookie keeps its name `AGENTPASS_SESSION` and its rules
+  (`HttpOnly`, `SameSite=Lax`, `Secure` when `COOKIE_SECURE=true` or the request came over https). Endpoints that
+  apps and APIs call (`/token`, `/introspect`, `/jwks.json`, ...) never create a session.
+
 ### Passkeys
 
 Users can add passkeys (fingerprint, face or PIN) on the account page and log in with them without typing an

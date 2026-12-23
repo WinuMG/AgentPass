@@ -73,6 +73,9 @@ class AgentConsentFlowTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private ClientCache clientCache;
+
     private User owner;
     private User kasun;
     private MockHttpSession session;
@@ -132,6 +135,28 @@ class AgentConsentFlowTest {
         assertThat(jdbc.queryForObject("select details::text from audit_events where event_type = 'consent.granted'"
                 + " and agent_id = ? and user_id = ?", String.class, medibot.agent().id(), kasun.getId()))
                 .contains("\"duration\": \"1d\"").contains("expires_at");
+    }
+
+    @Test
+    void anAgentNeverGetsARefreshTokenEvenIfItsClientWereGivenTheGrant() throws Exception {
+        // A misconfiguration the Agents page cannot make: the agent's client lists refresh_token after all.
+        jdbc.update("update clients set grant_types = array_append(grant_types, 'refresh_token') where id = ?",
+                medibot.agent().clientId());
+        clientCache.evict(medibot.agent().clientId());
+        String verifier = verifier();
+        authorize("openid doctors:read", challenge(verifier));
+
+        exchange(allow("1d"), verifier).andExpect(status().isOk())
+                .andExpect(jsonPath("$.access_token").exists())
+                .andExpect(jsonPath("$.refresh_token").doesNotExist());
+        mvc.perform(post("/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .header(HttpHeaders.AUTHORIZATION, "Basic " + Base64.getEncoder().encodeToString(
+                                (medibot.agent().clientId() + ":" + medibot.clientSecret())
+                                        .getBytes(StandardCharsets.UTF_8)))
+                        .param("grant_type", "refresh_token")
+                        .param("refresh_token", "anything"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("unauthorized_client"));
     }
 
     @Test
