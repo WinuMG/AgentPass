@@ -345,3 +345,73 @@ def test_two_payments_of_one_order_at_the_same_moment_pay_once(store):
 
     assert results.count("paid") == 1
     assert len(store.payments) == 1
+
+
+# Idempotency-Key: a client that got no answer may ask again without ordering twice
+
+KEY = "k" * 32
+
+
+def order_with_key(client, token, key, items):
+    headers = {"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {token}"}
+    if key is not None:
+        headers["Idempotency-Key"] = key
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "order_medicine", "arguments": {"items": items}},
+    }
+    return client.post("/mcp", json=body, headers=headers)
+
+
+def test_the_same_key_never_orders_twice(client, make_token, store):
+    token, items = make_token(scope="medicine:order"), [{"name": INHALER, "quantity": 1}]
+
+    first = result_of(order_with_key(client, token, KEY, items))
+    again = result_of(order_with_key(client, token, KEY, items))
+
+    assert again == first
+    assert len(store.orders) == 1
+
+
+def test_without_a_key_or_with_another_key_it_is_a_new_order(client, make_token, store):
+    token, items = make_token(scope="medicine:order"), [{"name": INHALER, "quantity": 1}]
+    for key in (None, None, KEY, "other-" + KEY):
+        assert "error" not in result_of(order_with_key(client, token, key, items))
+    assert len(store.orders) == 4
+
+
+def test_a_key_belongs_to_one_person_and_one_order(client, make_token, store):
+    items = [{"name": INHALER, "quantity": 1}]
+    kasun, nimal = make_token(scope="medicine:order"), make_token(scope="medicine:order", sub=NIMAL)
+    order_with_key(client, kasun, KEY, items)
+
+    assert result_of(order_with_key(client, nimal, KEY, items))["patient"] == NIMAL
+    different = result_of(order_with_key(client, kasun, KEY, [{"name": INHALER, "quantity": 2}]))
+    assert "already used for a different order" in different["error"]
+    assert len(store.orders) == 2
+
+
+@pytest.mark.parametrize("key", ["short", "has spaces in it, sorry", "x" * 129])
+def test_a_malformed_key_is_refused_before_any_tool(client, make_token, store, key):
+    response = order_with_key(
+        client, make_token(scope="medicine:order"), key, [{"name": INHALER, "quantity": 1}]
+    )
+    assert response.status_code == 400
+    assert store.orders == []
+
+
+def test_parallel_requests_with_one_key_place_one_order(store):
+    placed: list[str] = []
+
+    def place() -> None:
+        placed.append(store.order([(INHALER, 1)], KASUN, AGENT, NOW, repeat_key=KEY)["id"])
+
+    threads = [threading.Thread(target=place) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(placed) == 8 and len(set(placed)) == 1
+    assert len(store.orders) == 1

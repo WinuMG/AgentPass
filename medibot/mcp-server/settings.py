@@ -9,8 +9,9 @@
 - JWKS_URL: AgentPass's public keys (default AUTHORIZATION_SERVER/jwks.json).
 - HOST and PORT: where to listen (default 127.0.0.1:8000, so only this computer can call it).
 - CLIENT_ID and CLIENT_SECRET: this server's own AgentPass client (default id medibot-mcp), a trusted API. It
-  uses them to ask INTROSPECTION_URL whether a payment token is still good, and to report blocked calls to
-  AUDIT_URL. Without a secret, pay refuses every payment and nothing is reported.
+  uses them to ask INTROSPECTION_URL whether a payment token is still good, and to report each allowed and
+  blocked call to AUDIT_URL. Without a secret nothing can be reported, so book_appointment, order_medicine,
+  pay and get_patient_record refuse every call.
 - INTROSPECT_TOOLS: tools that ask AgentPass's /introspect on every call, e.g.
   "book_appointment,order_medicine". Tokens are otherwise checked here only, so a token whose consent was
   revoked keeps working until it expires (at most 5 minutes). Listed tools see a revocation at once, at the

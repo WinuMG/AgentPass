@@ -19,7 +19,7 @@ uv run ruff check . && uv run pytest
 | `PUBLIC_URL` | `http://localhost:8000` | Where this server really is; the 401 points clients to `PUBLIC_URL/.well-known/oauth-protected-resource`. In production it equals `RESOURCE`. |
 | `JWKS_URL` | `AUTHORIZATION_SERVER/jwks.json` | AgentPass's public keys. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where to listen. |
-| `CLIENT_ID`, `CLIENT_SECRET` | `medibot-mcp`, none | This server's own AgentPass client, a trusted API (`agentpass.introspection-clients`). The `dev` profile registers `medibot-mcp` / `medibot-mcp-secret`. **Without a secret, `pay` refuses every payment and blocked calls are not reported.** |
+| `CLIENT_ID`, `CLIENT_SECRET` | `medibot-mcp`, none | This server's own AgentPass client, a trusted API (`agentpass.introspection-clients`). The `dev` profile registers `medibot-mcp` / `medibot-mcp-secret`. **Without a secret nothing can be reported, so booking, ordering, paying and reading a record refuse every call.** |
 | `INTROSPECTION_URL`, `AUDIT_URL` | `AUTHORIZATION_SERVER/introspect`, `/audit/events` | Where the secret is sent: must be https, except for localhost. |
 | `INTROSPECT_TOOLS` | none | Tools that ask AgentPass (`/introspect`) on **every** call, e.g. `book_appointment,order_medicine,get_patient_record`. Needs `CLIENT_SECRET`. See "Revoked tokens" below. `pay` always asks, so it is never listed. |
 | `PATIENT_LINKS` | none | Which demo record belongs to which AgentPass account: `<kasun's sub>=kasun,<nimal's sub>=nimal`. Account ids differ in every database. |
@@ -35,7 +35,7 @@ still starts: AgentPass may simply start later.
 
 **Revoked tokens.** Tokens are checked here, by signature, without asking AgentPass. That keeps AgentPass off the
 path of every call (ADR 0002), but a token whose consent the user revoked, or whose account an admin disabled,
-still works here until it expires (at most 15 minutes). For tools where that matters, list them in
+still works here until it expires (at most 5 minutes for an agent's token). For tools where that matters, list them in
 `INTROSPECT_TOOLS`: each call then asks AgentPass whether this very token is still good, and a revoked one is
 refused at once ("This token is no longer valid", reported as `token_inactive`). If AgentPass cannot answer, the
 tool does nothing. A wrong setting (an unknown tool, `pay`, or no `CLIENT_SECRET`) stops the server at startup.
@@ -71,7 +71,14 @@ CLIENT_SECRET=medibot-mcp-secret INTROSPECT_TOOLS=book_appointment,order_medicin
 Every refused call (each 403, and each refusal inside a tool) is **reported to AgentPass** (`POST /audit/events`,
 `mcp.access_denied` with user, agent, tool and reason) and shows as a red row on the console's Audit page. The
 report is sent after the answer, so it never slows or changes it. At most 8 reports run at once, and one request
-makes at most 5. Every tool call is also **logged here**: tool, `sub`, `act`, outcome and time. The token, the
+makes at most 5.
+
+An allowed call that books, orders, pays or opens a record is reported **before** it acts (`mcp.access_granted`), and
+goes ahead only once AgentPass has confirmed the row. If the row cannot be written, nothing is done and the answer says
+so: nobody's data is used without a trace. `search_doctors` uses nobody's data, so it is reported but does not wait
+for a yes.
+
+Every tool call is also **logged here**: tool, `sub`, `act`, outcome and time. The token, the
 arguments and the data are never logged.
 
 ## Tools
@@ -108,10 +115,8 @@ here. `pay` therefore asks AgentPass (`/introspect`), which answers "active" for
 3. The order is marked paid under a lock that re-checks everything, so one order can never be paid twice, even by
    two different approvals at the same moment.
 
-**Known limit:** AgentPass's token does not say *which amount* the person approved. The person approves the agent's
-"Pay LKR 2,500 to City Pharmacy" message (the CIBA `binding_message`). This server checks that the payment matches
-the order, but it cannot check that the order matches that message. Binding the exact amount and payee into the token
-(RFC 9396 `authorization_details`) would close this.
+**Medicine orders can be repeated safely.** MediBot sends an `Idempotency-Key` header with an order. The same person
+with the same key gets the first order back instead of a second one; the same key with other medicines is refused.
 
 ## Tests
 

@@ -22,7 +22,7 @@ from starlette.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import auth  # noqa: E402
-from agentpass_api import denial_event  # noqa: E402
+from agentpass_api import denial_event, granted_event  # noqa: E402
 from auth import AgentPassTokenVerifier, KeySet  # noqa: E402
 from data import CLINIC_TIME, Store  # noqa: E402
 from server import create_app  # noqa: E402
@@ -114,10 +114,13 @@ def verifier(agentpass: FakeAgentPass, settings: Settings) -> AgentPassTokenVeri
 class FakeAgentPassApi:
     """Stands in for AgentPassApi. introspect() answers like AgentPass, including the single-use rule (a
     single_use token is active for its first introspection only); `answer` replaces the answer, `down` makes
-    AgentPass unreachable. Reports are kept in `reports`, in the shape the real one sends."""
+    AgentPass unreachable. Refusals are kept in `reports` and allowed calls in `allowed`, shaped as the real
+    one sends them; `audit_down` makes AgentPass fail to save an allowed call."""
 
     def __init__(self) -> None:
         self.reports: list[dict] = []
+        self.allowed: list[dict] = []
+        self.audit_down = False
         self.introspected: list[str] = []
         self.used: set[str] = set()
         self.answer = None
@@ -144,6 +147,12 @@ class FakeAgentPassApi:
 
     async def report_denied(self, token, tool: str, reason: str, scope: str | None = None) -> None:
         self.reports.append(denial_event(token, tool, reason, scope))
+
+    async def record_allowed(self, token, tool: str, scope: str | None = None) -> bool:
+        if self.audit_down:
+            return False
+        self.allowed.append(granted_event(token, tool, scope))
+        return True
 
 
 def call(client, token: str | None, tool: str, arguments: dict | None = None, request_id: int = 1):

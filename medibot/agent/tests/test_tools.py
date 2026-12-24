@@ -20,7 +20,7 @@ from ciba import Answer, Outcome
 from oauth import AgentPass, Login
 from sessions import OrderRecord, Session
 from tokens import LoginRequired, Tokens
-from tools import MediBotTools, current_notify, current_session, find_exception
+from tools import MediBotTools, current_notify, current_session, current_turn, find_exception
 
 pytestmark = pytest.mark.anyio
 
@@ -313,3 +313,73 @@ async def test_paying_after_the_login_ended_needs_a_new_login(medibot, session, 
     session.login = Login(KASUN_SUB, KASUN_EMAIL, "old", time.time() - 1)
     with pytest.raises(LoginRequired):
         await medibot.pay_for_order("ord-1")
+
+
+# No answer from the tool server: say what is known, never "nothing was done" when it may have been
+
+
+def network(kind: type[httpx.HTTPError]) -> BaseException:
+    return ExceptionGroup("task group", [kind("x", request=httpx.Request("POST", "http://localhost:8000/mcp"))])
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.ReadError])
+async def test_an_order_without_an_answer_is_not_called_undone(medibot, session, error):
+    result = await medibot.authorize(call("order_medicine", items=[]), Handler(network(error)))
+    assert result.isError
+    assert "NOT known" in result.content[0].text and "Nothing was done" not in result.content[0].text
+
+
+async def test_a_server_error_or_protocol_timeout_is_also_unknown(medibot, session):
+    timeout = McpError(ErrorData(code=-32001, message="timed out"))
+    for error in (http_error(500), timeout):
+        result = await medibot.authorize(call("book_appointment"), Handler(error))
+        assert "NOT known" in result.content[0].text
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout])
+async def test_no_connection_means_nothing_was_done(medibot, session, error):
+    result = await medibot.authorize(call("order_medicine", items=[]), Handler(network(error)))
+    assert "Nothing was done" in result.content[0].text
+
+
+async def test_a_search_without_an_answer_can_simply_be_repeated(medibot, session):
+    result = await medibot.authorize(call("search_doctors"), Handler(network(httpx.ReadTimeout)))
+    assert "Try again later" in result.content[0].text and "NOT known" not in result.content[0].text
+
+
+async def test_the_same_order_in_one_message_has_the_same_key(medibot, session):
+    handler = Handler(ok(), ok(), ok(), ok())
+    salbutamol, cetirizine = [{"name": "salbutamol inhaler", "quantity": 1}], [{"name": "cetirizine", "quantity": 1}]
+    first_message = current_turn.set("a" * 32)
+    await medibot.authorize(call("order_medicine", items=salbutamol), handler)
+    await medibot.authorize(call("order_medicine", items=salbutamol), handler)
+    await medibot.authorize(call("order_medicine", items=cetirizine), handler)
+    current_turn.reset(first_message)
+    second_message = current_turn.set("b" * 32)
+    await medibot.authorize(call("order_medicine", items=salbutamol), handler)
+    current_turn.reset(second_message)
+    first, again, other, later = (request.headers["Idempotency-Key"] for request in handler.requests)
+    assert first == again
+    assert len({first, other, later}) == 3
+
+
+async def test_an_order_repeated_after_a_401_keeps_its_key(medibot, session):
+    handler = Handler(http_error(401), ok())
+    await medibot.authorize(call("order_medicine", items=[]), handler)
+    assert handler.requests[0].headers["Idempotency-Key"] == handler.requests[1].headers["Idempotency-Key"]
+
+
+async def test_a_payment_without_an_answer_is_reported_as_unknown_and_can_be_tried_again(
+    medibot, session, notices, approve, monkeypatch
+):
+    session.orders["ord-1"] = OrderRecord("ord-1", 1450, "medibot-pharmacy")
+    approve.append(Answer(Outcome.APPROVED, "one-time-token"))
+
+    async def no_answer(token, name, arguments):
+        raise network(httpx.ReadTimeout)
+
+    monkeypatch.setattr(medibot, "call_tool", no_answer)
+    text = await medibot.pay_for_order("ord-1")
+    assert "may or may not have gone through" in text
+    assert "Payment not made" not in text and "Paid" not in " ".join(notices)
+    assert "ord-1" in session.orders

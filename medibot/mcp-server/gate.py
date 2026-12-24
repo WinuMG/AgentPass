@@ -13,13 +13,18 @@ Runs after the SDK's bearer authentication (which sets scope["user"]), before th
 Every 403 is logged here and reported to AgentPass (agentpass_api.py) after the answer has been sent, so a
 slow or unreachable AgentPass never delays or changes it. The body of a tools/call is read here to find the
 tool and its arguments, then handed on to the SDK unchanged.
+
+An Idempotency-Key header is kept for the tools (idempotency_key): the same key from the same person never
+places a second order, so a client that got no answer can safely ask again.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable, MutableMapping
+from contextvars import ContextVar
 from typing import Any
 
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
@@ -39,6 +44,9 @@ App = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 MAX_BODY_BYTES = 1024 * 1024
 MAX_REPORTS_PER_REQUEST = 5
+IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_-]{16,128}")
+
+idempotency_key: ContextVar[str | None] = ContextVar("idempotency_key", default=None)
 
 
 class McpGate:
@@ -74,7 +82,18 @@ class McpGate:
         token = user.access_token
         denials = _denials(body, token)
         if not denials:
-            await self.app(scope, _replay(body, receive), send)
+            keys = [value for name, value in scope.get("headers", []) if name == b"idempotency-key"]
+            key = keys[0].decode("latin-1") if keys else None
+            if len(keys) > 1 or (key is not None and not IDEMPOTENCY_KEY.fullmatch(key)):
+                await self._refuse(
+                    send, 400, None, None, "Idempotency-Key must be one key of 16-128 letters, digits, _ or -"
+                )
+                return
+            kept = idempotency_key.set(key)
+            try:
+                await self.app(scope, _replay(body, receive), send)
+            finally:
+                idempotency_key.reset(kept)
             return
 
         missing = list(dict.fromkeys(denied.scope for _, denied in denials if denied.scope))

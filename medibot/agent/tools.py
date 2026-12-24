@@ -6,9 +6,11 @@ How a tool call works (an "interceptor" wraps every call the AI makes):
 3. HTTP 401 (the token expired or was revoked): forget that token, exchange again, retry once.
    HTTP 403 (not allowed): no retry; the AI is told it may not do this.
    Anything the tool server refuses comes back to the AI as an error message, so it can explain; it never crashes
-   the chat.
+   the chat. When the connection broke after the call was sent, the message says the result is unknown: it never
+   claims that nothing was done.
 4. An order the tool server created is remembered in the session (its id, total and payee, from the server's
-   answer).
+   answer). Each order carries an Idempotency-Key made here (never by the AI): asking again for the same order while
+   answering the same message gives the first order back instead of a second one.
 
 Paying is different: the AI never sees the raw `pay` tool. It gets `pay_for_order(order_id)`, which takes the amount
 and payee from the remembered order, asks Kasun on his phone (ciba.py), and only then calls `pay` with the one-time
@@ -21,9 +23,11 @@ The session of the chat being answered is in `current_session`; messages for the
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
-from collections.abc import AsyncIterator, Callable
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -56,10 +60,14 @@ TOOL_SCOPES: dict[str, str] = {
 }
 # Called only by pay_for_order, never by the AI directly.
 HIDDEN_TOOLS = frozenset({"pay"})
+# Tools that only read: when they get no answer, asking again is always safe.
+READ_TOOLS = frozenset({"search_doctors", "get_patient_record"})
 MCP_TIMEOUT_SECONDS = 30.0
 
 current_session: ContextVar[Session | None] = ContextVar("current_session", default=None)
 current_notify: ContextVar[Callable[[str], None] | None] = ContextVar("current_notify", default=None)
+# A random id for the message being answered (web.py): part of every Idempotency-Key.
+current_turn: ContextVar[str | None] = ContextVar("current_turn", default=None)
 
 
 def notify(text: str) -> None:
@@ -74,6 +82,11 @@ def error_result(text: str) -> CallToolResult:
 
 def find_exception[E: BaseException](error: BaseException, kind: type[E]) -> E | None:
     """The first `kind` inside an exception, its groups (the MCP client raises from a task group) and causes."""
+    return next((found for found in linked_exceptions(error) if isinstance(found, kind)), None)
+
+
+def linked_exceptions(error: BaseException) -> Iterator[BaseException]:
+    """An exception, everything in its groups, and what caused them; each once."""
     stack: list[BaseException] = [error]
     seen: set[int] = set()
     while stack:
@@ -81,14 +94,12 @@ def find_exception[E: BaseException](error: BaseException, kind: type[E]) -> E |
         if id(current) in seen:
             continue
         seen.add(id(current))
-        if isinstance(current, kind):
-            return current
+        yield current
         if isinstance(current, BaseExceptionGroup):
             stack.extend(current.exceptions)
         for linked in (current.__cause__, current.__context__):
             if linked is not None:
                 stack.append(linked)
-    return None
 
 
 def tool_data(result: CallToolResult) -> dict[str, Any]:
@@ -106,8 +117,31 @@ def tool_data(result: CallToolResult) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def refusal(error: Exception) -> str | None:
+def never_sent(error: BaseException) -> bool:
+    """True when no connection to the tool server was ever made, so it cannot have done anything."""
+    network = [found for found in linked_exceptions(error) if isinstance(found, httpx.HTTPError | McpError)]
+    not_connected = httpx.ConnectError | httpx.ConnectTimeout | httpx.PoolTimeout
+    return bool(network) and all(isinstance(found, not_connected) for found in network)
+
+
+def outcome_unknown(error: BaseException) -> bool:
+    """True when the call was sent but its answer never came (or was a server error): it may have been done."""
+    status_error = find_exception(error, httpx.HTTPStatusError)
+    if status_error is not None:
+        return status_error.response.status_code >= 500
+    broken = find_exception(error, httpx.HTTPError) or find_exception(error, McpError)
+    return broken is not None and not never_sent(error)
+
+
+def refusal(error: Exception, tool: str) -> str | None:
     """A message for the AI when the tool server or the network refused a call; None if it is something else."""
+    if outcome_unknown(error):
+        if tool in READ_TOOLS:
+            return "The MediBot tools did not answer. Try again later."
+        return (
+            "The MediBot tools did not answer, so it is NOT known whether this was done. Tell the person so, and "
+            "do not say that nothing happened."
+        )
     status_error = find_exception(error, httpx.HTTPStatusError)
     if status_error is not None:
         status = status_error.response.status_code
@@ -122,6 +156,12 @@ def refusal(error: Exception) -> str | None:
     if find_exception(error, httpx.HTTPError) is not None or find_exception(error, McpError) is not None:
         return "The MediBot tools could not be reached. Nothing was done; try again later."
     return None
+
+
+def order_key(turn: str, arguments: dict[str, Any]) -> str:
+    """The same order asked for again while answering one message gets the same key."""
+    order = json.dumps(arguments, sort_keys=True, default=str)
+    return hashlib.sha256(f"{turn}\n{order}".encode()).hexdigest()
 
 
 class PayArgs(BaseModel):
@@ -188,22 +228,26 @@ class MediBotTools:
         scope = TOOL_SCOPES.get(request.name)
         if session is None or scope is None or request.name in HIDDEN_TOOLS:
             return error_result("This tool cannot be used here.")
+        turn = current_turn.get() or uuid.uuid4().hex
         for attempt in (1, 2):
             try:
                 token = await self.tokens.get_delegated_token(session, scope)
             except TokenError as error:
                 return error_result(str(error))
+            headers = {"Authorization": f"Bearer {token}"}
+            if request.name == "order_medicine":
+                headers["Idempotency-Key"] = order_key(turn, request.args)
             try:
-                result = await handler(request.override(headers={"Authorization": f"Bearer {token}"}))
+                result = await handler(request.override(headers=headers))
             except Exception as error:
                 status_error = find_exception(error, httpx.HTTPStatusError)
                 if status_error is not None and status_error.response.status_code == 401 and attempt == 1:
                     self.tokens.forget(session, scope)
                     continue
-                message = refusal(error)
+                message = refusal(error, request.name)
                 if message is None:
                     raise
-                LOG.info("tool=%s outcome=refused", request.name)
+                LOG.info("tool=%s outcome=%s", request.name, "unknown" if outcome_unknown(error) else "refused")
                 return error_result(message)
             if request.name == "order_medicine":
                 self._remember_order(session, result)
@@ -254,28 +298,34 @@ class MediBotTools:
             if answer.outcome is Outcome.EXPIRED or answer.access_token is None:
                 notify("No answer, payment not made.")
                 return "No answer from the person's phone in time, so the payment was not made."
-            text = await self._pay(answer.access_token, order)
-            paid = not text.startswith("Payment not made")
+            paid, text = await self._pay(answer.access_token, order)
             notify("Paid." if paid else text)
             return text
         finally:
             if not paid:
                 session.orders[order_id] = order
 
-    async def _pay(self, token: str, order: OrderRecord) -> str:
+    async def _pay(self, token: str, order: OrderRecord) -> tuple[bool, str]:
+        """Whether the tool server confirmed the payment, and what to tell the person."""
         arguments = {"order_id": order.order_id, "amount": order.total_lkr, "payee": order.payee}
         try:
             result = await self.call_tool(token, "pay", arguments)
         except Exception as error:
-            message = refusal(error)
+            message = refusal(error, "pay")
             if message is None:
                 raise
-            return f"Payment not made: {message}"
+            if outcome_unknown(error):
+                # The order stays in the chat: the tool server pays an order once, so trying again cannot pay twice.
+                return False, (
+                    "The payment could not be confirmed: the MediBot tools did not answer, so it may or may not have "
+                    "gone through. Trying again is safe: an order can only be paid once."
+                )
+            return False, f"Payment not made: {message}"
         if result.isError:
             text = " ".join(part.text for part in result.content if isinstance(part, TextContent))
-            return f"Payment not made: {text or 'the tool server refused it'}"
+            return False, f"Payment not made: {text or 'the tool server refused it'}"
         payment = tool_data(result)
-        return f"Paid LKR {order.total_lkr:,} to {order.payee} (payment {payment.get('id', 'recorded')})."
+        return True, f"Paid LKR {order.total_lkr:,} to {order.payee} (payment {payment.get('id', 'recorded')})."
 
     # Plain MCP calls with one token
 

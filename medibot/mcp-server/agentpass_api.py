@@ -1,12 +1,15 @@
-"""The two calls this server makes to AgentPass, as its own client (CLIENT_ID / CLIENT_SECRET, HTTP Basic):
+"""The calls this server makes to AgentPass, as its own client (CLIENT_ID / CLIENT_SECRET, HTTP Basic):
 
 - introspect(token): "is this token still good right now?" (POST /introspect, RFC 7662). Used by pay: a CIBA
   payment token is single-use, so AgentPass answers "active" for it once only.
 - report_denied(...): "I blocked this" (POST /audit/events), so the attempt shows in the console's Audit page.
+- record_allowed(...): "I am about to do this" (POST /audit/events), written BEFORE the tool acts.
 
-Both fail safe. A failed introspection returns None, and pay then refuses. A failed report is logged and
-dropped: it never changes the answer the caller already got. At most MAX_REPORTS_IN_FLIGHT reports run at
-once, so a flood of refused calls cannot become a flood of calls to AgentPass. Tokens are never logged.
+All fail safe. A failed introspection returns None, and pay then refuses. record_allowed answers False when
+the row was not saved, and a tool that changes or reads a person's data then does nothing: no action without
+a record of it. A failed report_denied is logged and dropped: it never changes the answer the caller already
+got. At most MAX_REPORTS_IN_FLIGHT of those run at once, so a flood of refused calls cannot become a flood
+of calls to AgentPass. Tokens are never logged.
 """
 
 from __future__ import annotations
@@ -96,12 +99,32 @@ class AgentPassApi:
             with self._lock:
                 self._reports -= 1
 
+    async def record_allowed(self, token: AccessToken, tool: str, scope: str | None = None) -> bool:
+        """Records a call that passed every check as mcp.access_granted. True only when AgentPass saved it."""
+        if not self._has_secret():
+            return False
+        try:
+            async with self._http(REPORT_TIMEOUT) as http:
+                response = await http.post(
+                    self._settings.audit_url, json=granted_event(token, tool, scope), headers=self._headers()
+                )
+        except httpx.HTTPError as error:
+            LOG.warning("Audit record failed: %s", type(error).__name__)
+            return False
+        if response.status_code != 204:
+            LOG.warning("Audit record refused: HTTP %d", response.status_code)
+            return False
+        return True
+
     def _has_secret(self) -> bool:
         if self._settings.client_secret:
             return True
         if not self._warned_no_secret:
             self._warned_no_secret = True
-            LOG.warning("CLIENT_SECRET is not set: payments are refused and blocked calls are not reported")
+            LOG.warning(
+                "CLIENT_SECRET is not set: nothing can be recorded in AgentPass's audit log, so every tool "
+                "that acts for a person is refused"
+            )
         return False
 
     def _http(self, timeout: httpx.Timeout) -> httpx.AsyncClient:
@@ -126,9 +149,20 @@ async def report_quietly(api: Any, token: AccessToken, tool: str, reason: str, s
 
 def denial_event(token: AccessToken, tool: str, reason: str, scope: str | None) -> dict[str, str]:
     """The body of POST /audit/events: who was refused, through which agent, at which tool, and why."""
+    return _event("mcp.access_denied", token, tool, scope, reason=reason)
+
+
+def granted_event(token: AccessToken, tool: str, scope: str | None) -> dict[str, str]:
+    """The body of POST /audit/events for a call that may go ahead: never its arguments or its result."""
+    return _event("mcp.access_granted", token, tool, scope)
+
+
+def _event(
+    event_type: str, token: AccessToken, tool: str, scope: str | None, reason: str | None = None
+) -> dict[str, str]:
     person, actor = person_and_actor(token)
     event = {
-        "type": "mcp.access_denied",
+        "type": event_type,
         "user": person if _is_uuid(person) else None,
         "agent": actor,
         "client": token.client_id,

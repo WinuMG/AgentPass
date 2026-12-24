@@ -106,6 +106,8 @@ class Store:
     orders: list[dict] = field(default_factory=list)
     payments: list[dict] = field(default_factory=list)
     patient_links: dict[str, str] = field(default_factory=dict)
+    # (patient, idempotency key) -> the order it placed
+    _order_keys: dict[tuple[str, str], str] = field(default_factory=dict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __post_init__(self) -> None:
@@ -170,10 +172,16 @@ class Store:
             return dict(appointment)
 
     def order(
-        self, items: list[tuple[str, int]], patient: str, ordered_by: str | None, now: datetime
+        self,
+        items: list[tuple[str, int]],
+        patient: str,
+        ordered_by: str | None,
+        now: datetime,
+        repeat_key: str | None = None,
     ) -> dict:
         """Saves an order awaiting payment. Names are matched without case; the same medicine twice is one
-        line."""
+        line. The same `repeat_key` from the same person gives the order it placed the first time, never a
+        second one."""
         if not 1 <= len(items) <= MAX_ORDER_LINES:
             raise OrderError(f"Order between 1 and {MAX_ORDER_LINES} medicines")
         lines: dict[str, int] = {}
@@ -189,6 +197,12 @@ class Store:
             for key, quantity in lines.items()
         ]
         with self._lock:
+            placed = self._order_keys.get((patient, repeat_key)) if repeat_key is not None else None
+            if placed is not None:
+                earlier = next(o for o in self.orders if o["id"] == placed)
+                if earlier["items"] != order_lines:
+                    raise OrderError("This Idempotency-Key was already used for a different order")
+                return copy.deepcopy(earlier)
             unpaid = sum(
                 1 for o in self.orders if o["patient"] == patient and o["status"] == "awaiting_payment"
             )
@@ -205,6 +219,8 @@ class Store:
                 "ordered_at": now.isoformat(),
             }
             self.orders.append(order)
+            if repeat_key is not None:
+                self._order_keys[(patient, repeat_key)] = order["id"]
             return copy.deepcopy(order)
 
     def find_order(self, order_id: str) -> dict | None:

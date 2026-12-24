@@ -45,7 +45,7 @@ from oauth import AgentPass, AgentPassError, PendingLogin, PendingLogins, TokenR
 from sessions import Session, SessionStore
 from settings import Settings
 from tokens import LoginRequired, TokenError, Tokens
-from tools import MediBotTools, current_notify, current_session
+from tools import MediBotTools, current_notify, current_session, current_turn
 
 LOG = logging.getLogger("medibot.web")
 STATIC = Path(__file__).parent / "static"
@@ -241,6 +241,7 @@ def create_app(
 
         async def run_agent() -> None:
             current_session.set(session)
+            current_turn.set(secrets.token_hex(16))
             current_notify.set(lambda text: queue.put_nowait({"type": "notice", "text": text}))
             try:
                 graph = await bot.graph(session)

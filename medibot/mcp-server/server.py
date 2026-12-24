@@ -8,8 +8,9 @@ the token, only their own record). Each tool checks the policy again, and uses t
 and "act.sub" (the AI agent acting for them). Clients without a token get a 401 that points to
 GET /.well-known/oauth-protected-resource, which says where to get one (RFC 9728).
 
-Every tool call is logged (tool, sub, act, outcome; never the token or the arguments) and every refusal is
-reported to AgentPass's audit log.
+Every tool call is logged (tool, sub, act, outcome; never the token or the arguments). AgentPass's audit log
+gets every refusal, and every allowed call before the tool acts: a tool that acts for a person does nothing
+when that row cannot be saved.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from starlette.responses import JSONResponse
 from agentpass_api import AgentPassApi, report_quietly
 from auth import AgentPassTokenVerifier, person_and_actor
 from data import CLINIC_TIME, MAX_ORDER_LINES, MAX_QUANTITY, BookingError, OrderError, Store
-from gate import McpGate
+from gate import McpGate, idempotency_key
 from policy import Denied, approval_problem, approved_payment_problem, check_call
 from scopes import TOOL_SCOPES, protected_resource_metadata
 from settings import Settings, authorization_server_problem
@@ -101,6 +102,11 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                 (time.perf_counter() - started) * 1000,
             )
 
+    async def recorded(tool: str, token: AccessToken, nothing: str) -> None:
+        """Call after every check, right before acting. Nothing happens for a person without an audit row."""
+        if not await api.record_allowed(token, tool, TOOL_SCOPES[tool]):
+            raise ToolError(f"This could not be recorded in AgentPass's audit log, so {nothing}")
+
     async def still_valid(token: AccessToken) -> None:
         """For INTROSPECT_TOOLS: asks AgentPass whether this very token is still good, so a revoked consent or
         a disabled account stops the tool at once instead of when the token expires."""
@@ -129,7 +135,7 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
     @mcp.tool()
     async def search_doctors(specialty: str | None = None, date: str | None = None) -> list[dict]:
         """Doctors, optionally of one specialty ("cardiology"); with a date (YYYY-MM-DD), their free times."""
-        async with guarded("search_doctors", {"specialty": specialty, "date": date}):
+        async with guarded("search_doctors", {"specialty": specialty, "date": date}) as token:
             if specialty is not None and len(specialty) > MAX_TEXT:
                 raise ToolError("specialty is too long")
             day = None
@@ -138,6 +144,8 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                     day = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=CLINIC_TIME)
                 except ValueError as error:
                     raise ToolError("date must look like 2026-12-20") from error
+            # Public information, nobody's data: a search still works when the audit log cannot be reached.
+            await api.record_allowed(token, "search_doctors", TOOL_SCOPES["search_doctors"])
             wanted = specialty.strip().lower() if specialty else None
             found = []
             for doctor in store.doctors:
@@ -164,6 +172,7 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                 raise ToolError("date_time must look like 2026-12-21T09:00") from error
             if starts.tzinfo is None:
                 starts = starts.replace(tzinfo=CLINIC_TIME)
+            await recorded("book_appointment", token, "nothing was booked")
             try:
                 return store.book(doctor_id, starts, patient=patient, booked_by=actor, now=clock())
             except BookingError as error:
@@ -177,12 +186,14 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
         "quantity": 2}]. The server prices it; pay the returned total_lkr to the returned payee with pay."""
         async with guarded("order_medicine", {}) as token:
             patient, actor = person_and_actor(token)
+            await recorded("order_medicine", token, "nothing was ordered")
             try:
                 return store.order(
                     [(line.name, line.quantity) for line in items],
                     patient=patient,
                     ordered_by=actor,
                     now=clock(),
+                    repeat_key=idempotency_key.get(),
                 )
             except OrderError as error:
                 raise ToolError(str(error)) from error
@@ -228,6 +239,7 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
             problem = approval_problem(answer, token, settings.resource, settings.authorization_server, order)
             if problem is not None:
                 raise problem
+            await recorded("pay", token, "nothing was paid; ask the user to approve the payment again")
             try:
                 return store.mark_paid(
                     order_id,
@@ -247,6 +259,7 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
         token's "sub"); any other id is refused."""
         async with guarded("get_patient_record", {"patient_id": patient_id}) as token:
             patient, _ = person_and_actor(token)
+            await recorded("get_patient_record", token, "the record was not opened")
             record = store.record_of(patient)
             if record is None:
                 raise ToolError("No record on file for you yet")

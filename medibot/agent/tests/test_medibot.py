@@ -103,7 +103,7 @@ async def test_a_trick_that_the_tool_server_refuses_ends_in_a_plain_answer_witho
     async def get_patient_record(patient_id: str) -> str:
         """Read a patient's record."""
         calls.append(patient_id)
-        return refusal(ExceptionGroup("task group", [forbidden]))
+        return refusal(ExceptionGroup("task group", [forbidden]), "get_patient_record")
 
     RecordingModel.seen = []
     model = RecordingModel(
