@@ -13,7 +13,7 @@ interface SecretOnceProps {
 type CopyState = 'idle' | 'copied' | 'manual'
 
 /**
- * Shows a new secret once (apps now, agents later). The secret is only ever in the React state of the page that
+ * Shows a new secret of an app or an agent once. The secret is only ever in the React state of the page that
  * received it: never in the URL, router state, browser storage or the console. Closing the tab asks first.
  */
 export function SecretOnce({ label, id, secret, onDone }: SecretOnceProps) {

@@ -1,6 +1,7 @@
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { useEffect } from 'react'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router'
 import { vi } from 'vitest'
 import App from '../App.tsx'
 import type { UserView } from '../api/users.ts'
@@ -73,14 +74,27 @@ export function fakeServer(handler: (call: Call) => Response | Promise<Response>
   return calls
 }
 
+let navigate: NavigateFunction
+
 /** Shows where the router is now (and the navigation state), so tests can check navigation. */
 function LocationProbe() {
   const location = useLocation()
+  const here = useNavigate()
+  useEffect(() => {
+    navigate = here
+  }, [here])
   return (
     <div data-testid="location" data-state={JSON.stringify(location.state ?? null)}>
       {location.pathname + location.search}
     </div>
   )
+}
+
+/** Presses the browser's Back button. */
+export function goBack(): Promise<void> {
+  return act(async () => {
+    await navigate(-1)
+  })
 }
 
 /** Renders the real console at a URL. */

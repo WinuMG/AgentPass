@@ -35,4 +35,5 @@ const path = (id: string) => `/users/${encodeURIComponent(id)}`
 
 export const disableUser = (id: string) => adminPost(`${path(id)}/disable`)
 export const enableUser = (id: string) => adminPost(`${path(id)}/enable`)
+export const deleteUser = (id: string) => adminDelete(path(id))
 export const resetTotp = (id: string) => adminDelete(`${path(id)}/totp`)

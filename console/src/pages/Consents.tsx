@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useState } from 'react'
 import { messageOf } from '../api/client.ts'
 import { CONSENT_PAGE_SIZE, listConsents, revokeConsent, type ConsentView } from '../api/consents.ts'
-import type { Page } from '../api/users.ts'
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
+import { EmailSearch } from '../components/EmailSearch.tsx'
+import { Pager } from '../components/Pager.tsx'
+import { useLatest } from '../lib/useLatest.ts'
+import { useListParams } from '../lib/useListParams.ts'
 
-const SEARCH_DELAY_MS = 300
 const STATUS_TEXT: Record<ConsentView['status'], string> = {
   active: 'Active',
   revoked: 'Revoked',
@@ -15,62 +16,18 @@ const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeS
 
 /** What each user allowed each agent to do, and revoking it (FR-11). */
 export default function Consents() {
-  const [params, setParams] = useSearchParams()
+  const { params, page, update, goToPage } = useListParams()
   const search = params.get('search') ?? ''
   const status = params.get('status') === 'all' ? 'all' : 'active'
-  const page = Math.max(0, Number.parseInt(params.get('page') ?? '0', 10) || 0)
 
-  const [input, setInput] = useState(search)
-  const [loaded, setLoaded] = useState<{ key: string; result: Page<ConsentView> | null } | null>(null)
   const [message, setMessage] = useState<AlertMessage | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [reloads, setReloads] = useState(0)
-  const requestKey = JSON.stringify([search, status, page, reloads])
-  const result = loaded?.result ?? null
-  const loading = loaded?.key !== requestKey
-
-  const update = useCallback(
-    (changes: Record<string, string | null>) =>
-      setParams(
-        (current) => {
-          const next = new URLSearchParams(current)
-          for (const [name, value] of Object.entries(changes)) {
-            if (value) {
-              next.set(name, value)
-            } else {
-              next.delete(name)
-            }
-          }
-          return next
-        },
-        { replace: true },
-      ),
-    [setParams],
+  const { result, loading } = useLatest(
+    JSON.stringify([search, status, page, reloads]),
+    (signal) => listConsents(status, search, page, signal),
+    (error) => setMessage({ tone: 'error', text: messageOf(error) }),
   )
-
-  // Typing changes ?search= only after a short pause; the URL drives the request.
-  useEffect(() => {
-    const wanted = input.trim()
-    if (wanted === search) {
-      return undefined
-    }
-    const timer = window.setTimeout(() => update({ search: wanted || null, page: null }), SEARCH_DELAY_MS)
-    return () => window.clearTimeout(timer)
-  }, [input, search, update])
-
-  // A newer request cancels the older one, so an old answer never replaces a newer one.
-  useEffect(() => {
-    const controller = new AbortController()
-    listConsents(status, search, page, controller.signal)
-      .then((found) => !controller.signal.aborted && setLoaded({ key: requestKey, result: found }))
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setMessage({ tone: 'error', text: messageOf(error) })
-          setLoaded((previous) => ({ key: requestKey, result: previous?.result ?? null }))
-        }
-      })
-    return () => controller.abort()
-  }, [search, status, page, requestKey])
 
   async function revoke(consent: ConsentView) {
     const question =
@@ -92,8 +49,6 @@ export default function Consents() {
     }
   }
 
-  const pages = result ? Math.max(1, Math.ceil(result.total / CONSENT_PAGE_SIZE)) : 1
-
   return (
     <section>
       <header className="page-header">
@@ -102,28 +57,17 @@ export default function Consents() {
       </header>
 
       <div className="toolbar">
-        <label className="search">
-          <span>Search by user email</span>
-          <input
-            type="search"
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            placeholder="name@example.com"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={320}
-          />
-        </label>
+        <EmailSearch label="Search by user email" value={search} onSearch={(email) => update({ search: email })} />
         <fieldset className="segmented">
           <legend className="visually-hidden">Show</legend>
           <label className="check">
             <input type="radio" name="status" checked={status === 'active'}
-              onChange={() => update({ status: null, page: null })} />
+              onChange={() => update({ status: null })} />
             <span>In force</span>
           </label>
           <label className="check">
             <input type="radio" name="status" checked={status === 'all'}
-              onChange={() => update({ status: 'all', page: null })} />
+              onChange={() => update({ status: 'all' })} />
             <span>All</span>
           </label>
         </fieldset>
@@ -194,21 +138,7 @@ export default function Consents() {
         </table>
       </div>
 
-      {result && pages > 1 && (
-        <nav className="pager" aria-label="Pages">
-          <button type="button" className="button" disabled={page === 0}
-            onClick={() => update({ page: page - 1 > 0 ? String(page - 1) : null })}>
-            Previous
-          </button>
-          <span>
-            Page {Math.min(page + 1, pages)} of {pages}
-          </span>
-          <button type="button" className="button" disabled={page + 1 >= pages}
-            onClick={() => update({ page: String(page + 1) })}>
-            Next
-          </button>
-        </nav>
-      )}
+      {result && <Pager page={page} pageSize={CONSENT_PAGE_SIZE} total={result.total} onPage={goToPage} />}
     </section>
   )
 }

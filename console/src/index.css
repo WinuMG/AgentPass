@@ -58,7 +58,8 @@ body { margin: 0; }
 
 .sidebar a.active { color: var(--text); background: var(--border); }
 
-.content { flex: 1; padding: 24px 32px; }
+/* min-width: 0 lets this shrink below the width of a table, so the table scrolls and not the page. */
+.content { flex: 1; min-width: 0; padding: 24px 32px; }
 
 .muted { color: var(--muted); }
 
@@ -107,14 +108,21 @@ h1 { font-size: 22px; margin: 0 0 4px; }
 .alert.error { color: var(--danger); border-color: var(--danger); }
 .alert.success { color: var(--success); border-color: var(--success); }
 
-.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+/* position: relative keeps the hidden screen-reader labels inside the box; without it they make the whole page wider. */
+.table-wrap { position: relative; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
 .table-wrap[aria-busy='true'] { opacity: 0.6; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 thead th { background: var(--surface); color: var(--muted); font-weight: 600; }
 tbody tr:last-child > * { border-bottom: 0; }
 th.email { font-weight: 500; }
-.row-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.row-actions { text-align: right; white-space: normal; }
+.row-actions .button { margin: 2px 0 2px 6px; white-space: nowrap; }
+/* A row's buttons stay in view while a wide table scrolls under them. A phone has no room for that. */
+@media (min-width: 900px) {
+  thead th:last-child, .row-actions { position: sticky; right: 0; box-shadow: inset 1px 0 var(--border); }
+  .row-actions { background: var(--bg); }
+}
 
 .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid; }
 .badge.on { color: var(--success); }

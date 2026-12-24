@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ConsentView } from '../api/consents.ts'
-import { fakeServer, giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
+import { fakeServer, giveCsrfCookie, goBack, jsonResponse, renderApp } from '../test/helpers.tsx'
 
 function consent(overrides: Partial<ConsentView> = {}): ConsentView {
   return {
@@ -68,6 +68,20 @@ describe('Consents page', () => {
     await waitFor(() => expect(calls.at(-1)!.url.searchParams.get('search')).toBe('kasun'))
     expect(calls.filter((call) => call.url.searchParams.get('search')).map((call) =>
       call.url.searchParams.get('search'))).toEqual(['kasun'])
+  })
+
+  it('goes to the next page, and Back returns to the one before', async () => {
+    const calls = fakeServer(() => jsonResponse(200, { ...page([consent()]), total: 45 }))
+    const { user } = renderApp('/consents?status=all')
+
+    await user.click(await screen.findByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument()
+    expect(calls.at(-1)!.url.searchParams.get('page')).toBe('1')
+
+    await goBack()
+
+    expect(await screen.findByText('Page 1 of 3')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('/consents?status=all')
   })
 
   it('revokes after "Are you sure?" and loads the list again', async () => {

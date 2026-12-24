@@ -9,7 +9,10 @@ const agentpass = process.env.AGENTPASS_URL ?? 'http://localhost:8080'
 // endpoint) to the Spring Boot server, so the browser sees one site: the session cookie is sent and there is no
 // CORS. The admin API never allows CORS with cookies, so in production the console must be served from the same
 // site as AgentPass.
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // Built, the console lives under /console/ on AgentPass's own address (console/nginx, deploy/helm): the login cookie
+  // only reaches pages on that host. The dev server stays at the root of its own port.
+  base: command === 'build' ? '/console/' : '/',
   plugins: [react()],
   define: {
     // Where the "Open AgentPass login" link points; VITE_AGENTPASS_LOGIN_URL wins when set (production builds).
@@ -32,4 +35,4 @@ export default defineConfig({
     restoreMocks: true,
     unstubGlobals: true,
   },
-})
+}))

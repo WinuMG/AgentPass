@@ -25,6 +25,7 @@ function row(overrides: Partial<AuditRow> = {}): AuditRow {
     ip: '203.0.113.7',
     result: 'success',
     details: { resource: 'https://mcp.medibot.local', consent_id: '33333333-3333-3333-3333-333333333333' },
+    correlationId: '44444444-4444-4444-4444-444444444444',
     ...overrides,
   }
 }
@@ -199,6 +200,7 @@ describe('Audit page', () => {
     expect(within(panel).getByText('invalid_scope')).toBeInTheDocument()
     expect(within(panel).getByText(MEDIBOT.clientId)).toBeInTheDocument()
     expect(within(panel).getByText(KASUN.id)).toBeInTheDocument()
+    expect(within(panel).getByText(DENIED.correlationId!)).toBeInTheDocument()
     expect(rowOf(2)).toHaveClass('selected')
 
     await user.keyboard('{Escape}')

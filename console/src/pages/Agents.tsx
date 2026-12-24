@@ -1,9 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { messageOf } from '../api/client.ts'
-import { activateAgent, deleteAgent, listAgents, suspendAgent, type AgentView } from '../api/agents.ts'
+import {
+  activateAgent,
+  deleteAgent,
+  listAgents,
+  rotateAgentSecret,
+  suspendAgent,
+  type AgentSecret,
+  type AgentView,
+} from '../api/agents.ts'
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
+import { SecretOnce } from '../components/SecretOnce.tsx'
+import { useLatest } from '../lib/useLatest.ts'
 
 const STATUS_TEXT: Record<AgentView['status'], string> = {
   active: 'Active',
@@ -14,30 +24,16 @@ const STATUS_TEXT: Record<AgentView['status'], string> = {
 
 /** AI agents: who owns each one, what it may do, which actions are risky, until when (FR-10). */
 export default function Agents() {
-  const [agents, setAgents] = useState<AgentView[] | null>(null)
-  const [failed, setFailed] = useState(false)
   const [message, setMessage] = useState<AlertMessage | null>(null)
   const [deleting, setDeleting] = useState<AgentView | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  // A new secret lives only here, in memory, until "I have saved it" (or leaving the page) drops it.
+  const [rotated, setRotated] = useState<AgentSecret | null>(null)
   const [reloads, setReloads] = useState(0)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    listAgents(controller.signal)
-      .then((found) => {
-        if (!controller.signal.aborted) {
-          setAgents(found)
-          setFailed(false)
-        }
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setFailed(true)
-          setMessage({ tone: 'error', text: messageOf(error) })
-        }
-      })
-    return () => controller.abort()
-  }, [reloads])
+  const { result: agents, loading } = useLatest(String(reloads), listAgents, (error) =>
+    setMessage({ tone: 'error', text: messageOf(error) }),
+  )
 
   async function change(agent: AgentView, action: 'suspend' | 'activate') {
     const question =
@@ -56,6 +52,24 @@ export default function Agents() {
         text: action === 'suspend' ? `${agent.name} is suspended.` : `${agent.name} is active again.`,
       })
       setReloads((count) => count + 1)
+    } catch (error) {
+      setMessage({ tone: 'error', text: messageOf(error) })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function rotate(agent: AgentView) {
+    const question =
+      `Make a new secret for ${agent.name}? The old secret stops working at once: ` +
+      'the agent must get the new one before it can act again.'
+    if (busyId !== null || !window.confirm(question)) {
+      return
+    }
+    setBusyId(agent.id)
+    setMessage(null)
+    try {
+      setRotated(await rotateAgentSecret(agent.id))
     } catch (error) {
       setMessage({ tone: 'error', text: messageOf(error) })
     } finally {
@@ -86,21 +100,36 @@ export default function Agents() {
 
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
 
-      {agents === null && !failed && <p className="muted">Loading…</p>}
+      {rotated && (
+        <SecretOnce
+          label="Agent client"
+          id={rotated.agent.clientId}
+          secret={rotated.clientSecret}
+          onDone={() => {
+            setRotated(null)
+            setMessage({
+              tone: 'success',
+              text: `The new secret of ${rotated.agent.name} is active; the old one no longer works.`,
+            })
+          }}
+        />
+      )}
+
+      {agents === null && loading && <p className="muted">Loading…</p>}
       {agents !== null && agents.length === 0 && <p className="muted">No agents yet.</p>}
-      {agents !== null && agents.length > 0 && (
+      {agents !== null && agents.length > 0 && !rotated && (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
                 <th scope="col">Name</th>
-                <th scope="col">Client id</th>
+                <th scope="col">Status</th>
                 <th scope="col">Owner</th>
+                <th scope="col">Ends</th>
                 <th scope="col">Allowed scopes</th>
                 <th scope="col">Risky scopes</th>
                 <th scope="col">APIs</th>
-                <th scope="col">Ends</th>
-                <th scope="col">Status</th>
+                <th scope="col">Client id</th>
                 <th scope="col">
                   <span className="visually-hidden">Actions</span>
                 </th>
@@ -111,9 +140,14 @@ export default function Agents() {
                 <tr key={agent.id}>
                   <th scope="row">{agent.name}</th>
                   <td>
-                    <code>{agent.clientId}</code>
+                    <span className={`badge ${agent.status === 'active' ? 'on' : 'off'}`}>
+                      {STATUS_TEXT[agent.status]}
+                    </span>
                   </td>
                   <td>{agent.ownerEmail ?? <span className="muted">account deleted</span>}</td>
+                  <td>
+                    <time dateTime={agent.expiresAt}>{new Date(agent.expiresAt).toLocaleDateString()}</time>
+                  </td>
                   <td className="wrap">{agent.allowedScopes.join(' ')}</td>
                   <td className="wrap">
                     {agent.riskyScopes.length === 0 ? (
@@ -140,12 +174,7 @@ export default function Agents() {
                     )}
                   </td>
                   <td>
-                    <time dateTime={agent.expiresAt}>{new Date(agent.expiresAt).toLocaleDateString()}</time>
-                  </td>
-                  <td>
-                    <span className={`badge ${agent.status === 'active' ? 'on' : 'off'}`}>
-                      {STATUS_TEXT[agent.status]}
-                    </span>
+                    <code>{agent.clientId}</code>
                   </td>
                   <td className="row-actions">
                     {agent.status === 'active' && (
@@ -158,6 +187,12 @@ export default function Agents() {
                       <button type="button" className="button" disabled={busyId !== null}
                         aria-label={`Activate ${agent.name}`} onClick={() => void change(agent, 'activate')}>
                         Activate
+                      </button>
+                    )}
+                    {(agent.status === 'active' || agent.status === 'suspended') && (
+                      <button type="button" className="button" disabled={busyId !== null}
+                        aria-label={`Rotate secret of ${agent.name}`} onClick={() => void rotate(agent)}>
+                        Rotate secret
                       </button>
                     )}
                     <button type="button" className="button danger" disabled={busyId !== null}

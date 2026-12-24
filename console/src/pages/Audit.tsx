@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { listAgents, type AgentView } from '../api/agents.ts'
 import {
   AUDIT_PAGE_SIZE,
@@ -14,7 +13,9 @@ import {
 import { ApiError, messageOf } from '../api/client.ts'
 import type { Page } from '../api/users.ts'
 import { Alert } from '../components/Alert.tsx'
+import { Pager } from '../components/Pager.tsx'
 import { UserPicker } from '../components/UserPicker.tsx'
+import { useListParams } from '../lib/useListParams.ts'
 
 const REFRESH_MS = 5000
 const FILTER_PARAMS = ['type', 'userId', 'user', 'agentId', 'from', 'to', 'result'] as const
@@ -35,7 +36,7 @@ interface Loaded {
  */
 export default function Audit() {
   const ids = useId()
-  const [params, setParams] = useSearchParams()
+  const { params, page, update, goToPage, clear } = useListParams()
   const type = params.get('type') ?? ''
   const userId = params.get('userId') ?? ''
   const userEmail = params.get('user') ?? ''
@@ -43,7 +44,6 @@ export default function Audit() {
   const from = params.get('from') ?? ''
   const to = params.get('to') ?? ''
   const result = params.get('result') ?? ''
-  const page = Math.max(0, Number.parseInt(params.get('page') ?? '0', 10) || 0)
 
   const [options, setOptions] = useState<AuditOptions | null>(null)
   const [agents, setAgents] = useState<AgentView[] | null>(null)
@@ -81,25 +81,6 @@ export default function Audit() {
   const searching = rangeError === null && loaded?.filterKey !== filterKey
   const rows = loaded?.filterKey === filterKey ? loaded.result : null
   const filtered = FILTER_PARAMS.some((name) => params.get(name))
-
-  const update = useCallback(
-    (changes: Record<string, string | null>) =>
-      setParams(
-        (current) => {
-          const next = new URLSearchParams(current)
-          for (const [name, value] of Object.entries(changes)) {
-            if (value) {
-              next.set(name, value)
-            } else {
-              next.delete(name)
-            }
-          }
-          return next
-        },
-        { replace: true },
-      ),
-    [setParams],
-  )
 
   useEffect(() => {
     const controller = new AbortController()
@@ -199,7 +180,6 @@ export default function Audit() {
     return () => document.removeEventListener('keydown', onKey)
   }, [selectedId])
 
-  const pages = rows ? Math.max(1, Math.ceil(rows.total / AUDIT_PAGE_SIZE)) : 1
   const knownAgent = agents?.some((agent) => agent.id === agentId) ?? true
 
   return (
@@ -216,7 +196,7 @@ export default function Audit() {
       <search className="toolbar audit-filters" aria-label="Filter the audit log">
         <label className="search">
           <span>Event</span>
-          <select value={type} onChange={(event) => update({ type: event.target.value || null, page: null })}>
+          <select value={type} onChange={(event) => update({ type: event.target.value })}>
             <option value="">All events</option>
             {type && !options?.types.includes(type) && <option value={type}>{eventText(type)}</option>}
             {options?.types.map((name) => (
@@ -233,12 +213,12 @@ export default function Audit() {
           className="search user-filter"
           allowDisabled
           value={userId ? { id: userId, email: userEmail || 'Chosen account' } : null}
-          onChange={(user) => update({ userId: user?.id ?? null, user: user?.email ?? null, page: null })}
+          onChange={(user) => update({ userId: user?.id ?? null, user: user?.email ?? null })}
         />
 
         <label className="search">
           <span>Agent</span>
-          <select value={agentId} onChange={(event) => update({ agentId: event.target.value || null, page: null })}>
+          <select value={agentId} onChange={(event) => update({ agentId: event.target.value })}>
             <option value="">All agents</option>
             {agentId && !knownAgent && <option value={agentId}>Deleted agent</option>}
             {agents?.map((agent) => (
@@ -255,7 +235,7 @@ export default function Audit() {
             type="datetime-local"
             value={from}
             max={to || undefined}
-            onChange={(event) => update({ from: event.target.value || null, page: null })}
+            onChange={(event) => update({ from: event.target.value })}
             aria-invalid={rangeError && from ? true : undefined}
             aria-describedby={rangeError ? `${ids}-range` : undefined}
           />
@@ -266,7 +246,7 @@ export default function Audit() {
             type="datetime-local"
             value={to}
             min={from || undefined}
-            onChange={(event) => update({ to: event.target.value || null, page: null })}
+            onChange={(event) => update({ to: event.target.value })}
             aria-invalid={rangeError && to ? true : undefined}
             aria-describedby={rangeError ? `${ids}-range` : undefined}
           />
@@ -274,7 +254,7 @@ export default function Audit() {
 
         <label className="search">
           <span>Result</span>
-          <select value={result} onChange={(event) => update({ result: event.target.value || null, page: null })}>
+          <select value={result} onChange={(event) => update({ result: event.target.value })}>
             <option value="">Any result</option>
             {options?.results.map((name) => (
               <option key={name} value={name}>
@@ -288,7 +268,7 @@ export default function Audit() {
           type="button"
           className="button"
           disabled={!filtered}
-          onClick={() => setParams(new URLSearchParams(), { replace: true })}
+          onClick={clear}
         >
           Clear filters
         </button>
@@ -442,6 +422,8 @@ export default function Audit() {
               <dd>{selected.scopes.length > 0 ? selected.scopes.join(' ') : '—'}</dd>
               <dt>IP</dt>
               <dd>{selected.ip ?? '—'}</dd>
+              <dt>Request</dt>
+              <dd>{selected.correlationId ? <code>{selected.correlationId}</code> : '—'}</dd>
             </dl>
             <h3>Details</h3>
             {Object.keys(selected.details).length === 0 ? (
@@ -464,14 +446,14 @@ export default function Audit() {
                   type="button"
                   className="button"
                   onClick={() =>
-                    update({ userId: selected.userId, user: selected.userEmail ?? 'Deleted account', page: null })
+                    update({ userId: selected.userId, user: selected.userEmail ?? 'Deleted account' })
                   }
                 >
                   Only this user
                 </button>
               )}
               {selected.agentId && selected.agentId !== agentId && (
-                <button type="button" className="button" onClick={() => update({ agentId: selected.agentId, page: null })}>
+                <button type="button" className="button" onClick={() => update({ agentId: selected.agentId })}>
                   Only this agent
                 </button>
               )}
@@ -480,28 +462,8 @@ export default function Audit() {
         )}
       </div>
 
-      {rows && pages > 1 && (
-        <nav className="pager" aria-label="Pages">
-          <button
-            type="button"
-            className="button"
-            disabled={page === 0}
-            onClick={() => update({ page: page - 1 > 0 ? String(page - 1) : null })}
-          >
-            Newer
-          </button>
-          <span>
-            Page {Math.min(page + 1, pages)} of {pages}
-          </span>
-          <button
-            type="button"
-            className="button"
-            disabled={page + 1 >= pages}
-            onClick={() => update({ page: String(page + 1) })}
-          >
-            Older
-          </button>
-        </nav>
+      {rows && (
+        <Pager page={page} pageSize={AUDIT_PAGE_SIZE} total={rows.total} onPage={goToPage} previous="Newer" next="Older" />
       )}
     </section>
   )

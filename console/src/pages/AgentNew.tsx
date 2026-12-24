@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { messageOf } from '../api/client.ts'
 import { getAgentOptions, registerAgent, type AgentOptions, type AgentSecret } from '../api/agents.ts'
@@ -6,7 +6,9 @@ import type { UserView } from '../api/users.ts'
 import { Alert } from '../components/Alert.tsx'
 import { SecretOnce } from '../components/SecretOnce.tsx'
 import { UserPicker } from '../components/UserPicker.tsx'
-import { problemToFields, redirectLines, type FieldErrors } from '../lib/forms.ts'
+import { redirectLines } from '../lib/forms.ts'
+import { useFieldErrors } from '../lib/useFieldErrors.tsx'
+import { useLatest } from '../lib/useLatest.ts'
 
 const MAX_NAME = 100
 const MAX_URIS_TEXT = 10 * 2048
@@ -28,18 +30,10 @@ type Field = (typeof FIELDS)[number]
 /** "New agent": register MediBot with an owner, what it may do, what is risky, and when it ends (FR-10). */
 export default function AgentNew() {
   const navigate = useNavigate()
-  const [options, setOptions] = useState<AgentOptions | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const { result: options } = useLatest('options', getAgentOptions, (error) => setLoadError(messageOf(error)))
   // The secret lives only here, in memory, until "I have saved it" (or leaving the page) drops it.
   const [created, setCreated] = useState<AgentSecret | null>(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    getAgentOptions(controller.signal)
-      .then((found) => !controller.signal.aborted && setOptions(found))
-      .catch((error: unknown) => !controller.signal.aborted && setLoadError(messageOf(error)))
-    return () => controller.abort()
-  }, [])
 
   return (
     <section>
@@ -71,7 +65,7 @@ export default function AgentNew() {
 }
 
 function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (created: AgentSecret) => void }) {
-  const ids = useId()
+  const { ids, errors, formError, busy, save, target, describedBy, errorFor } = useFieldErrors<Field>(FIELDS)
   const [name, setName] = useState('')
   const [owner, setOwner] = useState<UserView | null>(null)
   const [allowed, setAllowed] = useState<string[]>([])
@@ -82,22 +76,6 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
     options.resources.length === 1 ? [options.resources[0]!.uri] : [],
   )
   const [expiry, setExpiry] = useState(() => localDate(DEFAULT_DAYS))
-  const [errors, setErrors] = useState<FieldErrors<Field>>({})
-  const [formError, setFormError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const saving = useRef(false)
-  const targets = useRef<Partial<Record<Field, HTMLElement | null>>>({})
-  const [focusRequest, setFocusRequest] = useState(0)
-
-  useEffect(() => {
-    if (focusRequest === 0) {
-      return
-    }
-    const first = FIELDS.find((field) => errors[field])
-    if (first) {
-      targets.current[first]?.focus()
-    }
-  }, [focusRequest, errors])
 
   function toggleAllowed(scope: string, on: boolean) {
     setAllowed((current) => (on ? [...current.filter((s) => s !== scope), scope] : current.filter((s) => s !== scope)))
@@ -109,49 +87,20 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (saving.current) {
-      return
-    }
     const { values, lines } = redirectLines(uris)
     const order = options.scopes.map((scope) => scope.name)
-    saving.current = true
-    setBusy(true)
-    setErrors({})
-    setFormError(null)
-    try {
-      onCreated(
-        await registerAgent({
-          name: name.trim(),
-          ownerUserId: owner?.id ?? '',
-          allowedScopes: order.filter((scope) => allowed.includes(scope)),
-          riskyScopes: order.filter((scope) => risky.includes(scope) && allowed.includes(scope)),
-          redirectUris: values,
-          allowedResources: options.resources.map((api) => api.uri).filter((uri) => apis.includes(uri)),
-          expiresAt: endOfLocalDay(expiry),
-        }),
-      )
-    } catch (error) {
-      const mapped = problemToFields(error, FIELDS, { redirectUris: lines })
-      setErrors(mapped.fields)
-      setFormError(mapped.message)
-      setFocusRequest((count) => count + 1)
-    } finally {
-      saving.current = false
-      setBusy(false)
+    const agent = {
+      name: name.trim(),
+      ownerUserId: owner?.id ?? '',
+      allowedScopes: order.filter((scope) => allowed.includes(scope)),
+      riskyScopes: order.filter((scope) => risky.includes(scope) && allowed.includes(scope)),
+      redirectUris: values,
+      allowedResources: options.resources.map((api) => api.uri).filter((uri) => apis.includes(uri)),
+      expiresAt: endOfLocalDay(expiry),
     }
+    await save(async () => onCreated(await registerAgent(agent)), { redirectUris: lines })
   }
 
-  const describedBy = (field: Field, hasHint = false) =>
-    [errors[field] ? `${ids}-${field}-error` : null, hasHint ? `${ids}-${field}-hint` : null].filter(Boolean).join(' ') ||
-    undefined
-  const errorFor = (field: Field) =>
-    errors[field] && (
-      <ul className="field-error" id={`${ids}-${field}-error`}>
-        {errors[field].map((text) => (
-          <li key={text}>{text}</li>
-        ))}
-      </ul>
-    )
   const riskyChoices = options.scopes.filter((scope) => scope.canBeRisky && allowed.includes(scope.name))
 
   return (
@@ -162,9 +111,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
         <label htmlFor={`${ids}-name`}>Name</label>
         <input
           id={`${ids}-name`}
-          ref={(element) => {
-            targets.current.name = element
-          }}
+          ref={target('name')}
           value={name}
           onChange={(event) => setName(event.target.value)}
           maxLength={MAX_NAME}
@@ -183,9 +130,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
         label="Owner"
         value={owner}
         onChange={setOwner}
-        inputRef={(element) => {
-          targets.current.ownerUserId = element
-        }}
+        inputRef={target('ownerUserId')}
         invalid={Boolean(errors.ownerUserId)}
         describedBy={describedBy('ownerUserId')}
       >
@@ -198,11 +143,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
           <label className="check" key={scope.name}>
             <input
               type="checkbox"
-              ref={(element) => {
-                if (index === 0) {
-                  targets.current.allowedScopes = element
-                }
-              }}
+              ref={index === 0 ? target('allowedScopes') : undefined}
               checked={allowed.includes(scope.name)}
               onChange={(event) => toggleAllowed(scope.name, event.target.checked)}
             />
@@ -223,11 +164,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
           <label className="check" key={scope.name}>
             <input
               type="checkbox"
-              ref={(element) => {
-                if (index === 0) {
-                  targets.current.riskyScopes = element
-                }
-              }}
+              ref={index === 0 ? target('riskyScopes') : undefined}
               checked={risky.includes(scope.name)}
               onChange={(event) =>
                 setRisky((current) =>
@@ -246,9 +183,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
         <label htmlFor={`${ids}-uris`}>Redirect URIs</label>
         <textarea
           id={`${ids}-uris`}
-          ref={(element) => {
-            targets.current.redirectUris = element
-          }}
+          ref={target('redirectUris')}
           value={uris}
           onChange={(event) => setUris(event.target.value)}
           rows={3}
@@ -273,11 +208,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
           <label className="check" key={api.uri}>
             <input
               type="checkbox"
-              ref={(element) => {
-                if (index === 0) {
-                  targets.current.allowedResources = element
-                }
-              }}
+              ref={index === 0 ? target('allowedResources') : undefined}
               checked={apis.includes(api.uri)}
               onChange={(event) =>
                 setApis((current) =>
@@ -301,9 +232,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
         <input
           id={`${ids}-expiry`}
           type="date"
-          ref={(element) => {
-            targets.current.expiresAt = element
-          }}
+          ref={target('expiresAt')}
           value={expiry}
           min={localDate(1)}
           max={localDate(MAX_DAYS)}

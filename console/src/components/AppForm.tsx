@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import type { AppType, ClientView, NewApp, Options } from '../api/clients.ts'
-import { problemToFields, redirectLines, type FieldErrors as FormErrors } from '../lib/forms.ts'
+import { redirectLines } from '../lib/forms.ts'
+import { useFieldErrors } from '../lib/useFieldErrors.tsx'
 import { Alert } from './Alert.tsx'
 
 // The server's limits (lk.agentpass.admin.ClientRules). The server is still the only judge.
@@ -12,7 +13,6 @@ const CLIENT_CREDENTIALS = 'client_credentials'
 /** The fields, in the order they appear: the first one with an error gets the focus. */
 const FIELDS = ['id', 'name', 'type', 'redirectUris', 'allowedScopes', 'grantTypes', 'requirePkce'] as const
 type Field = (typeof FIELDS)[number]
-type FieldErrors = FormErrors<Field>
 
 interface AppFormProps {
   mode: 'create' | 'edit'
@@ -26,7 +26,7 @@ interface AppFormProps {
 
 /** The app form for both "New app" and "Edit app". */
 export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFormProps) {
-  const ids = useId()
+  const { ids, errors, formError, busy, save, target, describedBy, errorFor } = useFieldErrors<Field>(FIELDS)
   const [id, setId] = useState(initial?.id ?? '')
   const [name, setName] = useState(initial?.name ?? '')
   const [type, setType] = useState<AppType>(initial?.type ?? 'confidential')
@@ -36,24 +36,8 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
   const [requirePkce, setRequirePkce] = useState(initial?.requirePkce ?? true)
   // A self-registered app (POST /register) always needs PKCE, whatever its type.
   const selfRegistered = initial?.dynamic ?? false
-  const [errors, setErrors] = useState<FieldErrors>({})
-  const [formError, setFormError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const saving = useRef(false)
-  const focusTargets = useRef<Partial<Record<Field, HTMLElement | null>>>({})
-  const [focusRequest, setFocusRequest] = useState(0)
 
   const isPublic = type === 'public'
-
-  useEffect(() => {
-    if (focusRequest === 0) {
-      return
-    }
-    const first = FIELDS.find((field) => errors[field])
-    if (first) {
-      focusTargets.current[first]?.focus()
-    }
-  }, [focusRequest, errors])
 
   function chooseType(next: AppType) {
     setType(next)
@@ -66,9 +50,6 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (saving.current) {
-      return
-    }
     const { values, lines } = redirectLines(uris)
     const app: NewApp = {
       id: mode === 'create' ? id.trim() || generatedId(name) : (initial?.id ?? ''),
@@ -80,35 +61,9 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
       grantTypes: options.grantTypes.filter((grant) => grants.includes(grant)),
       requirePkce: isPublic || selfRegistered || requirePkce,
     }
-    saving.current = true
-    setBusy(true)
-    setErrors({})
-    setFormError(null)
-    try {
-      await onSubmit(app)
-    } catch (error) {
-      const mapped = problemToFields(error, FIELDS, lines, { client_exists: 'id' })
-      setErrors(mapped.fields)
-      setFormError(mapped.message)
-      setFocusRequest((count) => count + 1)
-    } finally {
-      saving.current = false
-      setBusy(false)
-    }
+    await save(() => onSubmit(app), { redirectUris: lines }, { client_exists: 'id' })
   }
 
-  const describedBy = (field: Field, hasHint = false) =>
-    [errors[field] ? `${ids}-${field}-error` : null, hasHint ? `${ids}-${field}-hint` : null].filter(Boolean).join(' ') ||
-    undefined
-
-  const errorFor = (field: Field) =>
-    errors[field] && (
-      <ul className="field-error" id={`${ids}-${field}-error`}>
-        {errors[field].map((text) => (
-          <li key={text}>{text}</li>
-        ))}
-      </ul>
-    )
 
   return (
     <form className="app-form" onSubmit={(event) => void submit(event)} noValidate>
@@ -118,9 +73,7 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
         <Labelled id={`${ids}-id`} label="Client id (optional)">
           <input
             id={`${ids}-id`}
-            ref={(element) => {
-              focusTargets.current.id = element
-            }}
+            ref={target('id')}
             value={id}
             onChange={(event) => setId(event.target.value)}
             maxLength={MAX_ID}
@@ -151,9 +104,7 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
       <Labelled id={`${ids}-name`} label="Name">
         <input
           id={`${ids}-name`}
-          ref={(element) => {
-            focusTargets.current.name = element
-          }}
+          ref={target('name')}
           value={name}
           onChange={(event) => setName(event.target.value)}
           maxLength={MAX_NAME}
@@ -175,9 +126,7 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
             <input
               type="radio"
               name="type"
-              ref={(element) => {
-                focusTargets.current.type = element
-              }}
+              ref={target('type')}
               checked={type === 'confidential'}
               onChange={() => chooseType('confidential')}
             />
@@ -198,9 +147,7 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
       <Labelled id={`${ids}-uris`} label="Redirect URIs">
         <textarea
           id={`${ids}-uris`}
-          ref={(element) => {
-            focusTargets.current.redirectUris = element
-          }}
+          ref={target('redirectUris')}
           value={uris}
           onChange={(event) => setUris(event.target.value)}
           rows={4}
@@ -223,11 +170,7 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
           <label className="check" key={scope.name}>
             <input
               type="checkbox"
-              ref={(element) => {
-                if (index === 0) {
-                  focusTargets.current.allowedScopes = element
-                }
-              }}
+              ref={index === 0 ? target('allowedScopes') : undefined}
               checked={scopes.includes(scope.name)}
               onChange={(event) => setScopes(toggle(scopes, scope.name, event.target.checked))}
             />
@@ -248,11 +191,7 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
             <label className={`check${unavailable ? ' disabled' : ''}`} key={grant}>
               <input
                 type="checkbox"
-                ref={(element) => {
-                  if (index === 0) {
-                    focusTargets.current.grantTypes = element
-                  }
-                }}
+                ref={index === 0 ? target('grantTypes') : undefined}
                 checked={grants.includes(grant)}
                 disabled={unavailable}
                 onChange={(event) => setGrants(toggle(grants, grant, event.target.checked))}
@@ -272,9 +211,7 @@ export function AppForm({ mode, initial, options, submitLabel, onSubmit }: AppFo
         <label className={`check${isPublic || selfRegistered ? ' disabled' : ''}`}>
           <input
             type="checkbox"
-            ref={(element) => {
-              focusTargets.current.requirePkce = element
-            }}
+            ref={target('requirePkce')}
             checked={isPublic || selfRegistered || requirePkce}
             disabled={isPublic || selfRegistered}
             onChange={(event) => setRequirePkce(event.target.checked)}

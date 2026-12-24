@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Page, UserView } from '../api/users.ts'
-import { account, giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
+import { account, giveCsrfCookie, goBack, jsonResponse, renderApp } from '../test/helpers.tsx'
 
 const ME = account()
 const KASUN = account({
@@ -100,6 +100,50 @@ describe('Users page', () => {
     expect(userCalls(fetchMock).every(({ init }) => init?.method === 'GET')).toBe(true)
   })
 
+  it('deletes an account only after its email is typed, and loads the list again', async () => {
+    giveCsrfCookie()
+    let gone = false
+    const fetchMock = fakeServer((url, init) => {
+      if (init?.method === 'DELETE' && url.pathname === `/admin/api/users/${KASUN.id}`) {
+        gone = true
+        return jsonResponse(204)
+      }
+      return jsonResponse(200, page(gone ? [NIMAL] : [KASUN, NIMAL]))
+    })
+    const { user } = renderApp('/users')
+
+    await user.click(await screen.findByRole('button', { name: `Delete ${KASUN.email}` }))
+    const dialog = screen.getByRole('dialog', { name: `Delete ${KASUN.email}?` })
+    const confirm = within(dialog).getByRole('button', { name: 'Delete account' })
+    expect(confirm).toBeDisabled()
+    await user.type(within(dialog).getByRole('textbox'), NIMAL.email)
+    expect(confirm).toBeDisabled()
+    await user.clear(within(dialog).getByRole('textbox'))
+    await user.type(within(dialog).getByRole('textbox'), KASUN.email)
+    await user.click(confirm)
+
+    expect(await screen.findByRole('status')).toHaveTextContent(`${KASUN.email} was deleted.`)
+    await waitFor(() => expect(screen.queryByRole('rowheader', { name: KASUN.email })).not.toBeInTheDocument())
+    expect(userCalls(fetchMock).filter(({ init }) => init?.method === 'DELETE')).toHaveLength(1)
+  })
+
+  it('keeps the delete dialog open and says why when the server refuses', async () => {
+    giveCsrfCookie()
+    fakeServer((_url, init) =>
+      init?.method === 'DELETE'
+        ? jsonResponse(409, { status: 409, code: 'last_admin', detail: 'This is the last active admin' })
+        : jsonResponse(200, page([KASUN])),
+    )
+    const { user } = renderApp('/users')
+
+    await user.click(await screen.findByRole('button', { name: `Delete ${KASUN.email}` }))
+    const dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByRole('textbox'), KASUN.email)
+    await user.click(within(dialog).getByRole('button', { name: 'Delete account' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('This is the last active admin')
+  })
+
   it('shows a refusal from the server in the alert', async () => {
     giveCsrfCookie()
     fakeServer((_url, init) =>
@@ -155,6 +199,24 @@ describe('Users page', () => {
     expect(last.searchParams.get('search')).toBe('example')
     expect(last.searchParams.get('page')).toBe('1')
     expect(last.searchParams.get('size')).toBe('20')
+  })
+
+  it('Back brings back the search before, in the field as well', async () => {
+    fakeServer((url) =>
+      jsonResponse(200, page([KASUN], url.searchParams.get('search') === 'example' ? 25 : 1)),
+    )
+    const { user } = renderApp('/users?search=example')
+    await user.click(await screen.findByRole('button', { name: 'Next' }))
+    const field = screen.getByLabelText('Search by email')
+    await user.clear(field)
+    await user.type(field, 'kasun')
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/users?search=kasun'))
+
+    await goBack()
+
+    await waitFor(() => expect(field).toHaveValue('example'))
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(screen.getByTestId('location')).toHaveTextContent('/users?search=example')
   })
 
   it('says when nothing matches', async () => {

@@ -21,6 +21,8 @@ export interface AuditRow {
   result: AuditResult
   /** Only whitelisted keys (never a secret, token or code). */
   details: Record<string, unknown>
+  /** The request that wrote it, as in the server's log lines; null for scheduled jobs and older rows. */
+  correlationId: string | null
 }
 
 export interface AuditOptions {
@@ -55,6 +57,8 @@ export const getAuditOptions = (signal?: AbortSignal) => adminGet<AuditOptions>(
 
 /** Plain words for each event; an event the console does not know yet shows its name. */
 const EVENT_TEXT: Record<string, string> = {
+  'user.registered': 'Account created',
+  'user.signup_rate_limited': 'Too many sign-ups',
   'login.success': 'Logged in',
   'login.failure': 'Login failed',
   'login.rate_limited': 'Too many login attempts',
@@ -80,6 +84,7 @@ const EVENT_TEXT: Record<string, string> = {
   'ciba.request_denied': 'Approval request refused',
   'ciba.approved': 'User approved',
   'ciba.denied': 'User denied',
+  'mcp.access_granted': 'Tool call allowed',
   'mcp.access_denied': 'Tool call blocked',
   'client.registered': 'App registered itself',
   'client.auth_rate_limited': 'Too many wrong app secrets',

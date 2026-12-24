@@ -1,18 +1,20 @@
-import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useState } from 'react'
 import { messageOf } from '../api/client.ts'
 import {
+  deleteUser,
   disableUser,
   enableUser,
   PAGE_SIZE,
   resetTotp,
   searchUsers,
-  type Page,
   type UserView,
 } from '../api/users.ts'
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
-
-export const SEARCH_DELAY_MS = 300
+import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
+import { EmailSearch } from '../components/EmailSearch.tsx'
+import { Pager } from '../components/Pager.tsx'
+import { useLatest } from '../lib/useLatest.ts'
+import { useListParams } from '../lib/useListParams.ts'
 
 type Action = 'disable' | 'enable' | 'reset'
 
@@ -30,80 +32,20 @@ const ACTIONS: Record<Action, { run: (id: string) => Promise<void>; question: st
   },
 }
 
-function pageFrom(params: URLSearchParams): number {
-  const page = Number.parseInt(params.get('page') ?? '', 10)
-  return Number.isSafeInteger(page) && page > 0 ? page : 0
-}
-
-/** Accounts: search, page through, disable / enable, and reset 2-step verification (FR-09). */
+/** Accounts: search, page through, disable / enable, reset 2-step verification, and delete (FR-09). */
 export default function Users({ me }: { me: UserView }) {
-  const [params, setParams] = useSearchParams()
+  const { params, page, update, goToPage } = useListParams()
   const search = params.get('search') ?? ''
-  const page = pageFrom(params)
 
-  const [input, setInput] = useState(search)
-  // The last answer and the request it belongs to; "loading" is simply "not the answer to this request yet".
-  const [loaded, setLoaded] = useState<{ key: string; result: Page<UserView> | null } | null>(null)
   const [message, setMessage] = useState<AlertMessage | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<UserView | null>(null)
   const [reloads, setReloads] = useState(0)
-  const requestKey = JSON.stringify([search, page, reloads])
-  const result = loaded?.result ?? null
-  const loading = loaded?.key !== requestKey
-
-  // Typing changes the URL (?search=) only after a short pause; the URL drives the request.
-  useEffect(() => {
-    const wanted = input.trim()
-    if (wanted === search) {
-      return undefined
-    }
-    const timer = window.setTimeout(() => {
-      setParams(
-        (current) => {
-          const next = new URLSearchParams(current)
-          if (wanted) {
-            next.set('search', wanted)
-          } else {
-            next.delete('search')
-          }
-          next.delete('page')
-          return next
-        },
-        { replace: true },
-      )
-    }, SEARCH_DELAY_MS)
-    return () => window.clearTimeout(timer)
-  }, [input, search, setParams])
-
-  // A newer search cancels the older request, so an old answer never replaces a newer one.
-  useEffect(() => {
-    const controller = new AbortController()
-    searchUsers(search, page, controller.signal)
-      .then((found) => {
-        if (!controller.signal.aborted) {
-          setLoaded({ key: requestKey, result: found })
-        }
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setMessage({ tone: 'error', text: messageOf(error) })
-          setLoaded((previous) => ({ key: requestKey, result: previous?.result ?? null }))
-        }
-      })
-    return () => controller.abort()
-  }, [search, page, requestKey])
-
-  function goToPage(next: number) {
-    setParams((current) => {
-      const updated = new URLSearchParams(current)
-      if (next > 0) {
-        updated.set('page', String(next))
-      } else {
-        updated.delete('page')
-      }
-      return updated
-    })
-  }
+  const { result, loading } = useLatest(
+    JSON.stringify([search, page, reloads]),
+    (signal) => searchUsers(search, page, signal),
+    (error) => setMessage({ tone: 'error', text: messageOf(error) }),
+  )
 
   async function act(user: UserView, action: Action) {
     const { run, question, done } = ACTIONS[action]
@@ -123,7 +65,14 @@ export default function Users({ me }: { me: UserView }) {
     }
   }
 
-  const pages = result ? Math.max(1, Math.ceil(result.total / PAGE_SIZE)) : 1
+  function deleted(user: UserView, outcome: 'deleted' | 'gone') {
+    setDeleting(null)
+    setMessage({
+      tone: 'success',
+      text: outcome === 'deleted' ? `${user.email} was deleted.` : `${user.email} was already deleted.`,
+    })
+    setReloads((count) => count + 1)
+  }
 
   return (
     <section>
@@ -133,18 +82,7 @@ export default function Users({ me }: { me: UserView }) {
       </header>
 
       <div className="toolbar">
-        <label className="search">
-          <span>Search by email</span>
-          <input
-            type="search"
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            placeholder="name@example.com"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={320}
-          />
-        </label>
+        <EmailSearch label="Search by email" value={search} onSearch={(email) => update({ search: email })} />
         {result && (
           <span className="muted" aria-live="polite">
             {result.total === 1 ? '1 account' : `${result.total} accounts`}
@@ -178,6 +116,10 @@ export default function Users({ me }: { me: UserView }) {
                 isMe={user.id === me.id}
                 busy={busyId !== null}
                 onAction={(action) => void act(user, action)}
+                onDelete={() => {
+                  setMessage(null)
+                  setDeleting(user)
+                }}
               />
             ))}
             {result && result.items.length === 0 && (
@@ -191,18 +133,22 @@ export default function Users({ me }: { me: UserView }) {
         </table>
       </div>
 
-      {result && pages > 1 && (
-        <nav className="pager" aria-label="Pages">
-          <button type="button" className="button" disabled={page === 0} onClick={() => goToPage(page - 1)}>
-            Previous
-          </button>
-          <span>
-            Page {Math.min(page + 1, pages)} of {pages}
-          </span>
-          <button type="button" className="button" disabled={page + 1 >= pages} onClick={() => goToPage(page + 1)}>
-            Next
-          </button>
-        </nav>
+      {result && <Pager page={page} pageSize={PAGE_SIZE} total={result.total} onPage={goToPage} />}
+
+      {deleting && (
+        <ConfirmDeleteDialog
+          title={`Delete ${deleting.email}?`}
+          confirmText={deleting.email}
+          buttonLabel="Delete account"
+          onConfirm={() => deleteUser(deleting.id)}
+          onClose={() => setDeleting(null)}
+          onDeleted={(outcome) => deleted(deleting, outcome)}
+        >
+          <p>
+            The account, its passkeys and everything it allowed apps and agents to do are removed for good. The audit
+            log keeps what the account did. To only stop someone logging in, use Disable instead.
+          </p>
+        </ConfirmDeleteDialog>
       )}
     </section>
   )
@@ -213,9 +159,10 @@ interface UserRowProps {
   isMe: boolean
   busy: boolean
   onAction: (action: Action) => void
+  onDelete: () => void
 }
 
-function UserRow({ user, isMe, busy, onAction }: UserRowProps) {
+function UserRow({ user, isMe, busy, onAction, onDelete }: UserRowProps) {
   return (
     <tr>
       <th scope="row" className="email">
@@ -253,6 +200,10 @@ function UserRow({ user, isMe, busy, onAction }: UserRowProps) {
                 Reset 2-step
               </button>
             )}
+            <button type="button" className="button danger" disabled={busy}
+              aria-label={`Delete ${user.email}`} onClick={onDelete}>
+              Delete
+            </button>
           </>
         )}
       </td>

@@ -26,7 +26,7 @@ describe('Agents page', () => {
     const helper = rowOf('Helper')
     expect(within(helper).getByText('none')).toBeInTheDocument()
     expect(within(helper).getByText('Expired')).toBeInTheDocument()
-    expect(within(helper).queryByRole('button', { name: /Suspend|Activate/ })).not.toBeInTheDocument()
+    expect(within(helper).queryByRole('button', { name: /Suspend|Activate|Rotate/ })).not.toBeInTheDocument()
   })
 
   it('says when there are no agents', async () => {
@@ -83,6 +83,42 @@ describe('Agents page', () => {
     await user.click(await screen.findByRole('button', { name: 'Activate MediBot' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent("This agent's permission has ended")
+  })
+
+  it('gives an agent a new secret after "Are you sure?" and shows it once', async () => {
+    giveCsrfCookie()
+    const calls = fakeServer((call) =>
+      call.method === 'POST'
+        ? jsonResponse(200, { agent: agent(), clientSecret: 'new-agent-secret' })
+        : jsonResponse(200, [agent()]),
+    )
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { user } = renderApp('/agents')
+
+    await user.click(await screen.findByRole('button', { name: 'Rotate secret of MediBot' }))
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('The old secret stops working at once'))
+    expect(await screen.findByLabelText('Secret')).toHaveValue('new-agent-secret')
+    expect(screen.getByText('agent-medibot-x7k2')).toBeInTheDocument()
+    expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+      '/admin/api/agents/11111111-1111-1111-1111-111111111111/secret',
+    ])
+
+    await user.click(screen.getByRole('button', { name: 'I have saved it' }))
+
+    expect(document.body.innerHTML).not.toContain('new-agent-secret')
+    expect(screen.getByRole('status')).toHaveTextContent('the old one no longer works')
+    expect(screen.getByRole('button', { name: 'Rotate secret of MediBot' })).toBeInTheDocument()
+  })
+
+  it('keeps the old secret when "Are you sure?" is cancelled', async () => {
+    const calls = fakeServer(() => jsonResponse(200, [agent()]))
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { user } = renderApp('/agents')
+
+    await user.click(await screen.findByRole('button', { name: 'Rotate secret of MediBot' }))
+
+    expect(calls.every((call) => call.method === 'GET')).toBe(true)
   })
 
   it('deletes only after the client id is typed', async () => {

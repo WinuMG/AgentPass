@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { messageOf } from '../api/client.ts'
 import { deleteClient, listClients, type ClientView } from '../api/clients.ts'
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
+import { useLatest } from '../lib/useLatest.ts'
 
 type Source = 'all' | 'admin' | 'dynamic'
 const SOURCES: { value: Source; label: string }[] = [
@@ -17,29 +18,13 @@ export default function Apps() {
   const [params, setParams] = useSearchParams()
   const sourceParam = params.get('source')
   const source: Source = sourceParam === 'admin' || sourceParam === 'dynamic' ? sourceParam : 'all'
-  const [apps, setApps] = useState<ClientView[] | null>(null)
-  const [failed, setFailed] = useState(false)
   const [message, setMessage] = useState<AlertMessage | null>(null)
   const [deleting, setDeleting] = useState<ClientView | null>(null)
   const [reloads, setReloads] = useState(0)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    listClients(controller.signal)
-      .then((found) => {
-        if (!controller.signal.aborted) {
-          setApps(found)
-          setFailed(false)
-        }
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setFailed(true)
-          setMessage({ tone: 'error', text: messageOf(error) })
-        }
-      })
-    return () => controller.abort()
-  }, [reloads])
+  const { result: apps, loading } = useLatest(String(reloads), listClients, (error) =>
+    setMessage({ tone: 'error', text: messageOf(error) }),
+  )
 
   function deleted(app: ClientView, outcome: 'deleted' | 'gone') {
     setDeleting(null)
@@ -90,7 +75,7 @@ export default function Apps() {
         )}
       </div>
 
-      {apps === null && !failed && <p className="muted">Loading…</p>}
+      {apps === null && loading && <p className="muted">Loading…</p>}
       {apps !== null && apps.length === 0 && <p className="muted">No apps yet.</p>}
       {shown !== null && apps !== null && apps.length > 0 && shown.length === 0 && (
         <p className="muted">
@@ -144,8 +129,8 @@ export default function Apps() {
                       ))}
                     </ul>
                   </td>
-                  <td>{app.allowedScopes.join(' ')}</td>
-                  <td>{app.grantTypes.join(', ')}</td>
+                  <td className="wrap">{app.allowedScopes.join(' ')}</td>
+                  <td className="wrap">{app.grantTypes.join(', ')}</td>
                   <td>
                     <time dateTime={app.createdAt}>{new Date(app.createdAt).toLocaleDateString()}</time>
                   </td>
