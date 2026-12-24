@@ -1,7 +1,5 @@
 package lk.agentpass.admin;
 
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,6 +9,7 @@ import java.util.regex.Pattern;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.GrantTypes;
 import lk.agentpass.oauth.ScopeDescriptions;
+import lk.agentpass.web.ExactUrls;
 
 /**
  * What an app registration must look like before it is saved (FR-09). A bad redirect URI is how logins get stolen,
@@ -27,8 +26,6 @@ public final class ClientRules {
     public static final String DYNAMIC_ID_PREFIX = "dyn-";
     static final int MAX_NAME_LENGTH = 200;
     public static final int MAX_REDIRECT_URIS = 10;
-
-    private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
 
     private ClientRules() {
     }
@@ -89,28 +86,6 @@ public final class ClientRules {
 
     /** Why this redirect URI is not acceptable, or {@code null}. Also used for agents. */
     public static String redirectUriProblem(String value) {
-        if (value == null || value.isBlank() || value.contains("*")) {
-            return "Must be one exact URL (no wildcards)";
-        }
-        URI uri;
-        try {
-            uri = new URI(value);
-        } catch (URISyntaxException e) {
-            return "Not a valid URL";
-        }
-        if (!uri.isAbsolute() || uri.getHost() == null) {
-            return "Must be a full URL such as https://app.example.com/callback";
-        }
-        if (uri.getRawFragment() != null) {
-            return "Must not contain a #fragment";
-        }
-        if (uri.getRawUserInfo() != null) {
-            return "Must not contain a user name or password";
-        }
-        boolean loopbackHttp = "http".equals(uri.getScheme()) && LOOPBACK.contains(uri.getHost());
-        if (!"https".equals(uri.getScheme()) && !loopbackHttp) {
-            return "Must use https (plain http only for localhost)";
-        }
-        return null;
+        return ExactUrls.problem(value, "https://app.example.com/callback");
     }
 }

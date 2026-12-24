@@ -1,7 +1,5 @@
 package lk.agentpass.agents;
 
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -10,11 +8,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import lk.agentpass.admin.ClientRules;
 import lk.agentpass.authn.User;
 import lk.agentpass.oauth.ScopeDescriptions;
+import lk.agentpass.web.ExactUrls;
 
 /**
  * What an agent registration must look like (FR-10), field by field, before anything is saved. The database
@@ -24,7 +22,6 @@ public final class AgentRules {
 
     static final int MAX_NAME_LENGTH = 100;
     static final int MAX_RESOURCES = 5;
-    private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
     /** An agent's permission always ends, and never more than a year ahead: the owner must renew it. */
     static final Duration MAX_LIFETIME = Duration.ofDays(365);
 
@@ -129,7 +126,7 @@ public final class AgentRules {
             errors.put("allowedResources", "No duplicates");
         }
         for (int i = 0; i < resources.size(); i++) {
-            String problem = resourceProblem(resources.get(i));
+            String problem = ExactUrls.problem(resources.get(i), "https://mcp.medibot.local");
             if (problem != null) {
                 errors.put("allowedResources[" + i + "]", problem);
             }
@@ -144,35 +141,5 @@ public final class AgentRules {
             errors.put("expiresAt", "At most one year from now");
         }
         return errors;
-    }
-
-    /**
-     * Why this API resource (RFC 8707) is not acceptable, or {@code null}: one exact absolute URL on https (plain
-     * http only for this computer), without a #fragment, user name or wildcard.
-     */
-    static String resourceProblem(String value) {
-        if (value == null || value.isBlank() || value.contains("*")) {
-            return "Must be one exact URL (no wildcards)";
-        }
-        URI uri;
-        try {
-            uri = new URI(value);
-        } catch (URISyntaxException e) {
-            return "Not a valid URL";
-        }
-        if (!uri.isAbsolute() || uri.getHost() == null) {
-            return "Must be a full URL such as https://mcp.medibot.local";
-        }
-        if (uri.getRawFragment() != null) {
-            return "Must not contain a #fragment";
-        }
-        if (uri.getRawUserInfo() != null) {
-            return "Must not contain a user name or password";
-        }
-        boolean loopbackHttp = "http".equals(uri.getScheme()) && LOOPBACK.contains(uri.getHost());
-        if (!"https".equals(uri.getScheme()) && !loopbackHttp) {
-            return "Must use https (plain http only for localhost)";
-        }
-        return null;
     }
 }

@@ -1,10 +1,13 @@
 package lk.agentpass.authn;
 
+import jakarta.persistence.LockModeType;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -33,5 +36,11 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query("select u from User u where lower(u.email) like :pattern escape '\\'")
     Page<User> searchByEmail(@Param("pattern") String pattern, Pageable pageable);
 
-    long countByAdminTrueAndDisabledFalse();
+    /**
+     * The admins who can still log in, locked until the transaction ends. Two admins removing each other at the same
+     * moment then take turns, and the second one sees what the first did. Always in id order, so they cannot deadlock.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.admin = true and u.disabled = false order by u.id")
+    List<User> lockActiveAdmins();
 }

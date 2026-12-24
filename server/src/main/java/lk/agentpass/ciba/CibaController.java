@@ -4,9 +4,7 @@ import static lk.agentpass.oauth.OAuthResponses.error;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.Arrays;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,12 +19,13 @@ import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.EmailAddress;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
-import lk.agentpass.config.ResourceServers;
-import lk.agentpass.config.ResourceServers.Api;
 import lk.agentpass.ciba.CibaRequests.Created;
 import lk.agentpass.ciba.CibaRequests.NewRequest;
+import lk.agentpass.config.ResourceServers;
+import lk.agentpass.config.ResourceServers.Api;
 import lk.agentpass.consents.AgentConsentService;
 import lk.agentpass.consents.Consent;
+import lk.agentpass.delegation.Attempt;
 import lk.agentpass.delegation.ScopePolicy;
 import lk.agentpass.oauth.ApiScopes;
 import lk.agentpass.oauth.ApiScopes.Result.Refused;
@@ -109,8 +108,8 @@ public class CibaController {
             }
             case Authenticated authenticated -> client = authenticated.client();
         }
-        Set<String> requested = scopes(form.getFirst("scope"));
-        Attempt attempt = new Attempt(null, client.getId(), null, requested, null, request.getRemoteAddr());
+        Set<String> requested = ScopeDescriptions.split(form.getFirst("scope"));
+        Attempt attempt = Attempt.by(client.getId(), requested, request.getRemoteAddr());
 
         // 1. The client
         Optional<Agent> found = agents.agentOf(client.getId());
@@ -277,48 +276,10 @@ public class CibaController {
         return details;
     }
 
-    /** Writes {@code ciba.request_denied}: fixed words, known scopes and an allowed resource only. */
     private ResponseEntity<?> refuse(Attempt attempt, AuditResult result, HttpStatus status, String error,
             String reason, String description) {
-        Map<String, Object> details = new HashMap<>();
-        details.put("error", error);
-        details.put("reason", reason);
-        if (attempt.resource() != null) {
-            details.put("resource", attempt.resource());
-        }
-        audit.record(AuditEvent.of(AuditEventType.CIBA_REQUEST_DENIED)
-                .withResult(result)
-                .withUser(attempt.userId())
-                .withAgent(attempt.agent() == null ? null : attempt.agent().getId(), attempt.clientId())
-                .withScopes(attempt.requested().stream().filter(ScopeDescriptions.supported()::contains).toList())
-                .withIp(attempt.ip())
-                .withDetails(details));
+        audit.record(attempt.refused(AuditEventType.CIBA_REQUEST_DENIED, result, error, reason));
         return error(status, error, description);
-    }
-
-    private static Set<String> scopes(String scope) {
-        Set<String> scopes = new LinkedHashSet<>();
-        if (scope != null) {
-            Arrays.stream(scope.split(" ")).filter(part -> !part.isEmpty()).forEach(scopes::add);
-        }
-        return scopes;
-    }
-
-    /** What is known about the request so far, for the audit row of a refusal. */
-    private record Attempt(Agent agent, String clientId, UUID userId, Set<String> requested, String resource,
-            String ip) {
-
-        Attempt forAgent(Agent found) {
-            return new Attempt(found, clientId, userId, requested, resource, ip);
-        }
-
-        Attempt forUser(UUID user) {
-            return new Attempt(agent, clientId, user, requested, resource, ip);
-        }
-
-        Attempt forResource(String api) {
-            return new Attempt(agent, clientId, userId, requested, api, ip);
-        }
     }
 
     /** CIBA Core 7.3. The {@code auth_req_id} is shown here once and stored only as a hash. */

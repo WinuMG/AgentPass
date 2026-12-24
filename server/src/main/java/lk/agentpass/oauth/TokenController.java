@@ -5,8 +5,6 @@ import static lk.agentpass.oauth.OAuthResponses.error;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -349,13 +347,7 @@ public class TokenController {
     }
 
     private static Set<String> scopes(MultiValueMap<String, String> form) {
-        String scope = form.getFirst("scope");
-        if (scope == null) {
-            return Set.of();
-        }
-        Set<String> scopes = new LinkedHashSet<>();
-        Arrays.stream(scope.split(" ")).filter(part -> !part.isEmpty()).forEach(scopes::add);
-        return scopes;
+        return ScopeDescriptions.split(form.getFirst("scope"));
     }
 
     private static ResponseEntity<?> ok(AccessToken token, String idToken, String refreshToken) {

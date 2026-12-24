@@ -18,7 +18,7 @@ class ResourceServersTest {
 
     @Test
     void anApiIsFoundByItsExactNameOneTrailingSlashAside() {
-        ResourceServers apis = new ResourceServers(List.of(new Api("https://mcp.medibot.local", "MediBot", SCOPES)));
+        ResourceServers apis = new ResourceServers(List.of(api("https://mcp.medibot.local", "MediBot", SCOPES)));
 
         assertThat(apis.find("https://mcp.medibot.local")).isPresent();
         assertThat(apis.find("https://mcp.medibot.local/")).isPresent();
@@ -31,29 +31,45 @@ class ResourceServersTest {
     @ValueSource(strings = {"mcp.medibot.local", "http://mcp.medibot.local", "https://mcp.medibot.local#x",
         "https://mcp.medibot.local?x=1", "https://user@mcp.medibot.local", ""})
     void aBadNameStopsTheStart(String uri) {
-        assertThatThrownBy(() -> new Api(uri, "API", SCOPES)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> api(uri, "API", SCOPES)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void plainHttpIsOnlyForThisComputer() {
-        assertThat(new Api("http://localhost:8000", "Local", SCOPES).uri()).isEqualTo("http://localhost:8000");
+        assertThat(api("http://localhost:8000", "Local", SCOPES).uri()).isEqualTo("http://localhost:8000");
     }
 
     @Test
     void scopesMustBeKnownAndNeverTheLoginOnes() {
-        assertThatThrownBy(() -> new Api("https://a.example", "A", List.of("openid")))
+        assertThatThrownBy(() -> api("https://a.example", "A", List.of("openid")))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Api("https://a.example", "A", List.of("rockets:launch")))
+        assertThatThrownBy(() -> api("https://a.example", "A", List.of("rockets:launch")))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Api("https://a.example", "A", List.of()))
+        assertThatThrownBy(() -> api("https://a.example", "A", List.of()))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Api("https://a.example", " ", SCOPES))
+        assertThatThrownBy(() -> api("https://a.example", " ", SCOPES))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void anApiListedTwiceStopsTheStart() {
-        assertThatThrownBy(() -> new ResourceServers(List.of(new Api("https://a.example", "A", SCOPES),
-                new Api("https://a.example/", "A again", SCOPES)))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ResourceServers(List.of(api("https://a.example", "A", SCOPES),
+                api("https://a.example/", "A again", SCOPES)))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void onlyTheOwnerMayUseUpATokenAndWithoutAnOwnerAnyApiMay() {
+        ResourceServers apis = new ResourceServers(List.of(
+                new Api("https://pay.example", "Pay", SCOPES, "pay-api"),
+                new Api("https://open.example", "Open", SCOPES, " ")));
+
+        assertThat(apis.mayUseUp("pay-api", List.of("https://pay.example"))).isTrue();
+        assertThat(apis.mayUseUp("other-api", List.of("https://pay.example"))).isFalse();
+        assertThat(apis.mayUseUp("other-api", List.of("https://open.example"))).isTrue();
+        assertThat(apis.mayUseUp("other-api", List.of("https://open.example", "https://pay.example"))).isFalse();
+    }
+
+    private static Api api(String uri, String name, List<String> scopes) {
+        return new Api(uri, name, scopes, null);
     }
 }

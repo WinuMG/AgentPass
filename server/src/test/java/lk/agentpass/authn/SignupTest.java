@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.Map;
 import java.util.UUID;
 import lk.agentpass.TestcontainersConfiguration;
 import org.junit.jupiter.api.Test;
@@ -156,6 +157,51 @@ class SignupTest {
                         .param("password", PASSWORD)
                         .param("confirmPassword", PASSWORD))
                 .andExpect(status().isUnsupportedMediaType());
+    }
+
+    @Test
+    void aNewAccountIsInTheAuditLogWithoutTheEmailOrPassword() throws Exception {
+        String email = uniqueEmail();
+        signup(email, PASSWORD, PASSWORD).andExpect(status().isCreated());
+
+        UUID id = users.findByEmailIgnoreCase(email).orElseThrow().getId();
+        Map<String, Object> row = jdbc.queryForMap("select result, host(ip) as ip, details::text as details"
+                + " from audit_events where event_type = 'user.registered' and user_id = ?", id);
+        assertThat(row).containsEntry("result", "success").containsEntry("ip", "127.0.0.1")
+                .containsEntry("details", "{}");
+    }
+
+    @Test
+    void oneAddressCanOnlyTrySoManySignUpsAnHour() throws Exception {
+        String ip = "203.0.113.7";
+        String taken = uniqueEmail();
+        signupFrom(ip, taken).andExpect(status().isCreated());
+        // An answer of "already registered" counts too: it is how someone would look for registered emails.
+        for (int i = 1; i < SignupController.DEFAULT_MAX_PER_HOUR; i++) {
+            signupFrom(ip, taken).andExpect(status().isConflict());
+        }
+
+        String late = uniqueEmail();
+        signupFrom(ip, late).andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("too_many_attempts"));
+        signupFrom(ip, taken).andExpect(status().isTooManyRequests());
+
+        assertThat(rowsWithEmail(late)).isZero();
+        // One row when the block starts, not one per blocked request.
+        assertThat(jdbc.queryForObject("select count(*) from audit_events where event_type = 'user.signup_rate_limited'"
+                + " and result = 'blocked' and host(ip) = ?", Integer.class, ip)).isEqualTo(1);
+        signupFrom("203.0.113.8", late).andExpect(status().isCreated());
+    }
+
+    private ResultActions signupFrom(String ip, String email) throws Exception {
+        return mvc.perform(post("/api/auth/signup")
+                .with(csrf())
+                .with(request -> {
+                    request.setRemoteAddr(ip);
+                    return request;
+                })
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(email, PASSWORD, PASSWORD)));
     }
 
     private ResultActions signup(String email, String password, String confirmPassword) throws Exception {

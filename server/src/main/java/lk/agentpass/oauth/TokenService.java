@@ -9,8 +9,6 @@ import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,6 +22,7 @@ import java.util.UUID;
 import lk.agentpass.authn.User;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.keys.KeyService;
+import lk.agentpass.web.Secrets;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -246,7 +245,7 @@ public class TokenService {
         if (code.nonce() != null) {
             claims.claim("nonce", code.nonce());
         }
-        // TODO(later): an "amr" claim from the session's login method (password / passkey / TOTP), RFC 8176.
+        // No "amr" claim (how the person logged in, RFC 8176); the discovery document does not promise one.
         if (code.scopes().contains(ScopeDescriptions.EMAIL)) {
             claims.claim("email", user.getEmail()).claim("email_verified", user.isEmailVerified());
         }
@@ -255,12 +254,8 @@ public class TokenService {
 
     /** OIDC Core 3.1.3.6: Base64-URL of the left half of SHA-256 (the hash of ES256) of the access token. */
     static String accessTokenHash(String accessToken) {
-        try {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(accessToken.getBytes(StandardCharsets.US_ASCII));
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(Arrays.copyOf(hash, hash.length / 2));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
+        byte[] hash = Secrets.sha256(accessToken.getBytes(StandardCharsets.US_ASCII));
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(Arrays.copyOf(hash, hash.length / 2));
     }
 
     /** JWT times are whole seconds; cutting here keeps exp - iat exactly the configured lifetime. */

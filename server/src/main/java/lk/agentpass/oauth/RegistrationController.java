@@ -10,7 +10,6 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -20,8 +19,10 @@ import lk.agentpass.admin.ClientRules;
 import lk.agentpass.audit.AuditEvent;
 import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditService;
+import lk.agentpass.web.ExactUrls;
 import lk.agentpass.web.FixedWindowCounter;
 import lk.agentpass.web.PlainText;
+import lk.agentpass.web.Secrets;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -70,10 +71,8 @@ public class RegistrationController {
 
     private static final List<String> GRANTS = List.of(GrantTypes.AUTHORIZATION_CODE, GrantTypes.REFRESH_TOKEN);
     private static final Set<String> UNSUPPORTED_FIELDS = Set.of("jwks", "jwks_uri", "software_statement");
-    private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
     private static final char[] BASE32 = "abcdefghijklmnopqrstuvwxyz234567".toCharArray();
     private static final int ID_CHARS = 20;
-    private static final int SECRET_BYTES = 32;
 
     private final ClientRepository clients;
     private final FixedWindowCounter counters;
@@ -176,15 +175,14 @@ public class RegistrationController {
                 return redirect(problem + ": " + shorten(uri));
             }
             // OpenID Connect Registration: a web app is not on the user's own computer.
-            if ("web".equals(applicationType) && LOOPBACK.contains(URI.create(uri).getHost())) {
+            if ("web".equals(applicationType) && ExactUrls.isLoopback(URI.create(uri).getHost())) {
                 return redirect("A web app may not use localhost; register with application_type native");
             }
         }
 
         // What it may ask users for
         Optional<String> scope = text(metadata, "scope").or(() -> Optional.of(ScopeDescriptions.OPENID));
-        List<String> scopes = scope.get().isBlank() ? List.of()
-                : List.copyOf(new LinkedHashSet<>(List.of(scope.get().trim().split(" +"))));
+        List<String> scopes = List.copyOf(ScopeDescriptions.split(scope.get()));
         if (scopes.isEmpty()) {
             return metadata("scope must name at least one scope");
         }
@@ -195,7 +193,7 @@ public class RegistrationController {
 
         // Saved
         String clientId = newClientId();
-        String secret = AUTH_NONE.equals(authMethod.get()) ? null : newSecret();
+        String secret = AUTH_NONE.equals(authMethod.get()) ? null : Secrets.random();
         clients.saveAndFlush(Client.selfRegistered(clientId, name.get(),
                 secret == null ? null : ClientSecrets.hash(secret), redirectUris.get(), scopes, grantTypes,
                 ip.length() <= MAX_IP_LENGTH ? ip : null));
@@ -280,12 +278,6 @@ public class RegistrationController {
                 return id.toString();
             }
         }
-    }
-
-    private String newSecret() {
-        byte[] bytes = new byte[SECRET_BYTES];
-        random.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     /** RFC 7591, Section 3.2.1. The secret appears here once and is stored only as a hash. */

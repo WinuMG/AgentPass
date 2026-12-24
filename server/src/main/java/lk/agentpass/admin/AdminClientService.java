@@ -1,8 +1,6 @@
 package lk.agentpass.admin;
 
-import java.security.SecureRandom;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -15,6 +13,7 @@ import lk.agentpass.authn.User;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.ClientRepository;
 import lk.agentpass.oauth.ClientSecrets;
+import lk.agentpass.web.Secrets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Sort;
@@ -29,12 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class AdminClientService {
 
     private static final Logger LOG = LoggerFactory.getLogger(AdminClientService.class);
-    private static final int SECRET_BYTES = 32;
 
     private final ClientRepository clients;
     private final AuditService audit;
     private final AgentRepository agents;
-    private final SecureRandom random = new SecureRandom();
 
     public AdminClientService(ClientRepository clients, AgentRepository agents, AuditService audit) {
         this.clients = clients;
@@ -70,7 +67,7 @@ public class AdminClientService {
         String secret = null;
         Client client;
         if (Client.TYPE_CONFIDENTIAL.equals(type)) {
-            secret = newSecret();
+            secret = Secrets.random();
             client = Client.confidential(id, name.strip(), ClientSecrets.hash(secret), redirectUris, scopes,
                     grantTypes);
         } else {
@@ -101,7 +98,7 @@ public class AdminClientService {
     @Transactional
     public Optional<Created> rotateSecret(User admin, String id) {
         return clients.findById(id).map(client -> {
-            String secret = newSecret();
+            String secret = Secrets.random();
             client.replaceSecretHash(ClientSecrets.hash(secret));
             LOG.info("Admin {} rotated the secret of client {}", admin.getId(), id);
             audit.record(AuditEvent.of(AuditEventType.ADMIN_CLIENT_SECRET_ROTATED).withUser(admin.getId())
@@ -127,22 +124,12 @@ public class AdminClientService {
         return clients.existsById(id);
     }
 
-    private String newSecret() {
-        byte[] bytes = new byte[SECRET_BYTES];
-        random.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
     /**
      * An app as the console shows it. Never the secret or its hash.
      *
-     * @param type        {@code confidential} or {@code public}
-     * @param requirePkce whether {@code /authorize} needs PKCE (always true for a public app)
-     * @param agent       the client of an AI agent: shown, but managed on the Agents page
-     */
-    /**
-     * An app as the console shows it.
-     *
+     * @param type         {@code confidential} or {@code public}
+     * @param requirePkce  whether {@code /authorize} needs PKCE (always true for a public app)
+     * @param agent        the client of an AI agent: shown, but managed on the Agents page
      * @param dynamic      it registered itself ({@code POST /register}); no admin checked it
      * @param registeredIp where that registration came from, or {@code null}
      */

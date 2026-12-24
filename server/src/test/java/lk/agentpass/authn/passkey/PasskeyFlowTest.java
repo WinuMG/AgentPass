@@ -1,6 +1,10 @@
 package lk.agentpass.authn.passkey;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -10,17 +14,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.yubico.webauthn.RelyingParty;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import lk.agentpass.TestcontainersConfiguration;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.SignupService;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
 import lk.agentpass.authn.totp.TotpService;
+import lk.agentpass.config.AgentPassProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -36,6 +50,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -181,6 +196,48 @@ class PasskeyFlowTest {
         register(session, device, null)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("passkey_exists"));
+    }
+
+    @Test
+    void theSameDeviceRegisteredTwiceAtOnceIsAddedOnceAndTheOtherIsToldSo() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            User owner = signupService.signup("race-" + UUID.randomUUID() + "@example.com", "correct horse battery");
+            SoftwareAuthenticator device = new SoftwareAuthenticator();
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Integer>> answers = new ArrayList<>();
+            try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                for (int i = 0; i < 2; i++) {
+                    MockHttpSession session = session(owner);
+                    String credential = device.register(startRegistration(session));
+                    answers.add(pool.submit(() -> {
+                        start.await();
+                        return finishRegistration(session, credential, null).andReturn().getResponse().getStatus();
+                    }));
+                }
+                start.countDown();
+                assertThat(List.of(answers.get(0).get(), answers.get(1).get())).containsExactlyInAnyOrder(201, 409);
+            }
+            assertThat(passkeys.countByUserId(owner.getId())).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void aDeviceAddedByAnotherRequestDuringTheChecksIsAlreadyRegistered(@Autowired RelyingParty relyingParty,
+            @Autowired PasskeyCeremonies ceremonies, @Autowired JsonMapper json, @Autowired Clock clock,
+            @Autowired AgentPassProperties properties, @Autowired AuditService audit,
+            @Autowired PlatformTransactionManager transactions) throws Exception {
+        SoftwareAuthenticator device = new SoftwareAuthenticator();
+        MockHttpSession late = session(user);
+        String answer = device.register(startRegistration(late));
+        register(session(user), device, null).andExpect(status().isCreated());
+        // The late request asked whether the device is known just before the other one saved it.
+        PasskeyRepository asked = mock(PasskeyRepository.class, delegatesTo(passkeys));
+        doReturn(Optional.empty()).doAnswer(delegatesTo(passkeys)).when(asked).findByCredentialId(any());
+        PasskeyService service = new PasskeyService(relyingParty, asked, users, ceremonies, json, clock, properties,
+                audit, transactions);
+
+        assertThat(service.finishRegistration(late, user.getId(), answer, null))
+                .isInstanceOf(PasskeyService.Registration.AlreadyRegistered.class);
     }
 
     @Test

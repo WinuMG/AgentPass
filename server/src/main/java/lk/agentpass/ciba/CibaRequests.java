@@ -1,12 +1,9 @@
 package lk.agentpass.ciba;
 
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +12,8 @@ import java.util.UUID;
 import lk.agentpass.ciba.CibaRequest.Status;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.oauth.ClientSecrets;
+import lk.agentpass.oauth.ScopeDescriptions;
+import lk.agentpass.web.Secrets;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -43,7 +42,6 @@ public class CibaRequests {
     static final int SLOW_DOWN_STEP_SECONDS = 5;
     static final int MAX_INTERVAL_SECONDS = 60;
 
-    private static final int AUTH_REQ_ID_BYTES = 32;
     private static final int REQUEST_ID_BYTES = 16;
 
     private static final RedisScript<Long> CREATE = RedisScript.of("""
@@ -98,7 +96,6 @@ public class CibaRequests {
             return 'ok'
             """, String.class);
 
-    private final SecureRandom random = new SecureRandom();
     private final StringRedisTemplate redis;
     private final Clock clock;
     private final Duration ttl;
@@ -145,9 +142,9 @@ public class CibaRequests {
 
     /** @return the new ticket, or empty when the user already has the most pending requests allowed */
     public Optional<Created> create(NewRequest ask) {
-        String authReqId = randomId(AUTH_REQ_ID_BYTES);
+        String authReqId = Secrets.random();
         String hash = ClientSecrets.hash(authReqId);
-        String requestId = randomId(REQUEST_ID_BYTES);
+        String requestId = Secrets.random(REQUEST_ID_BYTES);
         Instant now = clock.instant();
         Instant expiresAt = now.plus(ttl);
         List<String> args = new ArrayList<>(List.of(
@@ -288,14 +285,13 @@ public class CibaRequests {
         if (fields.isEmpty()) {
             return Optional.empty();
         }
-        String scopes = (String) fields.get("scopes");
         return Optional.of(new CibaRequest(
                 (String) fields.get("requestId"),
                 (String) fields.get("clientId"),
                 UUID.fromString((String) fields.get("agentId")),
                 UUID.fromString((String) fields.get("userId")),
                 UUID.fromString((String) fields.get("consentId")),
-                scopes.isEmpty() ? List.of() : Arrays.asList(scopes.split(" ")),
+                List.copyOf(ScopeDescriptions.split((String) fields.get("scopes"))),
                 (String) fields.get("resource"),
                 (String) fields.get("bindingMessage"),
                 Status.of((String) fields.get("status")),
@@ -312,11 +308,5 @@ public class CibaRequests {
         }
         return new PaymentDetails(id, Long.parseLong((String) fields.get("paymentAmount")),
                 (String) fields.get("paymentCurrency"), (String) fields.get("paymentPayee"));
-    }
-
-    private String randomId(int bytes) {
-        byte[] value = new byte[bytes];
-        random.nextBytes(value);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(value);
     }
 }

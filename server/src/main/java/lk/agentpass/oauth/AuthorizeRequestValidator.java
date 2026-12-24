@@ -1,6 +1,5 @@
 package lk.agentpass.oauth;
 
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -135,7 +134,7 @@ public class AuthorizeRequestValidator {
         }
 
         // e) every requested scope must be allowed for this app
-        Set<String> scopes = parseScopes(params.getFirst("scope"));
+        Set<String> scopes = ScopeDescriptions.split(params.getFirst("scope"));
         if (scopes.isEmpty() || !client.get().getAllowedScopes().containsAll(scopes)) {
             return new RedirectError(uri, "invalid_scope", "The requested scope is not allowed", state);
         }
@@ -198,7 +197,7 @@ public class AuthorizeRequestValidator {
 
     /** The prompt values, or {@code null} when one is unknown or {@code none} comes with another value. */
     private static Set<String> parsePrompt(String prompt) {
-        Set<String> values = parseScopes(prompt);
+        Set<String> values = ScopeDescriptions.split(prompt);
         if (!PROMPT_VALUES.containsAll(values)
                 || values.contains(AuthorizationRequest.PROMPT_NONE) && values.size() > 1) {
             return null;
@@ -214,17 +213,5 @@ public class AuthorizeRequestValidator {
     private static int count(MultiValueMap<String, String> params, String name) {
         List<String> values = params.get(name);
         return values == null ? 0 : values.size();
-    }
-
-    private static Set<String> parseScopes(String scope) {
-        Set<String> scopes = new LinkedHashSet<>();
-        if (scope != null) {
-            for (String part : scope.split(" ")) {
-                if (!part.isEmpty()) {
-                    scopes.add(part);
-                }
-            }
-        }
-        return scopes;
     }
 }

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import lk.agentpass.admin.AdminUserService.Outcome;
@@ -38,7 +39,7 @@ class AdminUserServiceTest {
         User actor = user(UUID.randomUUID(), true);
         User lastAdmin = user(UUID.randomUUID(), true);
         when(users.findById(lastAdmin.getId())).thenReturn(Optional.of(lastAdmin));
-        when(users.countByAdminTrueAndDisabledFalse()).thenReturn(1L);
+        when(users.lockActiveAdmins()).thenReturn(List.of(lastAdmin));
 
         assertThat(service.disable(actor, lastAdmin.getId())).isEqualTo(Outcome.LAST_ADMIN);
         assertThat(service.delete(actor, lastAdmin.getId())).isEqualTo(Outcome.LAST_ADMIN);

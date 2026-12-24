@@ -112,7 +112,6 @@ public class AdminAgentController {
         };
     }
 
-    /** The scopes for the agent form. */
     /**
      * What the "New agent" form can offer.
      *

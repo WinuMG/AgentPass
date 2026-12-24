@@ -14,7 +14,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param url the console's address, e.g. {@code https://console.agentpass.example}
  */
 @ConfigurationProperties(prefix = "agentpass.console")
-public record ConsoleSettings(@DefaultValue("http://localhost:5174") String url) {
+public record ConsoleSettings(@DefaultValue("http://localhost:5173") String url) {
 
     public ConsoleSettings {
         try {

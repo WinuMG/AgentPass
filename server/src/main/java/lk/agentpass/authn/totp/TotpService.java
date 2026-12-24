@@ -16,6 +16,9 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import lk.agentpass.audit.AuditEvent;
+import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditService;
 import lk.agentpass.keys.SecretBox;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,10 +46,12 @@ public class TotpService {
     private final TotpSecretRepository secrets;
     private final SecretBox secretBox;
     private final Clock clock;
+    private final AuditService audit;
     private final CodeGenerator codes = new DefaultCodeGenerator(HashingAlgorithm.SHA1, DIGITS);
     private final DefaultSecretGenerator secretGenerator = new DefaultSecretGenerator(SECRET_CHARS);
 
-    public TotpService(TotpSecretRepository secrets, SecretBox secretBox, Clock clock) {
+    public TotpService(TotpSecretRepository secrets, SecretBox secretBox, Clock clock, AuditService audit) {
+        this.audit = audit;
         this.secrets = secrets;
         this.secretBox = secretBox;
         this.clock = clock;
@@ -95,7 +100,8 @@ public class TotpService {
     }
 
     /**
-     * Turns two-step login on, after the user proved with a code that the phone has the secret.
+     * Turns two-step login on, after the user proved with a code that the phone has the secret. Saved together with
+     * its audit row.
      *
      * @param confirmedStep the step of the code just used, so it cannot be used again for a login
      */
@@ -103,6 +109,7 @@ public class TotpService {
     public void enable(UUID userId, String secret, long confirmedStep) {
         byte[] encrypted = secretBox.encrypt(secret.getBytes(StandardCharsets.US_ASCII), context(userId));
         secrets.saveAndFlush(new TotpSecret(userId, encrypted, confirmedStep, clock.instant()));
+        audit.record(AuditEvent.of(AuditEventType.TOTP_ENABLED).withUser(userId));
     }
 
     /**
@@ -125,6 +132,14 @@ public class TotpService {
         return true;
     }
 
+    /** The user turns their own two-step login off, saved together with its audit row. */
+    @Transactional
+    public void disableOwn(UUID userId) {
+        disable(userId);
+        audit.record(AuditEvent.of(AuditEventType.TOTP_DISABLED).withUser(userId));
+    }
+
+    /** Removes the secret; the caller writes the audit row that says why (an admin's reset). */
     @Transactional
     public void disable(UUID userId) {
         secrets.deleteById(userId);

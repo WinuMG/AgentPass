@@ -17,6 +17,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.SignupService;
@@ -210,6 +214,33 @@ class AdminApiTest {
 
         mvc.perform(post("/admin/api/users/" + other.getId() + "/disable").session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void twoAdminsRemovingEachOtherAtOnceLeaveOneAdmin() throws Exception {
+        for (int round = 0; round < 10; round++) {
+            jdbc.update("update users set is_admin = false");
+            User one = newUser("admin-one");
+            User two = newUser("admin-two");
+            jdbc.update("update users set is_admin = true where id in (?, ?)", one.getId(), two.getId());
+            CountDownLatch start = new CountDownLatch(1);
+            try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                Future<Integer> first = pool.submit(() -> disableWhen(start, one, two));
+                Future<Integer> second = pool.submit(() -> disableWhen(start, two, one));
+                start.countDown();
+                // The loser is refused as the last admin (409), or no longer an admin at all (401).
+                assertThat(List.of(first.get(), second.get())).containsOnlyOnce(204);
+            }
+            assertThat(jdbc.queryForObject("select count(*) from users where is_admin and not disabled",
+                    Integer.class)).as("active admins after round " + round).isEqualTo(1);
+        }
+    }
+
+    private int disableWhen(CountDownLatch start, User actor, User target) throws Exception {
+        MockHttpSession session = session(actor, "passkey");
+        start.await();
+        return mvc.perform(post("/admin/api/users/" + target.getId() + "/disable").session(session).with(csrf()))
+                .andReturn().getResponse().getStatus();
     }
 
     @Test

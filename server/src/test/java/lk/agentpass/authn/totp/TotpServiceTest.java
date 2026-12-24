@@ -8,6 +8,7 @@ import dev.samstevens.totp.code.HashingAlgorithm;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import lk.agentpass.audit.AuditService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -21,7 +22,7 @@ class TotpServiceTest {
     private static final long STEP = NOW.getEpochSecond() / 30;
 
     private final TotpService service = new TotpService(mock(TotpSecretRepository.class), null,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+            Clock.fixed(NOW, ZoneOffset.UTC), mock(AuditService.class));
     private final String secret = service.newSecret();
 
     @Test

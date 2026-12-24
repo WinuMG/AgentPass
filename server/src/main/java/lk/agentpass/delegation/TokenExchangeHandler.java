@@ -5,9 +5,6 @@ import static lk.agentpass.oauth.OAuthResponses.error;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -89,17 +86,17 @@ public class TokenExchangeHandler {
      */
     @Transactional
     public ResponseEntity<?> exchange(Client client, MultiValueMap<String, String> form, String ip) {
-        Set<String> requested = scopes(form.getFirst("scope"));
+        Set<String> requested = ScopeDescriptions.split(form.getFirst("scope"));
+        Attempt attempt = Attempt.by(client.getId(), requested, ip);
 
         // 1. The client
         Optional<Agent> found = agents.agentOf(client.getId());
         if (found.isEmpty()) {
-            return refuse(new Attempt(null, client.getId(), null, requested, null, ip), AuditResult.DENIED,
-                    HttpStatus.BAD_REQUEST, "unauthorized_client", "not_an_agent",
+            return refuse(attempt, HttpStatus.BAD_REQUEST, "unauthorized_client", "not_an_agent",
                     "Only AI agents may exchange tokens");
         }
         Agent agent = found.get();
-        Attempt attempt = new Attempt(agent, agent.getClientId(), null, requested, null, ip);
+        attempt = attempt.forAgent(agent);
         if (!agents.mayAct(agent)) {
             return refuse(attempt, AuditResult.BLOCKED, HttpStatus.UNAUTHORIZED, "invalid_client",
                     "agent_not_active", "Client authentication failed");
@@ -236,39 +233,11 @@ public class TokenExchangeHandler {
         return refuse(attempt, AuditResult.DENIED, status, error, reason, description);
     }
 
-    /**
-     * Writes {@code token.exchange_denied} (in a transaction of its own, see {@link AuditService}) and answers the
-     * OAuth error. Only fixed words, known scope names and an allowed resource go to the log, never the tokens.
-     */
+    /** Writes {@code token.exchange_denied} in a transaction of its own (see {@link AuditService}). */
     private ResponseEntity<?> refuse(Attempt attempt, AuditResult result, HttpStatus status, String error,
             String reason, String description) {
-        Map<String, Object> details = new HashMap<>();
-        details.put("error", error);
-        details.put("reason", reason);
-        if (attempt.resource() != null) {
-            details.put("resource", attempt.resource());
-        }
-        audit.record(AuditEvent.of(AuditEventType.TOKEN_EXCHANGE_DENIED)
-                .withResult(result)
-                .withUser(attempt.userId())
-                .withAgent(attempt.agent() == null ? null : attempt.agent().getId(), attempt.clientId())
-                .withScopes(attempt.requested().stream().filter(ScopeDescriptions.supported()::contains).toList())
-                .withIp(attempt.ip())
-                .withDetails(details));
+        audit.record(attempt.refused(AuditEventType.TOKEN_EXCHANGE_DENIED, result, error, reason));
         return error(status, error, description);
-    }
-
-    /** What is known about the request so far, for the audit row of a refusal. */
-    private record Attempt(Agent agent, String clientId, UUID userId, Set<String> requested, String resource,
-            String ip) {
-
-        Attempt forUser(UUID user) {
-            return new Attempt(agent, clientId, user, requested, resource, ip);
-        }
-
-        Attempt forResource(String api) {
-            return new Attempt(agent, clientId, userId, requested, api, ip);
-        }
     }
 
     private static Optional<UUID> personOf(VerifiedAccessToken token) {
@@ -280,14 +249,6 @@ public class TokenExchangeHandler {
         } catch (IllegalArgumentException e) {
             return Optional.empty();
         }
-    }
-
-    private static Set<String> scopes(String scope) {
-        Set<String> scopes = new LinkedHashSet<>();
-        if (scope != null) {
-            Arrays.stream(scope.split(" ")).filter(part -> !part.isEmpty()).forEach(scopes::add);
-        }
-        return scopes;
     }
 
     private static Instant earliest(Instant first, Instant... others) {

@@ -1,15 +1,14 @@
 package lk.agentpass.oauth;
 
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lk.agentpass.config.AgentPassProperties;
+import lk.agentpass.web.Secrets;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
@@ -32,7 +31,6 @@ public class AuthorizationCodeStore {
     public static final String KEY_PREFIX = "authcode:";
     static final String USED_PREFIX = "authcode-used:";
 
-    private static final int CODE_BYTES = 32;
 
     /** Takes the code and leaves the "used" marker, in one step: a second request can never slip in between. */
     private static final RedisScript<String> CONSUME = RedisScript.of("""
@@ -70,7 +68,6 @@ public class AuthorizationCodeStore {
             return fields
             """, List.class);
 
-    private final SecureRandom random = new SecureRandom();
     private final StringRedisTemplate redis;
     private final JsonMapper json;
     private final Duration ttl;
@@ -86,9 +83,7 @@ public class AuthorizationCodeStore {
 
     /** Saves the code's data and returns the new code (256 random bits, Base64-URL). */
     public String issue(AuthorizationCode data) {
-        byte[] bytes = new byte[CODE_BYTES];
-        random.nextBytes(bytes);
-        String code = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String code = Secrets.random();
         // One SET ... NX PX command: the key can never exist without its expiry, and a code is never overwritten.
         Boolean saved = redis.opsForValue().setIfAbsent(redisKey(code), json.writeValueAsString(data), ttl);
         if (!Boolean.TRUE.equals(saved)) {

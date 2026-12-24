@@ -2,6 +2,7 @@ package lk.agentpass.oauth;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,6 +44,19 @@ public final class ScopeDescriptions {
     /** Every known scope, in a stable order. */
     public static List<String> supported() {
         return List.copyOf(DESCRIPTIONS.keySet());
+    }
+
+    /** The words of a space-separated OAuth value such as {@code "openid email"}: in their order, each once. */
+    public static Set<String> split(String scope) {
+        Set<String> scopes = new LinkedHashSet<>();
+        if (scope != null) {
+            for (String part : scope.split(" ")) {
+                if (!part.isEmpty()) {
+                    scopes.add(part);
+                }
+            }
+        }
+        return scopes;
     }
 
     private static Map<String, String> ordered(String... pairs) {

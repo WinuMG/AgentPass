@@ -4,7 +4,6 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +27,7 @@ import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.ClientRepository;
 import lk.agentpass.oauth.ClientSecrets;
 import lk.agentpass.oauth.GrantTypes;
+import lk.agentpass.web.Secrets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Sort;
@@ -43,7 +43,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class AgentService {
 
     private static final Logger LOG = LoggerFactory.getLogger(AgentService.class);
-    private static final int SECRET_BYTES = 32;
     private static final int ID_ATTEMPTS = 5;
     private static final int SLUG_LENGTH = 60;
     private static final char[] BASE32 = "abcdefghijklmnopqrstuvwxyz234567".toCharArray();
@@ -119,7 +118,7 @@ public class AgentService {
         Instant now = clock.instant();
         String name = registration.name().strip();
         String clientId = newClientId(name);
-        String secret = newSecret();
+        String secret = Secrets.random();
         clients.saveAndFlush(Client.confidential(clientId, name, ClientSecrets.hash(secret),
                 registration.redirectUris(), registration.allowedScopes(), GRANT_TYPES));
         Agent fresh = new Agent(clientId, registration.owner().orElseThrow(), name, registration.allowedScopes(),
@@ -195,7 +194,7 @@ public class AgentService {
     @Transactional
     public Optional<String> rotateSecret(User admin, UUID id, String ip) {
         return agents.findById(id).flatMap(agent -> clients.findById(agent.getClientId()).map(client -> {
-            String secret = newSecret();
+            String secret = Secrets.random();
             client.replaceSecretHash(ClientSecrets.hash(secret));
             audit.record(event(AuditEventType.AGENT_SECRET_ROTATED, admin, agent, ip));
             LOG.info("Admin {} rotated the secret of agent {}", admin.getId(), id);
@@ -255,12 +254,6 @@ public class AgentService {
             tried.add(id.toString());
         }
         throw new IllegalStateException("No free client id after " + tried.size() + " tries");
-    }
-
-    private String newSecret() {
-        byte[] bytes = new byte[SECRET_BYTES];
-        random.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     /**

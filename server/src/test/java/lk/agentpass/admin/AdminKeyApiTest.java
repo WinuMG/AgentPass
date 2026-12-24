@@ -114,8 +114,9 @@ class AdminKeyApiTest {
         mvc.perform(delete("/admin/api/keys/" + oldKid).session(adminSession).with(csrf()))
                 .andExpect(status().isNotFound());
 
-        assertThat(jdbc.queryForList("select event_type from audit_events where user_id = ? order by id",
-                String.class, admin.getId())).containsExactly("key.created", "key.promoted", "key.deleted");
+        assertThat(jdbc.queryForList("select event_type from audit_events where user_id = ?"
+                + " and event_type like 'key.%' order by id", String.class, admin.getId()))
+                .containsExactly("key.created", "key.promoted", "key.deleted");
         assertThat(jdbc.queryForObject("select details->>'forced' from audit_events where user_id = ?"
                 + " and event_type = 'key.promoted'", String.class, admin.getId())).isEqualTo("true");
     }

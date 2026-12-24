@@ -270,6 +270,7 @@ class SecurityChecklistTest {
                     .andExpect(header().string("X-Frame-Options", "DENY"))
                     .andExpect(header().string("Referrer-Policy", "no-referrer"))
                     .andExpect(header().string("Cross-Origin-Opener-Policy", "same-origin"))
+                    .andExpect(header().string("Cross-Origin-Resource-Policy", "same-origin"))
                     .andExpect(header().string("Permissions-Policy",
                             "camera=(), microphone=(), geolocation=(), payment=(), "
                                     + "publickey-credentials-get=(self), publickey-credentials-create=(self)"));

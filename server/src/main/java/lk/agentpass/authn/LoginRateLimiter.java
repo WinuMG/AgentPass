@@ -1,13 +1,10 @@
 package lk.agentpass.authn;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.UUID;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.config.AgentPassProperties.LoginRateLimit;
 import lk.agentpass.web.FixedWindowCounter;
+import lk.agentpass.web.Secrets;
 import org.springframework.stereotype.Component;
 
 /**
@@ -88,19 +85,10 @@ public class LoginRateLimiter {
 
     /** The email is hashed, so raw addresses never end up in Redis. */
     private static String emailKey(String normalizedEmail) {
-        return "login-fail:email:" + sha256Hex(normalizedEmail);
+        return "login-fail:email:" + Secrets.sha256Hex(normalizedEmail);
     }
 
     private static String ipKey(String clientIp) {
         return "login-fail:ip:" + clientIp;
-    }
-
-    private static String sha256Hex(String value) {
-        try {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
     }
 }

@@ -85,8 +85,10 @@ public class IntrospectionController {
             return OAuthResponses.ok(INACTIVE);
         }
         VerifiedAccessToken accessToken = verified.token();
-        // Last, when everything else says active: a single-use token is used up by this answer.
-        if (accessToken.singleUse() && !usedTokens.useOnce(accessToken.jti(), accessToken.expiresAt())) {
+        // Last, when everything else says active: a single-use token is used up by this answer. Only by the API it is
+        // for, so another API that sees the token can neither act on it nor spoil it.
+        if (accessToken.singleUse() && (!trustedApis.mayUseUp(client, accessToken)
+                || !usedTokens.useOnce(accessToken.jti(), accessToken.expiresAt()))) {
             return OAuthResponses.ok(INACTIVE);
         }
         Map<String, Object> answer = new LinkedHashMap<>();

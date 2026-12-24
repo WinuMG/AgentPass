@@ -194,7 +194,52 @@ class AuditEventsControllerTest {
         assertThat(row).containsEntry("client_id", "agent-that-was-deleted");
     }
 
+    @Test
+    void anAllowedCallIsASuccessRowWithTheUserAgentAndTool() throws Exception {
+        report(API, API_SECRET, granted()).andExpect(status().isNoContent());
+
+        Map<String, Object> row = jdbc.queryForMap("""
+                select result, agent_id, client_id, scopes::text as scopes, details::text as details
+                from audit_events where event_type = 'mcp.access_granted' and user_id = ?""", kasun.getId());
+        assertThat(row).containsEntry("result", "success")
+                .containsEntry("agent_id", mediBot.agent().id())
+                .containsEntry("client_id", mediBot.agent().clientId())
+                .containsEntry("scopes", "{records:read}");
+        assertThat(json.readValue((String) row.get("details"), Map.class))
+                .isEqualTo(Map.of("tool", "get_patient_record", "reported_by", API));
+    }
+
+    @Test
+    void anAllowedCallHasNoReasonAndItsResultCannotBeChosen() throws Exception {
+        Map<String, Object> withReason = granted();
+        withReason.put("reason", "not_own_record");
+        report(API, API_SECRET, withReason).andExpect(status().isBadRequest());
+
+        Map<String, Object> withResult = granted();
+        withResult.put("result", "denied");
+        report(API, API_SECRET, withResult).andExpect(status().isNoContent());
+
+        assertThat(jdbc.queryForList("select result from audit_events where user_id = ?"
+                + " and event_type = 'mcp.access_granted'", String.class, kasun.getId())).containsExactly("success");
+    }
+
+    @Test
+    void onlyTheTrustedApiMayReportAnAllowedCall() throws Exception {
+        report(API, "wrong", granted()).andExpect(status().isUnauthorized());
+        report(mediBot.agent().clientId(), mediBot.clientSecret(), granted()).andExpect(status().isForbidden());
+
+        assertThat(jdbc.queryForObject("select count(*) from audit_events where user_id = ?"
+                + " and event_type = 'mcp.access_granted'", Integer.class, kasun.getId())).isZero();
+    }
+
     // Helpers
+
+    private Map<String, Object> granted() {
+        Map<String, Object> event = event();
+        event.put("type", "mcp.access_granted");
+        event.remove("reason");
+        return event;
+    }
 
     private Map<String, Object> event() {
         Map<String, Object> event = new LinkedHashMap<>();

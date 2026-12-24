@@ -139,7 +139,7 @@ public class AdminUserService {
         if (user.get().getId().equals(admin.getId())) {
             return Outcome.SELF;
         }
-        if (user.get().isAdmin() && !user.get().isDisabled() && users.countByAdminTrueAndDisabledFalse() <= 1) {
+        if (user.get().isAdmin() && !user.get().isDisabled() && users.lockActiveAdmins().size() <= 1) {
             return Outcome.LAST_ADMIN;
         }
         return null;

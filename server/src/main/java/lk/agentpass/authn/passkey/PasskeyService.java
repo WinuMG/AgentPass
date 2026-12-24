@@ -45,7 +45,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -74,10 +76,12 @@ public class PasskeyService {
     private final JsonMapper json;
     private final Clock clock;
     private final WebAuthnSettings settings;
+    private final TransactionTemplate transaction;
 
     public PasskeyService(RelyingParty relyingParty, PasskeyRepository passkeys, UserRepository users,
             PasskeyCeremonies ceremonies, JsonMapper json, Clock clock, AgentPassProperties properties,
-            AuditService audit) {
+            AuditService audit, PlatformTransactionManager transactions) {
+        this.transaction = new TransactionTemplate(transactions);
         this.relyingParty = relyingParty;
         this.passkeys = passkeys;
         this.users = users;
@@ -134,11 +138,12 @@ public class PasskeyService {
     }
 
     /**
-     * Checks the device's answer and saves the passkey.
+     * Checks the device's answer and saves the passkey. Not {@code @Transactional}: only saving the passkey and its
+     * audit row share a transaction. When that one is refused because the same passkey was just added by another
+     * request, it is already rolled back here and the answer can still be a normal "already registered".
      *
      * @param name what the user calls it, already checked; {@code null} gives a default name
      */
-    @Transactional
     public Registration finishRegistration(HttpSession session, UUID userId, String credentialJson, String name) {
         Optional<String> saved = ceremonies.take(session, SessionKeys.PASSKEY_REGISTRATION, REGISTRATION_PREFIX);
         if (saved.isEmpty()) {
@@ -151,18 +156,25 @@ public class PasskeyService {
             }
             PublicKeyCredential<AuthenticatorAttestationResponse, ClientRegistrationExtensionOutputs> credential =
                     PublicKeyCredential.parseRegistrationResponseJson(credentialJson);
-            if (passkeys.findByCredentialId(credential.getId().getBytes()).isPresent()) {
+            if (isRegistered(credential.getId())) {
                 return new Registration.AlreadyRegistered();
             }
             if (!hasRoomForAnother(userId)) {
                 return new Registration.TooMany();
             }
-            RegistrationResult result = relyingParty.finishRegistration(FinishRegistrationOptions.builder()
-                    .request(PublicKeyCredentialCreationOptions.fromJson(ceremony.request()))
-                    .response(credential)
-                    .build());
+            RegistrationResult result;
+            try {
+                result = relyingParty.finishRegistration(FinishRegistrationOptions.builder()
+                        .request(PublicKeyCredentialCreationOptions.fromJson(ceremony.request()))
+                        .response(credential)
+                        .build());
+            } catch (RegistrationFailedException e) {
+                // The library also refuses a device it knows: another request may have added it since our own check.
+                return isRegistered(credential.getId()) ? new Registration.AlreadyRegistered()
+                        : new Registration.Failed(e.getMessage());
+            }
             Instant now = clock.instant();
-            Passkey passkey = passkeys.saveAndFlush(new Passkey(
+            Passkey added = new Passkey(
                     userId,
                     result.getKeyId().getId().getBytes(),
                     result.getPublicKeyCose().getBytes(),
@@ -173,19 +185,52 @@ public class PasskeyService {
                     result.isBackupEligible(),
                     result.isBackedUp(),
                     result.isUserVerified(),
-                    now));
+                    now);
+            Passkey passkey = transaction.execute(status -> {
+                Passkey row = passkeys.saveAndFlush(added);
+                audit.record(AuditEvent.of(AuditEventType.PASSKEY_REGISTERED).withUser(userId)
+                        .withDetails(Map.of("name", row.getName())));
+                return row;
+            });
             LOG.info("Passkey {} added for user {}", passkey.getId(), userId);
-            audit.record(AuditEvent.of(AuditEventType.PASSKEY_REGISTERED).withUser(userId)
-                    .withDetails(Map.of("name", passkey.getName())));
             return new Registration.Registered(passkey);
-        } catch (RegistrationFailedException e) {
-            return new Registration.Failed(e.getMessage());
         } catch (DataIntegrityViolationException e) {
             // The same credential id was saved at the same moment by another request.
             return new Registration.AlreadyRegistered();
         } catch (IOException | RuntimeException e) {
             return new Registration.Failed(e.getClass().getSimpleName());
         }
+    }
+
+    private boolean isRegistered(ByteArray credentialId) {
+        return passkeys.findByCredentialId(credentialId.getBytes()).isPresent();
+    }
+
+    // Removal
+
+    /** Results of {@link #delete}. */
+    public enum Deletion {
+        DELETED,
+        NOT_FOUND,
+        LAST_LOGIN_METHOD
+    }
+
+    /** Removes one of the user's own passkeys, unless it is their only way to log in. */
+    @Transactional
+    public Deletion delete(User user, UUID passkeyId) {
+        // Someone else's passkey looks exactly like one that does not exist.
+        Optional<Passkey> passkey = passkeys.findByIdAndUserId(passkeyId, user.getId());
+        if (passkey.isEmpty()) {
+            return Deletion.NOT_FOUND;
+        }
+        boolean otherWayIn = user.getPasswordHash() != null || passkeys.countByUserId(user.getId()) > 1;
+        if (!otherWayIn) {
+            return Deletion.LAST_LOGIN_METHOD;
+        }
+        passkeys.delete(passkey.get());
+        audit.record(AuditEvent.of(AuditEventType.PASSKEY_DELETED).withUser(user.getId())
+                .withDetails(Map.of("name", passkey.get().getName())));
+        return Deletion.DELETED;
     }
 
     // Login

@@ -194,7 +194,7 @@ class LoginTest {
         jdbc.update("update users set is_admin = true where id = ?", user.getId());
         mvc.perform(get("/api/account").session(session))
                 .andExpect(jsonPath("$.admin").value(true))
-                .andExpect(jsonPath("$.consoleUrl").value("http://localhost:5174"));
+                .andExpect(jsonPath("$.consoleUrl").value("http://localhost:5173"));
     }
 
     @Test

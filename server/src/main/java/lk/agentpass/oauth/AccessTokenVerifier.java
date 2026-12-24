@@ -13,14 +13,11 @@ import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
 import java.text.ParseException;
 import java.time.Clock;
-import java.util.Arrays;
 import java.util.Date;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.consents.ConsentRevocations;
 import lk.agentpass.keys.PublicKeySource;
@@ -100,9 +97,7 @@ public class AccessTokenVerifier {
                     .isAfter(clock.instant().plusSeconds(MAX_CLOCK_SKEW_SECONDS))) {
                 return new Rejected("issued in the future");
             }
-            Set<String> scopes = Arrays.stream(claims.getStringClaim("scope").split(" "))
-                    .filter(scope -> !scope.isEmpty())
-                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            Set<String> scopes = ScopeDescriptions.split(claims.getStringClaim("scope"));
             String actor = actorOf(claims);
             UUID consentId = consentOf(claims);
             boolean singleUse = singleUseOf(claims);

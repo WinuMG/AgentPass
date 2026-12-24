@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
  *       documentation's curl example);</li>
  *   <li>{@code bench}: a machine client for the week 8 load test (client credentials only);</li>
  *   <li>{@code medibot-mcp}: the MediBot MCP server, an API that checks payment tokens with {@code /introspect} and
- *       reports blocked tool calls to {@code /audit/events}.</li>
+ *       reports tool calls to {@code /audit/events}.</li>
  * </ul>
  * A client that already exists is brought up to date, so an older dev database gets new grant types and scopes.
  */

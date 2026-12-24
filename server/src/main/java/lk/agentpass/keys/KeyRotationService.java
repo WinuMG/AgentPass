@@ -20,6 +20,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Key rotation (FR-17): when each step of {@link KeyService} may run, who asked for it, and the audit log.
@@ -40,11 +42,15 @@ public class KeyRotationService {
     private final KeyRotationSettings settings;
     private final Duration longestTokenLifetime;
     private final ClusterEvents events;
+    /** A key change and its audit row are saved together; the caches follow only after that commit. */
+    private final TransactionTemplate transaction;
 
     public KeyRotationService(KeyService keys, PublicKeySource publicKeys, AuditService audit, Clock clock,
             KeyRotationSettings settings, AgentPassProperties properties,
-            @Value("${agentpass.delegated-token-ttl:5m}") Duration delegatedTokenTtl, ClusterEvents events) {
+            @Value("${agentpass.delegated-token-ttl:5m}") Duration delegatedTokenTtl, ClusterEvents events,
+            PlatformTransactionManager transactions) {
         this.events = events;
+        this.transaction = new TransactionTemplate(transactions);
         // A key step taken through another server copy: sign with the active key and trust the published keys
         // exactly as the database has them now, at once rather than at the next minute's refresh.
         events.subscribe(ClusterEvents.KEYS_CHANGED, kid -> {
@@ -67,9 +73,12 @@ public class KeyRotationService {
 
     /** Step 1: a next key, published at once. */
     public KeyInfo rotate(UUID adminId) {
-        KeyInfo created = keys.createNext();
+        KeyInfo created = transaction.execute(status -> {
+            KeyInfo next = keys.createNext();
+            record(AuditEventType.KEY_CREATED, adminId, Map.of("kid", next.kid()));
+            return next;
+        });
         keysChanged(created.kid());
-        record(AuditEventType.KEY_CREATED, adminId, Map.of("kid", created.kid()));
         return created;
     }
 
@@ -85,11 +94,14 @@ public class KeyRotationService {
 
     /** Step 3: deletes every retired key whose tokens have all expired. */
     public List<String> cleanup(UUID adminId) {
-        List<String> deleted = keys.deleteRetiredBefore(cleanupCutoff());
+        List<String> deleted = transaction.execute(status -> {
+            List<String> kids = keys.deleteRetiredBefore(cleanupCutoff());
+            kids.forEach(kid -> record(AuditEventType.KEY_DELETED, adminId, Map.of("kid", kid, "reason", "expired")));
+            return kids;
+        });
         if (!deleted.isEmpty()) {
             keysChanged(String.join(",", deleted));
         }
-        deleted.forEach(kid -> record(AuditEventType.KEY_DELETED, adminId, Map.of("kid", kid, "reason", "expired")));
         return deleted;
     }
 
@@ -100,12 +112,17 @@ public class KeyRotationService {
      * @return {@code false} if there is no key with this kid
      */
     public boolean deleteRetired(UUID adminId, String kid) {
-        if (!keys.deleteRetired(kid)) {
-            return false;
+        boolean deleted = Boolean.TRUE.equals(transaction.execute(status -> {
+            if (!keys.deleteRetired(kid)) {
+                return false;
+            }
+            record(AuditEventType.KEY_DELETED, adminId, Map.of("kid", kid, "reason", "manual"));
+            return true;
+        }));
+        if (deleted) {
+            keysChanged(kid);
         }
-        keysChanged(kid);
-        record(AuditEventType.KEY_DELETED, adminId, Map.of("kid", kid, "reason", "manual"));
-        return true;
+        return deleted;
     }
 
     /**
@@ -146,17 +163,20 @@ public class KeyRotationService {
     }
 
     private Promoted promote(UUID adminId, Duration minPublished, boolean forced) {
-        Promoted promoted = keys.promote(minPublished);
+        Promoted promoted = transaction.execute(status -> {
+            Promoted step = keys.promote(minPublished);
+            Map<String, Object> details = new HashMap<>();
+            details.put("kid", step.activeKid());
+            details.put("forced", forced);
+            if (step.retiredKid() != null) {
+                details.put("retired_kid", step.retiredKid());
+            }
+            record(AuditEventType.KEY_PROMOTED, adminId, details);
+            return step;
+        });
         // Committed: sign with the new key from now on.
         keys.refreshActive();
         keysChanged(promoted.activeKid());
-        Map<String, Object> details = new HashMap<>();
-        details.put("kid", promoted.activeKid());
-        details.put("forced", forced);
-        if (promoted.retiredKid() != null) {
-            details.put("retired_kid", promoted.retiredKid());
-        }
-        record(AuditEventType.KEY_PROMOTED, adminId, details);
         return promoted;
     }
 

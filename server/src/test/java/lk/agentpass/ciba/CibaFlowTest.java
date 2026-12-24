@@ -59,7 +59,8 @@ import org.springframework.test.web.servlet.ResultActions;
  * approval page, MediBot collects a 5-minute token for it. The poll interval is 1 second here instead of 5.
  */
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest(properties = {"agentpass.ciba-poll-interval=1s", "agentpass.introspection-clients=medibot-api"})
+@SpringBootTest(properties = {"agentpass.ciba-poll-interval=1s",
+    "agentpass.introspection-clients=medibot-api,other-api", "AGENTPASS_MCP_CLIENT_ID=medibot-api"})
 @AutoConfigureMockMvc
 class CibaFlowTest {
 
@@ -417,6 +418,20 @@ class CibaFlowTest {
     }
 
     @Test
+    void anotherTrustedApiCannotUseUpAPaymentToken() throws Exception {
+        if (!clients.existsById("other-api")) {
+            clients.save(Client.confidential("other-api", "Another API", ClientSecrets.hash(API_SECRET), List.of(),
+                    List.of(), List.of()));
+        }
+        String token = approvedPaymentToken();
+
+        introspectAs("other-api", token).andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false));
+
+        // Still unused: the API it was made for can carry out the payment.
+        introspect(token).andExpect(jsonPath("$.active").value(true));
+    }
+
+    @Test
     void aTokenThatIsNotActiveForAnotherReasonIsNotUsedUp() throws Exception {
         String token = approvedPaymentToken();
         jdbc.update("update users set disabled = true where id = ?", kasun.getId());
@@ -575,7 +590,11 @@ class CibaFlowTest {
     }
 
     private ResultActions introspect(String token) throws Exception {
-        return mvc.perform(post("/introspect").with(httpBasic(API, API_SECRET))
+        return introspectAs(API, token);
+    }
+
+    private ResultActions introspectAs(String api, String token) throws Exception {
+        return mvc.perform(post("/introspect").with(httpBasic(api, API_SECRET))
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .formField("token", token));
     }

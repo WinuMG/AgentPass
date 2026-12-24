@@ -202,6 +202,23 @@ class TotpFlowTest {
         disable(session, code(secret, 1)).andExpect(status().isConflict());
     }
 
+    @Test
+    void failedAttemptsToTurnItOffAreInTheAuditLog() throws Exception {
+        enableTotp();
+        MockHttpSession session = session(user);
+
+        for (int i = 0; i < 5; i++) {
+            disable(session, "000000").andExpect(status().isBadRequest());
+        }
+        disable(session, "000000").andExpect(status().isTooManyRequests());
+
+        assertThat(jdbc.queryForList("select result || ':' || (details->>'reason') from audit_events"
+                + " where event_type = 'totp.disabled' and user_id = ? order by id", String.class, user.getId()))
+                .containsExactly("failure:bad_code", "failure:bad_code", "failure:bad_code", "failure:bad_code",
+                        "failure:bad_code", "blocked:too_many_attempts");
+        assertThat(totp.isEnabled(user.getId())).isTrue();
+    }
+
     // Login
 
     @Test
@@ -362,7 +379,7 @@ class TotpFlowTest {
 
         mfa(browser, code(secret, 1))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.next").value("http://localhost:5174"));
+                .andExpect(jsonPath("$.next").value("http://localhost:5173"));
         // Who else gets the account page (normal users, password-only admins, any other "to") is SessionLoginTest.
     }
 

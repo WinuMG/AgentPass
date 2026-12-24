@@ -1,10 +1,8 @@
 package lk.agentpass.oauth;
 
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +18,7 @@ import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.oauth.RefreshResult.Reason;
 import lk.agentpass.oauth.RefreshResult.Rejected;
 import lk.agentpass.oauth.RefreshResult.Rotated;
+import lk.agentpass.web.Secrets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -40,7 +39,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class RefreshTokenService {
 
     private static final Logger LOG = LoggerFactory.getLogger(RefreshTokenService.class);
-    private static final int TOKEN_BYTES = 32;
 
     private final RefreshTokenRepository tokens;
     private final RefreshFamilies families;
@@ -49,7 +47,6 @@ public class RefreshTokenService {
     private final Clock clock;
     private final Duration ttl;
     private final Duration accessTokenTtl;
-    private final SecureRandom random = new SecureRandom();
 
     public RefreshTokenService(RefreshTokenRepository tokens, RefreshFamilies families, UserRepository users,
             Clock clock, AgentPassProperties properties, AuditService audit) {
@@ -85,7 +82,7 @@ public class RefreshTokenService {
     public IssuedRefreshToken issue(UUID userId, String clientId, List<String> scopes, Instant authTime,
             String resource, String accessTokenJti, Instant accessTokenExpiresAt) {
         Instant now = clock.instant();
-        String plain = newToken();
+        String plain = Secrets.random();
         RefreshToken row = tokens.save(RefreshToken.firstOfFamily(
                         ClientSecrets.hash(plain), userId, clientId, scopes, authTime, now, now.plus(ttl), resource)
                 .withAccessToken(accessTokenJti, accessTokenExpiresAt));
@@ -175,17 +172,11 @@ public class RefreshTokenService {
         }
 
         old.markUsed(now);
-        String plain = newToken();
+        String plain = Secrets.random();
         // The access token's real expiry may be earlier (an agent consent); the deny-list only needs an upper bound.
         RefreshToken next = tokens.save(old.next(ClientSecrets.hash(plain), stillAllowed, now)
                 .withAccessToken(accessTokenJti, accessTokenJti == null ? null : now.plus(accessTokenTtl)));
         return new Rotated(plain, next, accessTokenScopes);
-    }
-
-    private String newToken() {
-        byte[] bytes = new byte[TOKEN_BYTES];
-        random.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private static List<String> keepOrder(List<String> original, Collection<String> wanted) {

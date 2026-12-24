@@ -7,9 +7,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import lk.agentpass.audit.AuditEvent;
-import lk.agentpass.audit.AuditEventType;
-import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.SessionUser;
 import lk.agentpass.authn.User;
@@ -44,7 +41,6 @@ public class PasskeyRegistrationController {
     static final String REGISTRATION_FAILED = "The passkey could not be added. Please try again.";
 
     private final PasskeyService service;
-    private final AuditService audit;
     private final PasskeyRepository passkeys;
     private final AccountStatus accounts;
     private final Clock clock;
@@ -52,8 +48,7 @@ public class PasskeyRegistrationController {
     private final int maxPasskeys;
 
     public PasskeyRegistrationController(PasskeyService service, PasskeyRepository passkeys, AccountStatus accounts,
-            Clock clock, AgentPassProperties properties, AuditService audit) {
-        this.audit = audit;
+            Clock clock, AgentPassProperties properties) {
         this.service = service;
         this.passkeys = passkeys;
         this.accounts = accounts;
@@ -122,20 +117,12 @@ public class PasskeyRegistrationController {
         if (user.isEmpty()) {
             return notLoggedIn();
         }
-        // Someone else's passkey looks exactly like one that does not exist.
-        Optional<Passkey> passkey = passkeys.findByIdAndUserId(id, user.get().getId());
-        if (passkey.isEmpty()) {
-            return ApiProblems.problem(HttpStatus.NOT_FOUND, "not_found", "No such passkey");
-        }
-        boolean otherWayIn = user.get().getPasswordHash() != null || passkeys.countByUserId(user.get().getId()) > 1;
-        if (!otherWayIn) {
-            return ApiProblems.problem(HttpStatus.CONFLICT, "last_login_method",
+        return switch (service.delete(user.get(), id)) {
+            case DELETED -> ResponseEntity.noContent().build();
+            case NOT_FOUND -> ApiProblems.problem(HttpStatus.NOT_FOUND, "not_found", "No such passkey");
+            case LAST_LOGIN_METHOD -> ApiProblems.problem(HttpStatus.CONFLICT, "last_login_method",
                     "This is your only way to log in, so it cannot be removed");
-        }
-        passkeys.delete(passkey.get());
-        audit.record(AuditEvent.of(AuditEventType.PASSKEY_DELETED).withUser(user.get().getId())
-                .withDetails(Map.of("name", passkey.get().getName())));
-        return ResponseEntity.noContent().build();
+        };
     }
 
     private ResponseEntity<?> tooMany() {

@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import lk.agentpass.audit.AuditEvent;
 import lk.agentpass.audit.AuditEventType;
+import lk.agentpass.audit.AuditResult;
 import lk.agentpass.audit.AuditService;
 import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.authn.LoginController;
@@ -137,8 +138,7 @@ public class TotpSetupController {
         if (SessionLogin.PASSWORD.equals(session.getAttribute(SessionKeys.LOGIN_METHOD))) {
             session.setAttribute(SessionKeys.LOGIN_METHOD, SessionLogin.PASSWORD_TOTP);
         }
-        audit.record(AuditEvent.of(AuditEventType.TOTP_ENABLED).withUser(user.get().getId()));
-        // TODO(later): recovery codes for a lost phone; today an admin resets two-step login.
+        // There are no recovery codes: an admin resets two-step login for someone who lost their phone.
         return ResponseEntity.ok(Map.of("totpEnabled", true));
     }
 
@@ -152,16 +152,23 @@ public class TotpSetupController {
             return ApiProblems.problem(HttpStatus.CONFLICT, "totp_not_enabled", "2-step verification is not on");
         }
         if (rateLimiter.isTotpBlocked(user.get().getId())) {
+            notDisabled(user.get(), AuditResult.BLOCKED, "too_many_attempts");
             return ApiProblems.problem(HttpStatus.TOO_MANY_REQUESTS, "too_many_attempts",
                     LoginController.TOO_MANY_ATTEMPTS);
         }
         if (!totp.verifyAndUse(user.get().getId(), body == null ? null : body.code())) {
             rateLimiter.recordTotpFailure(user.get().getId());
+            notDisabled(user.get(), AuditResult.FAILURE, "bad_code");
             return invalidCode();
         }
-        totp.disable(user.get().getId());
-        audit.record(AuditEvent.of(AuditEventType.TOTP_DISABLED).withUser(user.get().getId()));
+        totp.disableOwn(user.get().getId());
         return ResponseEntity.noContent().build();
+    }
+
+    /** Someone at a logged-in browser who cannot give a code may not be the owner: keep a record of each try. */
+    private void notDisabled(User user, AuditResult result, String reason) {
+        audit.record(AuditEvent.of(AuditEventType.TOTP_DISABLED).withUser(user.getId()).withResult(result)
+                .withDetails(Map.of("reason", reason)));
     }
 
     private Optional<PendingTotpSetup> pending(HttpSession session) {
