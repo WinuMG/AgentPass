@@ -8,7 +8,7 @@ Test names: Class.method is a JUnit test in `server/src/test`; file.py::test_nam
 `medibot/` or `tests/`. Every name in this file exists: `python tests/security/check_threat_model.py` checks it, and
 fails if a test is renamed or removed.
 
-Last reviewed: 2026-12-03.
+Last reviewed: 2026-12-24.
 
 ## Scope and what we protect
 
@@ -71,6 +71,9 @@ and request headers such as `X-Forwarded-For` (trusted only from `AGENTPASS_TRUS
 | Hide a refused attempt by rolling the work back | Audit service | Refusals are written in their own transaction | `AuditTrailTest.aRefusalSurvivesWhenTheWorkAroundItRollsBack` |
 | An admin denies an action | Admin API | Every admin change names the admin | `AuditTrailTest.adminActionsNameTheAdmin` |
 | A blocked tool call leaves no trace | MediBot tools | The tool server reports it to `POST /audit/events` (trusted APIs only, always "denied") | `AuditEventsControllerTest`, `medibot/mcp-server/tests/test_attacks.py::test_kasuns_token_asking_for_nimals_record_is_403_and_reported` |
+| An allowed tool call leaves no trace | MediBot tools | Booking, ordering, paying and opening a record wait until AgentPass confirms the audit row; no row, no action | `AuditEventsControllerTest.anAllowedCallIsASuccessRowWithTheUserAgentAndTool`, `medibot/mcp-server/tests/test_allowed_calls.py::test_nothing_is_done_for_a_person_when_it_cannot_be_recorded` |
+| A security change survives although its audit row could not be written | Sign-up, keys, passkeys, 2-step login | Both are one transaction: the change is undone | `ChangesNeedTheirAuditRowTest` |
+| An audit row cannot be tied to the server's log lines | Every request | A request id made by AgentPass in the answer, the row and each log line; one sent by the caller is ignored | `CorrelationIdTest.theAuditRowHasTheIdOfTheAnswerAndTheConsoleShowsIt`, `CorrelationIdTest.anIdSentByTheCallerIsIgnoredAndEveryRequestGetsItsOwn` |
 | Key changes without a trace | Key rotation | `key.created`, `key.promoted`, `key.deleted` with admin or scheduler | `AdminKeyApiTest.anAdminRotatesPromotesAndDeletesAKey`, `KeyRotationTest.cleanupDeletesARetiredKeyOnlyAfterItsTokensHaveExpired` |
 
 ## I: Information disclosure (leaking secrets)
@@ -91,6 +94,8 @@ and request headers such as `X-Forwarded-For` (trusted only from `AGENTPASS_TRUS
 | Attack | Where | Defence | Test |
 |---|---|---|---|
 | Flood login with guesses | Login, passkey, TOTP | Per-email and per-IP limits in Redis | `LoginTest.oneIpAddressTryingManyEmailsIsBlocked`, `PasskeyFlowTest.tooManyFailuresBlockTheIpAddress` |
+| Create thousands of accounts, or test which emails exist in bulk | Sign-up | 20 tries per IP per hour, counted before the costly password hash; one audit row per block | `SignupTest.oneAddressCanOnlyTrySoManySignUpsAnHour` |
+| Two admins lock everyone out by removing each other | Admin API | The last-admin check locks the admin rows | `AdminApiTest.twoAdminsRemovingEachOtherAtOnceLeaveOneAdmin` |
 | Register thousands of apps | `POST /register` | 10 per IP per hour | `RegistrationTest.oneAddressMayAskTenTimesAnHour` |
 | Flood one user with approval requests | `/bc-authorize` | At most 5 waiting requests per user; `slow_down` for fast polling | `CibaFlowTest.atMostFiveRequestsWaitForOneUser`, `CibaFlowTest.whileKasunThinksTheAgentHearsPendingOrSlowDown` |
 | Huge tokens to burn CPU | Every token check | Size checked before parsing | `AccessTokenVerifierTest.anOversizedTokenIsRefusedBeforeParsing` |
@@ -105,6 +110,7 @@ and request headers such as `X-Forwarded-For` (trusted only from `AGENTPASS_TRUS
 | Agent asks for scopes the user did not allow | Token Exchange | Refused, never trimmed, and logged as denied | `TokenExchangeTest.anAgentAskingForAScopeKasunDidNotAllowIsRefusedNotTrimmed`, `SecurityChecklistTest.anAgentAskingForUnconsentedScopesIsRefused` |
 | Risky scope without the user's approval | Token Exchange, CIBA | Risky scopes only through CIBA, approved with the user's passkey each time | `TokenExchangeTest.aRiskyScopeIsNeverExchangedAndNamesCiba`, `CibaFlowTest.approvingNeedsAFreshConfirmationWithKasunsOwnPasskeyEachTime` |
 | Token for one API used at another | Resource servers | `aud` is one API; others refuse it | `ResourceIndicatorTest.aTokenForTheMediBotToolsWorksThereAndNowhereElse`, `AccessTokenVerifierTest.anExpectedAudienceIsEnforced`, `SecurityChecklistTest.aTokenForOneApiIsRefusedByAnother` |
+| One trusted API uses up another API's payment token | `/introspect` | With an owner set for the resource (`AGENTPASS_MCP_CLIENT_ID`), only that API can | `CibaFlowTest.anotherTrustedApiCannotUseUpAPaymentToken` |
 | Agent skips delegation by asking for the API at login | `/authorize` | Agents may not ask for a `resource` there | `ResourceIndicatorTest.anAgentCannotSkipDelegationByAskingForTheApiAtLogin` |
 | Widen scopes on refresh | `/token` refresh | Can only narrow; admin removals apply at the next refresh | `RefreshTokenTest.scopeCannotBeWidened`, `RefreshTokenTest.aScopeTheAdminRemovedIsGoneAtTheNextRefresh` |
 | Stolen refresh token used after the real app used it | `/token` refresh | Reuse revokes the whole family and its access tokens | `RefreshTokenTest.aReusedTokenAlsoStopsTheAccessTokensOfItsFamilyAtOnce`, `SecurityChecklistTest.aReusedRefreshTokenRevokesTheWholeFamily` |
@@ -147,6 +153,12 @@ Known, written down on purpose, each with what limits the harm:
 - **`/token` limits wrong app secrets, not traffic.** Wrong secrets are limited per IP address (table above); a flood
   of valid requests costs CPU, not guesses, so put a request-rate limit at the ingress in production. Load numbers:
   `docs/review/system-hardening/03-performance-optimization.md`.
+- **Sign-up tells whether an email has an account** ("already used"). AgentPass sends no email, so it has no other way to
+  tell the person. The limit of 20 tries per address per hour slows bulk checking but does not hide a single email.
+- **Audit rows are kept forever.** The table is append-only and has no retention rule; the client decides how long to
+  keep it and how to archive it.
+- **Metrics have no login.** Anything inside the cluster can read `/actuator/prometheus` on the management port.
+  Limit it with a NetworkPolicy that fits the cluster; the chart does not ship one.
 - **Redis data loss** would forget revoked token ids until they expire; production Redis needs persistence
   (ADR 0004).
 - **Anyone can register an app** (`POST /register`, rate limited per IP). Its name is unchecked, so the consent page
@@ -162,6 +174,12 @@ Known, written down on purpose, each with what limits the harm:
   announced to the other copies through Redis right after it is saved, so they drop their copy at once
   (`ClusterCacheEvictionTest.aDeletionAnnouncedByAnotherCopyStopsTheAppAtOnce`); if Redis cannot deliver the
   message, the 30/60-second limits still apply.
+- **`orjson` in the MediBot agent** has four known holes (CVE-2026-111182, -111186, -111189 and -120506) and no fixed
+  version yet (checked 2026-12-24). The AI libraries bring it in; MediBot never calls it: 0 calls in its whole test
+  suite. Only LangSmith tracing would, so leave that off (it would also send the chats to another company). Update as
+  soon as a version after 3.13.0 exists.
+- **No `Cross-Origin-Embedder-Policy` header** (ZAP, Low). It matters only to pages that share memory between sites;
+  ours load nothing but their own files, which the Content-Security-Policy enforces.
 - **ID tokens are ES256 only.** OIDC asks providers to offer RS256 as well; we chose one modern algorithm.
 - **In local development** cookies are not `Secure` (`COOKIE_SECURE=false`, plain http on localhost); the Helm chart
   sets it to `true`. The `XSRF-TOKEN` cookie is readable by JavaScript on purpose: that is how the double-submit CSRF

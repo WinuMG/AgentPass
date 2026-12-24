@@ -1,0 +1,181 @@
+# API reference
+
+Every address AgentPass answers on. `ISSUER` is its public address (`AGENTPASS_ISSUER`, by default
+`http://localhost:8080`). Apps should read the addresses from the discovery document instead of typing them in.
+
+- **For apps, agents and APIs:** the [OAuth and OpenID Connect endpoints](#oauth-and-openid-connect). Stable.
+- **For the admin console and scripts:** the [admin API](#admin-api).
+- **For AgentPass's own pages:** the [page API](#page-api). Internal; it may change with the pages.
+- Every answer carries `X-Correlation-Id`: quote it when you report a problem.
+
+## OAuth and OpenID Connect
+
+Requests are form posts (`application/x-www-form-urlencoded`); answers are JSON. Errors are
+`{"error": "...", "error_description": "..."}` as RFC 6749 says. An app with a secret proves who it is with HTTP Basic or
+with `client_id` and `client_secret` in the form; a public app sends only `client_id`. `503 temporarily_unavailable` with a
+`Retry-After` header means AgentPass cannot reach its database or Redis: nothing was done, try again after that many seconds.
+
+| Method and path | Standard | What it does | Who may call |
+|---|---|---|---|
+| `GET /.well-known/openid-configuration` | OIDC Discovery | Every address and feature AgentPass supports | Anyone |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 | The same, for OAuth-only and MCP clients | Anyone |
+| `GET /jwks.json` | RFC 7517 | The public keys that check a token's signature. Cache at most 5 minutes | Anyone |
+| `GET` or `POST /authorize` | RFC 6749, 7636, 9207 | Starts a login; sends the browser back with a `code`, `state` and `iss` | The user's browser |
+| `POST /token` | RFC 6749 and below | Gives tokens; see the table below | Registered apps and agents |
+| `GET` or `POST /userinfo` | OIDC Core | `sub`, and with the `email` scope `email` and `email_verified` | An access token with `openid` |
+| `POST /revoke` | RFC 7009 | Ends a refresh token (with its whole login) or an access token. Always 200 | The app the token belongs to |
+| `POST /introspect` | RFC 7662 | Says whether a token is still good. **Uses up a single-use payment token** | Trusted APIs (`AGENTPASS_INTROSPECTION_CLIENTS`) |
+| `POST /register` | RFC 7591 | An app registers itself (JSON body), 10 tries per address per hour | Anyone, with few rights |
+| `POST /bc-authorize` | OpenID CIBA, poll mode | An agent asks a user to approve one action | Agents |
+| `POST /audit/events` | AgentPass's own | An API reports a tool call it allowed or refused (JSON body, answers 204) | Trusted APIs |
+
+### `POST /token`
+
+| `grant_type` | Send | You get |
+|---|---|---|
+| `authorization_code` | `code`, `redirect_uri`, `code_verifier` | Access token, ID token (with `openid`), refresh token (if the app may have one; agents never) |
+| `refresh_token` | `refresh_token`, optional narrower `scope` | A new access token **and a new refresh token**; the old one stops working. Using it again ends the whole login |
+| `client_credentials` | optional `scope` | An access token for the app itself, never for a person |
+| `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (the user's), `actor_token` (the agent's), both `..._type` = `urn:ietf:params:oauth:token-type:access_token`, `resource`, `scope` | A 5-minute token that names the user (`sub`) and the agent (`act.sub`), for one API and only scopes the user allowed. Risky scopes are refused here |
+| `urn:openid:params:grant-type:ciba` | `auth_req_id` | `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or, once, a single-use token |
+
+| Lifetime | |
+|---|---|
+| Login code | 60 seconds, one use |
+| Access and ID token | 15 minutes |
+| Delegated (agent) token | 5 minutes |
+| Approval request (CIBA) | 2 minutes |
+| Refresh token | 30 days from the login, however often it is refreshed |
+
+### Asking for an approval
+
+`POST /bc-authorize` with `scope` (at least one risky scope), `login_hint` (the user's email), `binding_message` (what the
+user reads), `resource`, and for `payments:write` the exact payment:
+
+```json
+[{"type": "payment", "order_id": "ord_1", "amount": 1450, "currency": "LKR", "payee": "medibot-pharmacy"}]
+```
+
+in `authorization_details` (RFC 9396). The user sees exactly these values, approves with a passkey, and the token carries
+them, so it can pay this order and no other. The answer is `auth_req_id`, `expires_in` and `interval`; ask `/token` no
+faster than `interval` seconds.
+
+### Checking a token in your own API
+
+1. Take the key named by `kid` from `/jwks.json`. Accept **ES256 only**, and only `typ: at+jwt`.
+2. Check `iss` = `ISSUER`, `aud` = your API's own name, `exp`, and that `scope` has what the call needs.
+3. For something that cannot be undone, also ask `/introspect`. A signature check alone keeps accepting a revoked token
+   until it expires (5 minutes for agents, 15 for people).
+
+[`medibot/mcp-server/auth.py`](../medibot/mcp-server/auth.py) is a complete example.
+
+## Admin API
+
+JSON under `/admin/api`, for a logged-in admin with a passkey or a 2-step login (otherwise `401`, `403 forbidden` or
+`403 strong_login_required`). Changes need the `XSRF-TOKEN` cookie sent back in the `X-XSRF-TOKEN` header; the cookie comes
+from `GET /api/auth/csrf`. There is no CORS: call it from AgentPass's own address.
+
+| Path | Methods |
+|---|---|
+| `/me` | `GET` who is logged in |
+| `/users?search&page&size` | `GET` |
+| `/users/{id}` | `DELETE` (409 `user_in_use` while the person owns agents, 409 `last_admin`) |
+| `/users/{id}/disable`, `/users/{id}/enable` | `POST` |
+| `/users/{id}/totp` | `DELETE` resets 2-step login |
+| `/clients`, `/clients/{id}` | `GET`, `POST`, `PUT`, `DELETE` |
+| `/clients/{id}/secret` | `POST` makes a new secret, shown once |
+| `/clients/options`, `/agents/options`, `/audit/options` | `GET` the choices for the forms |
+| `/agents`, `/agents/{id}` | `GET`, `POST`; `DELETE` one |
+| `/agents/{id}/suspend`, `/activate`, `/secret` | `POST` |
+| `/consents?search&status&page` | `GET` |
+| `/consents/{id}/revoke` | `POST` |
+| `/audit?type&userId&agentId&from&to&result&page&size` | `GET`, newest first, at most 100 a page |
+| `/keys`, `/keys/rotate`, `/keys/promote?force`, `/keys/{kid}` | `GET`, `POST`, `POST`, `DELETE` (see the README, "Signing key rotation") |
+
+## Page API
+
+Used by AgentPass's own React pages, with the session cookie and the same `X-XSRF-TOKEN` rule: `/api/auth/*` (sign-up,
+login, 2-step, passkeys, logout), `/api/account/*` (passkeys, 2-step login, connected agents), `/api/consent` and
+`/api/approvals`.
+
+## Errors of the admin and page API
+
+RFC 9457 problem details, for example:
+
+```json
+{"status": 400, "code": "validation_failed", "detail": "Please correct the highlighted fields",
+ "errors": {"redirectUris": "..."}}
+```
+
+`code` never changes and is what programs should look at; `detail` is for people. `429` means too many tries: wait and try
+again later. `503 temporarily_unavailable` means the same as for apps, above. A server error never says what went wrong
+inside.
+
+## Health and metrics
+
+Not on the public address: `/actuator/health`, `/actuator/health/readiness`, `/actuator/health/liveness` and
+`/actuator/prometheus` answer on the management port (9091) only.
+
+## A complete example
+
+One delegated tool call and one approved payment. The answers are real, from the demo; long values are shortened.
+
+**1. MediBot swaps Kasun's token for a small one** (`$BASIC` is its client id and secret):
+
+```bash
+curl -u "$BASIC" http://localhost:8080/token \
+  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  -d subject_token="$KASUNS_TOKEN" -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+  -d actor_token="$MEDIBOTS_TOKEN" -d actor_token_type=urn:ietf:params:oauth:token-type:access_token \
+  -d resource=https://mcp.medibot.local -d scope=appointments:book
+```
+
+```json
+{"access_token": "eyJraWQi...", "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+ "token_type": "Bearer", "expires_in": 300, "scope": "appointments:book"}
+```
+
+Inside it, `sub` is Kasun, `act` is MediBot, `cid` is the consent:
+
+```json
+{"iss": "http://localhost:8080", "sub": "fadcc546-...", "act": {"sub": "agent-medibot-3ip5"},
+ "aud": "https://mcp.medibot.local", "scope": "appointments:book", "cid": "7927c38d-...",
+ "client_id": "agent-medibot-3ip5", "iat": 1798118286, "exp": 1798118586, "jti": "54d340a1-..."}
+```
+
+**2. The same with a risky scope is refused** (`scope=payments:write`): `400`
+
+```json
+{"error": "invalid_scope", "error_description": "use CIBA for payments:write"}
+```
+
+**3. MediBot asks Kasun to approve one payment:**
+
+```bash
+curl -u "$BASIC" http://localhost:8080/bc-authorize \
+  -d login_hint=kasun@example.com -d scope=payments:write \
+  --data-urlencode 'authorization_details=[{"type":"payment","order_id":"ord-08e3","amount":1450,"currency":"LKR","payee":"medibot-pharmacy"}]'
+```
+
+```json
+{"auth_req_id": "7xeWmOSL...", "expires_in": 120, "interval": 5}
+```
+
+**4. It asks for the token every 5 seconds:**
+
+```bash
+curl -u "$BASIC" http://localhost:8080/token \
+  -d grant_type=urn:openid:params:grant-type:ciba -d auth_req_id="$AUTH_REQ_ID"
+```
+
+Until Kasun decides: `400 {"error": "authorization_pending", "error_description": "The user has not decided yet"}`. After the
+approval, once: `200 {"access_token": "eyJraWQi...", "token_type": "Bearer", "expires_in": 300, "scope": "payments:write"}`. Its
+claims hold `"single_use": true` and the exact order, amount and payee.
+
+**5. The tool server uses the payment token up before it pays:**
+
+```bash
+curl -u "$API_ID:$API_SECRET" http://localhost:8080/introspect -d token="$PAYMENT_TOKEN"
+```
+
+The first time `{"active": true, "single_use": true, ...}`; every later time `{"active": false}`.

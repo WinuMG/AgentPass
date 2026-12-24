@@ -1,76 +1,109 @@
 # AgentPass
 
-An OAuth 2.1 / OpenID Connect identity server for humans **and AI agents**, built from scratch in Java.
+[![CI](https://github.com/WinuMG/AgentPass/actions/workflows/ci.yml/badge.svg)](https://github.com/WinuMG/AgentPass/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/badge/coverage-94%25-brightgreen)](docs/final-audit/09-testing-results.md)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Agents get their own identity, act for users only through narrow delegated tokens (RFC 8693 Token Exchange),
-and must get live human approval (OpenID CIBA) before risky actions such as payments. MCP tool servers use
-AgentPass for authorization.
+**An OAuth 2.1 and OpenID Connect identity server for people and AI agents, built from scratch in Java.**
 
-> Status: Milestone 1 reached (week 1): sign-up, login, consent and the authorization code flow with PKCE issue a
-> signed ES256 access token that a separate app verifies against `/jwks.json` ([`tests/demo-client`](tests/demo-client)).
-> Demo video, conformance results and load-test numbers will be added here as they are produced.
+> **Demo video (3 minutes):** not recorded yet. The link goes here. Until then: [the demo script](docs/demo/README.md).
 
-## Progress
+Today an AI agent that "acts for you" usually gets your full access. With AgentPass it gets its own identity, a small token
+for one tool at a time, and it has to ask you, on your phone, before it does anything risky. Every step is in an audit log
+that nobody can change.
 
-Plan: 64 days, 8 Nov 2026 → 10 Jan 2027. Done up to **Day 52 (29 Dec)**, except Day 51, which waits for the
-conformance run-2 (the timed demo rehearsals and the conformance runs are hand steps, see below):
+```mermaid
+flowchart LR
+  person([Person]) -->|login, consent, approvals| ap
+  admin([Admin]) -->|console| ap
+  apps["Your apps"] -->|OpenID Connect| ap
+  ap["<b>AgentPass</b><br/>Java 21, Spring Boot, React"]
+  medibot["MediBot<br/>demo AI agent"] -->|token exchange, CIBA| ap
+  medibot -->|one small token per tool| mcp["MCP tool server"]
+  mcp -->|checks every token| ap
+  ap --> pg[(PostgreSQL)]
+  ap --> redis[(Redis)]
+```
 
-- **Weeks 1–3:** sign-up and login (passwords, passkeys, TOTP), the authorization code flow with PKCE, ES256 tokens,
-  `/jwks.json`, ID tokens and `/userinfo`, refresh token rotation, client credentials, `/revoke`, `/introspect`,
-  the Admin API and the console (Users, Apps).
-- **Weeks 4–5:** AI agents with their own identity, Token Exchange for delegated tokens, consent and its revocation,
-  the append-only audit log and Audit page, CIBA approvals with a passkey for risky actions, single-use payment
-  tokens, and apps that register themselves.
-- **Week 6:** tokens bound to one API (RFC 8707 `resource`). The MediBot MCP tool server has all five tools:
-  `order_medicine`; `pay`, which checks the one-time approval with `/introspect`; and `get_patient_record`, own record
-  only. Blocked tool calls are reported to the audit log (`POST /audit/events`). Attack tests cover the tool server.
-- **Week 7 so far:** the MediBot agent ([`medibot/agent`](medibot/agent)): a chat web app where the user logs in
-  through AgentPass; Gemini (LangGraph) calls the tools, each with a small delegated token for exactly its scope;
-  paying waits for the user's approval on their phone (CIBA).
-- **Days 47–49, the demo:** the trick prompt ("show Nimal's records") is refused by the tool server with a 403 and
-  shows as a red row on the Audit page; `tests/e2e` runs the whole MediBot story with no person and no AI (an `e2e`
-  profile lets the test approve without a passkey, on this computer only); `scripts/seed_demo.py` sets up the demo
-  the same way every time; the 3-minute runbook is [docs/demo](docs/demo/README.md).
-- **Day 50, OpenID fixes:** `prompt` (`login`, `none`, `consent`), `max_age`, `POST /authorize`, `request` /
-  `request_uri` refused as unsupported, a missing `response_type` is `invalid_request`, and discovery lists all of it.
-- **Day 52, key rotation:** signing keys change without breaking issued tokens (next → active → retired → deleted),
-  by a daily job or by hand through `/admin/api/keys`, and a leaked key can be dropped at once
-  ([Signing key rotation](#signing-key-rotation)).
+More detail: [architecture](docs/architecture.md).
 
-- **Review of Days 1–43 (2 Dec):** AgentPass trusts `X-Forwarded-For` only from `AGENTPASS_TRUSTED_PROXIES`; a
-  login code used twice revokes what it issued; ending a refresh token family stops its access tokens at once; a
-  deleted app's tokens stop; a payment approval names one order, amount and payee (RFC 9396 `authorization_details`)
-  and the tool server's `pay` refuses anything else. The tool server warns at startup when `AUTHORIZATION_SERVER`
-  does not match AgentPass, and `INTROSPECT_TOOLS` lets chosen tools see a revoked consent at once.
+## What it does
 
-**Hand steps:** three timed demo rehearsals with a phone and the real AI (Milestone 4, [docs/demo](docs/demo/README.md))
-and the OpenID conformance run-2 ([tests/conformance/run-2](tests/conformance/run-2/README.md)).
-**Next:** more conformance fixes, load tests, deployment and the handover. Still open: Client ID Metadata Documents,
-recovery codes, `id_token_hint`, and sharing browser sessions between server copies (Day 60).
+- **People** sign up and log in with a password (Argon2id), a passkey, or a password and a 6-digit code. They see which apps
+  and agents may act for them and can take that back at any moment.
+- **Apps** log people in with the standard OpenID Connect code flow and PKCE. Refresh tokens change at every use, and a stolen
+  one ends the whole login. An app can register itself with few rights.
+- **AI agents** have an owner, allowed and risky permissions, and an end date. They act for a person only with a delegated
+  token (RFC 8693) that names both, works for one API, and lives 5 minutes.
+- **Risky actions**, such as a payment, wait until the person approves exactly that order, amount and payee with a passkey
+  (OpenID CIBA). The token for it works once.
+- **MCP tool servers** use AgentPass for authorization: metadata, client registration, and tokens bound to one API.
+- **Admins** manage users, apps, agents and consents in a web console, and search the append-only audit log.
+- **Operators** get automatic signing key rotation, metrics, traces, alerts, Docker Compose and a Helm chart.
+
+## Quick start
+
+You need [Docker](https://docs.docker.com/get-docker/) and git.
+
+```bash
+git clone https://github.com/WinuMG/AgentPass.git && cd AgentPass
+cp deploy/.env.example deploy/.env      # then put a master key in it, made with: openssl rand -base64 32
+docker compose -f deploy/docker-compose.yml --profile app up -d --build --wait
+```
+
+- **AgentPass** is on http://localhost:8080: create an account there.
+- **The admin console** is on http://localhost:5173/console. How to make the first admin: [Admin console](#admin-console).
+- A port is taken? Set `AGENTPASS_PORT` or `CONSOLE_PORT` in `deploy/.env`. Every port is open to this computer only.
+
+**With the MediBot demo** (also needs [uv](https://docs.astral.sh/uv/) and a Gemini API key) it is three steps, written at
+the top of [`deploy/docker-compose.demo.yml`](deploy/docker-compose.demo.yml). To run it for an audience, with a phone:
+[docs/demo](docs/demo/README.md).
+
+## Results
+
+Measured on 24 December 2026 on one laptop (Core i7-13620H, 16 GB). Nothing here is a certification.
+
+| What | Result |
+|---|---|
+| OpenID conformance, Basic OP plan | 35 modules: 21 passed, 5 warnings, 4 skipped, 4 for a person to confirm, 1 failed on purpose ([why](docs/final-audit/09-testing-results.md#openid-conformance)) |
+| Load, `POST /token` | 2,985 requests a second, no errors, median 3.3 ms, p99 164 ms. The target of 20 ms is missed ([numbers](tests/k6/RESULTS.md)) |
+| Tests | 905 server, 196 front end, 333 Python, 24 journeys in a real browser: all pass |
+| Line coverage | 94% of the server, at least 92% in each core package |
+
+## Documentation
+
+| For | Read |
+|---|---|
+| Admins | [User guide](docs/user-guide.md), with pictures of the console |
+| Developers of apps and APIs | [API reference](docs/api-reference.md) |
+| Whoever runs it | [Deployment guide](docs/deployment-guide.md): settings, https, backups, updates, alarms |
+| Architects and security reviewers | [Architecture](docs/architecture.md), [threat model](docs/threat-model.md), [decision records](docs/adr), [database schema](docs/database-schema.md) |
+| Everyone | [Known limitations](docs/known-limitations.md), [release notes](docs/release-notes.md) |
+| Acceptance | [Proof for every requirement](docs/acceptance.md), [final audit](docs/final-audit/12-final-handover-report.md), [earlier hardening review](docs/review/system-hardening/10-production-readiness-report.md) |
 
 ## Repository layout
 
 | Path | What it is | Stack |
 |---|---|---|
 | [`server/`](server) | The identity server | Java 21, Spring Boot 4, PostgreSQL, Redis |
-| [`server/src/main/frontend/`](server/src/main/frontend) | User pages: login, sign-up, account (served by the server) | React 19, TypeScript, Vite |
+| [`server/src/main/frontend/`](server/src/main/frontend) | User pages: login, sign-up, account, consent, approvals (served by the server) | React 19, TypeScript, Vite |
 | [`console/`](console) | Admin console | React 19, TypeScript, Vite |
-| [`medibot/mcp-server/`](medibot/mcp-server) | Demo MCP tool server (resource server) | Python, MCP SDK |
+| [`medibot/mcp-server/`](medibot/mcp-server) | Demo tool server (an API that trusts AgentPass) | Python, MCP SDK |
 | [`medibot/agent/`](medibot/agent) | Demo AI agent | Python, LangGraph |
-| [`deploy/`](deploy) | Docker Compose and Helm chart | Docker, Kubernetes |
-| [`tests/demo-client/`](tests/demo-client) | Demo "customer" app: logs in through AgentPass, verifies the token | Python, Flask, PyJWT |
-| [`tests/scripts/`](tests/scripts) | `delegation.py`: the whole agent delegation flow in one command | Python, httpx, PyJWT |
-| [`tests/e2e/`](tests/e2e) | The whole MediBot story against the running services | Python, pytest, httpx |
-| [`scripts/`](scripts) | `seed_demo.py`: demo accounts, an admin and the MediBot agent | Python, httpx |
-| [`tests/`](tests) | k6 load tests and OpenID conformance results | k6 |
-| [`docs/`](docs) | Architecture, threat model, ADRs | |
+| [`deploy/`](deploy) | Docker Compose, Helm chart, Prometheus, Grafana and Tempo set-up | Docker, Kubernetes |
+| [`scripts/`](scripts) | `seed_demo.py`: demo accounts, an admin and the MediBot agent | Python |
+| [`tests/browser/`](tests/browser) | 24 journeys through the running system in a real browser | Python, Playwright |
+| [`tests/e2e/`](tests/e2e) | The MediBot story and parallel requests, over HTTP | Python, pytest |
+| [`tests/conformance/`](tests/conformance) | OpenID conformance: how to run it, and the results | |
+| [`tests/k6/`](tests/k6) | Load tests and the results | k6 |
+| [`tests/security/`](tests/security) | ZAP scan, log check, threat model check | |
+| [`tests/demo-client/`](tests/demo-client) | A small "customer" app that logs in through AgentPass | Python, Flask |
+| [`tests/scripts/`](tests/scripts) | `delegation.py`: the whole delegation flow in one command | Python |
 
-## Prerequisites
+## Develop
 
-Java 21 (Temurin), Docker Desktop, Node.js 22+, Python 3.12+ with [uv](https://docs.astral.sh/uv/), k6.
-Maven is not needed: the server uses the Maven Wrapper.
-
-## Quick start
+Java 21 (Temurin), Docker Desktop, Node.js 22+, Python 3.12+ with [uv](https://docs.astral.sh/uv/), and k6 for the load
+tests. Maven is not needed: the server uses the Maven Wrapper.
 
 ```bash
 # 1. Database and cache
@@ -95,26 +128,51 @@ npm install
 npm run dev
 ```
 
-Run the whole stack in containers instead:
+Check it is up: `curl http://localhost:9091/actuator/health` (health and metrics are on their own port,
+`MANAGEMENT_PORT`, see [Monitoring](#monitoring)).
+
+**Build and test**, as CI does it:
 
 ```bash
-docker compose -f deploy/docker-compose.yml --profile app up -d --build
+cd server && ./mvnw verify          # builds the user pages, then checkstyle, tests, JaCoCo, SpotBugs
+cd server && ./mvnw verify -Dskip.installnodenpm -Dskip.npm   # same, without rebuilding the user pages
+cd server/src/main/frontend && npm run lint && npm test && npm run build
+cd console && npm run lint && npm test && npm run build
+cd medibot/mcp-server && uv run ruff check . && uv run pytest
+cd medibot/agent && uv run ruff check . && uv run pytest
+uv run ruff check scripts tests      # from the repo root
 ```
 
-Check it is up: `curl http://localhost:9091/actuator/health` (health and metrics are on their own port,
-`MANAGEMENT_PORT`, see [Monitoring](#monitoring))
+These need the running system: [`tests/e2e`](#demo-set-up-and-the-end-to-end-test), [`tests/browser`](tests/browser/conftest.py),
+[`tests/k6`](tests/k6), [`tests/conformance`](tests/conformance/README.md) and [`tests/security`](tests/security/README.md).
+
+## Reference
+
+How each part works and which settings it has:
+
+- **Running it:** [master key](#master-key) · [signing key rotation](#signing-key-rotation) ·
+  [behind a reverse proxy](#behind-a-reverse-proxy) · [several copies](#running-several-copies-kubernetes-helm) ·
+  [monitoring](#monitoring)
+- **People and admins:** [passkeys](#passkeys) · [two-step verification](#two-step-verification-totp) ·
+  [admin console](#admin-console) · [audit log](#audit-log)
+- **Apps and APIs:** [tokens](#tokens) · [login options](#login-options-for-apps-openid-connect) ·
+  [apps that register themselves](#apps-that-register-themselves-post-register) ·
+  [tokens for one API](#tokens-for-one-api-resource-rfc-8707)
+- **Agents:** [AI agents](#ai-agents) · [MediBot](#medibot-agent) ·
+  [demo set-up and the end-to-end test](#demo-set-up-and-the-end-to-end-test)
 
 ### Master key
 
-`AGENTPASS_MASTER_KEY` is the AES-256 key that encrypts the private signing keys (and later TOTP secrets) before
-they are stored. It must be Base64 of exactly 32 random bytes; the server refuses to start otherwise.
+`AGENTPASS_MASTER_KEY` is the AES-256 key that encrypts the private signing keys and the 2-step login secrets
+before they are stored. It must be Base64 of exactly 32 random bytes; the server refuses to start otherwise.
 
 - Generate it with a secure random source: `openssl rand -base64 32`, or
   `python -c "import secrets,base64;print(base64.b64encode(secrets.token_bytes(32)).decode())"`.
   Do not use PowerShell's `Get-Random`: it is not a cryptographic random generator.
 - Keep it out of git (`.env` files are ignored). In IntelliJ, set it under Run Configuration → Environment variables.
 - Keep the same value across restarts: with a different key the stored signing key cannot be decrypted and the
-  server stops at startup. Losing the key means deleting the `signing_keys` rows, which invalidates issued tokens.
+  server stops at startup. Losing the key means deleting the `signing_keys` rows, which ends all issued tokens, and
+  everyone with 2-step login has to set it up again.
 - Tests use a fixed test-only key from `server/src/test/resources/application.properties`.
 
 ### Signing key rotation
@@ -141,7 +199,7 @@ Admins can do each step by hand (admin login, as for the console):
 | `GET /admin/api/keys` | Every key: kid, status, times. Never any key material. |
 | `POST /admin/api/keys/rotate` | Publishes a next key (409 `next_key_exists` if one is waiting). |
 | `POST /admin/api/keys/promote` | The next key starts signing (409 `next_key_too_new` within 10 minutes). |
-| `POST /admin/api/keys/promote?force=true` | The same, at once. |
+| `POST /admin/api/keys/promote?force=true` | The same, at once. For emergencies: an API that has not seen the new key yet refuses new tokens until it downloads `/jwks.json` again (MediBot's tool server: within a minute). |
 | `DELETE /admin/api/keys/{kid}` | Deletes a **retired** key at once: its tokens stop working. |
 
 **If the signing key leaks:** `rotate`, then `promote?force=true`, then `DELETE` the old (now retired) kid. Tokens
@@ -175,14 +233,19 @@ PostgreSQL and Redis:
   apps and APIs call (`/token`, `/introspect`, `/jwks.json`, ...) never create a session.
 - **Caches are short and announced.** Each copy keeps apps for 30 s and public keys for 60 s; a change is announced
   through Redis (`agentpass:events:*`) right after it is saved, so the other copies drop their copy at once.
+- **Redis** holds sessions and one-time codes: give it a password and TLS wherever others can reach it
+  (`REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_SSL=true`; Helm: `secrets.redisUsername`, `secrets.redisPassword`,
+  `config.redisSsl`).
 - Required chart values: `config.issuer` must be `https://` (TLS ends at the ingress); `secrets.dbPassword` and
-  `secrets.masterKey` have no defaults. `config.webauthn.rpId` / `config.webauthn.origins` default to the issuer's
+  `secrets.masterKey` have no defaults, unless `secrets.existingSecret` names a Secret you made yourself. `config.webauthn.rpId` / `config.webauthn.origins` default to the issuer's
   host and origin, so passkeys work without extra settings.
 - The container runs as a non-root user with a read-only file system (`/tmp` is a small writable volume), no extra
   Linux capabilities, and stops gracefully (in-flight requests get up to 30 s).
 
 Database and Redis calls fail fast during an outage (Redis 2 s, a database connection 3 s) instead of waiting a
-minute, and every security check that needs them answers "no".
+minute, and every security check that needs them answers "no". The caller gets `503 temporarily_unavailable` with
+`Retry-After` (`web/OutageAnswers`), and AgentPass carries on by itself when they are back
+([what happens when something stops](docs/deployment-guide.md#when-something-stops)).
 
 ### Passkeys
 
@@ -261,14 +324,19 @@ UPDATE users SET is_admin = TRUE WHERE email = 'you@example.com';
 **Logging in from the console:** "Open AgentPass login" opens `/login?to=console` in the same tab. After the login
 (and the 2-step code), an admin with a strong login is sent straight back to the console; everyone else lands on
 their Account page. The console's address comes from AgentPass's setting `AGENTPASS_CONSOLE_URL` (default
-`http://localhost:5174`; https, or plain http on localhost only), never from the link, so the login page cannot be
+`http://localhost:5173`; https, or plain http on localhost only), never from the link, so the login page cannot be
 used to send people to another site. Admins also find an **Open the admin console** button on their Account page.
 
 The console relies on the session cookie (`SameSite=Lax`, HttpOnly), and the Admin API never allows CORS with
 cookies. In development Vite proxies `/admin/api` and `/api` to `AGENTPASS_URL` (default `http://localhost:8080`;
 for example `AGENTPASS_URL=http://localhost:8090 npm run dev`). **In production the console must be served from the
-same site as AgentPass** (for example behind the same reverse proxy under `/console`). Set
-`VITE_AGENTPASS_LOGIN_URL` at build time to the production login page.
+same site as AgentPass**, because the login cookie is sent to no other host. The built console therefore always lives under
+`/console/`: `console/Dockerfile` serves it with nginx, and the Helm chart's ingress sends `/console` there and
+everything else to AgentPass (it refuses a `config.consoleUrl` on another host).
+
+**Users page:** disable, enable, reset 2-step login, and **Delete** (the admin types the email first). Deleting ends
+the person's logins and tokens and removes their passkeys and consents; audit rows stay. Someone who still owns AI
+agents cannot be deleted until those agents are (409); disable them instead. Nobody can disable or delete the last active admin, not even two admins doing it to each other at the same moment.
 
 Disabling an account takes effect at once everywhere: it cannot log in, its sessions stop working, its refresh
 tokens are revoked, and `/userinfo` and `/introspect` treat its access tokens as inactive.
@@ -325,7 +393,7 @@ console's **Agents** page or with `POST /admin/api/agents`.
 - A suspended, revoked or expired agent, or one whose owner's account is disabled, stops at once: client
   authentication fails with the same answer as a wrong secret, `/authorize` answers `unauthorized_client`, and
   `/introspect` and `/userinfo` treat its tokens as inactive. APIs that check JWTs themselves still accept a token
-  until it expires (15 minutes), so APIs that do sensitive things should call `/introspect`.
+  until it expires (5 minutes for a delegated one), so APIs that do sensitive things should call `/introspect`.
 - An agent acting as itself (`client_credentials`) never gets a risky scope or a scope that means a person.
 - An agent's client is listed on the Apps page but can only be changed on the Agents page; the Apps API answers
   `409 agent_client`. App ids may not start with `agent-`.
@@ -351,7 +419,7 @@ The new token holds only scopes that Kasun allowed (consent) **and** the admin a
 asks for now. Asking for more is **refused, not trimmed**: a risky scope gets `invalid_scope` "use CIBA for
 payments:write", a scope Kasun did not allow "Not allowed by the user's consent: medicine:order", and one the admin
 has since taken from the agent "The agent may not have: …". The token has
-`sub` = Kasun, `act` = `{"sub": "<agent client id>"}`, `cid` = the consent id, and lives at most 15 minutes
+`sub` = Kasun, `act` = `{"sub": "<agent client id>"}`, `cid` = the consent id, and lives at most 5 minutes
 (`agentpass.delegated-token-ttl`) and never past the consent, the agent, or Kasun's own token. There is no refresh
 token; MediBot exchanges again. Refusals: missing or wrong fields `invalid_request`, an API the agent may not use
 `invalid_target`, a token that is not genuine, not this agent's, not a person's, already delegated or without a
@@ -368,7 +436,7 @@ It prints a login URL. Open it, log in as the agent's user and allow it; the bro
 (the page may not load, which is fine). Paste the whole address back: the script checks `state` and `iss`, swaps the
 code for your token, gets MediBot's own token, exchanges both, checks the new token's signature against
 `/jwks.json`, prints its header and claims, and ticks a checklist (`act` names the agent, `aud` is the resource,
-scopes only what was asked, at most 15 minutes, no refresh token). It exits non-zero if any step or check fails.
+scopes only what was asked, at most 5 minutes, no refresh token). It exits non-zero if any step or check fails.
 Options: `--base` (default `http://localhost:8080`), `--redirect-uri`, `--scope`, `--resource`,
 `--exchange-scope` (for example `doctors:read medicine:order` to see a refusal) and `--show-tokens` (raw tokens are
 hidden by default). The secret can also come from `AGENTPASS_CLIENT_SECRET`, and the redirect URL from stdin.
@@ -396,7 +464,9 @@ scope such as `payments:write`; MediBot asks Kasun instead, and Kasun approves o
 1. MediBot asks (client authentication as at `/token`):
 
    ```bash
-   curl -u "$CLIENT_ID:$CLIENT_SECRET" http://localhost:8080/bc-authorize      -d login_hint=kasun@example.com -d scope=payments:write      --data-urlencode "binding_message=Pay LKR 2,500 to City Pharmacy"
+   curl -u "$CLIENT_ID:$CLIENT_SECRET" http://localhost:8080/bc-authorize \
+     -d login_hint=kasun@example.com -d scope=payments:write \
+     --data-urlencode "binding_message=Pay LKR 2,500 to City Pharmacy"
    # {"auth_req_id":"...","expires_in":120,"interval":5}
    ```
 
@@ -580,10 +650,11 @@ refuses `UPDATE`, `DELETE` and `TRUNCATE`.
 
 | Area | Events |
 |---|---|
+| New accounts | `user.registered`, `user.signup_rate_limited` (blocked) |
 | Logging in | `login.success`, `login.failure` (reason: bad_password, bad_code, bad_passkey, disabled, unknown_account), `login.rate_limited` (blocked), `passkey.registered`, `passkey.deleted`, `totp.enabled`, `totp.disabled` |
 | Tokens | `token.issued` (grant type), `token.revoked`, `refresh_token.reuse_detected` (blocked) |
 | Agents | `agent.registered`, `.suspended`, `.activated`, `.secret_rotated`, `.deleted`, `consent.granted`, `.denied`, `.revoked`, `token.exchanged`, `token.exchange_denied` (denied) |
-| Tool servers | `mcp.access_denied` (denied): a call a trusted API refused, with `tool`, `reason` (such as `not_own_record`, `insufficient_scope`, `token_inactive`) and `reported_by` |
+| Tool servers | `mcp.access_granted`: a call a trusted API allowed, with `tool` and `reported_by`; `mcp.access_denied` (denied): a call it refused, with `tool`, `reason` (such as `not_own_record`, `insufficient_scope`, `token_inactive`) and `reported_by` |
 | Admins | `admin.client_created`, `_updated`, `_secret_rotated`, `_deleted`, `admin.user_disabled`, `_enabled`, `_deleted`, `admin.totp_reset` (with `admin_id`) |
 
 - **Never in the log:** passwords, codes, tokens, client secrets or their hashes, TOTP secrets, cookies, request
@@ -596,11 +667,15 @@ refuses `UPDATE`, `DELETE` and `TRUNCATE`.
   the address that proxy reports (see "Behind a reverse proxy").
 
 **Reports from APIs:** `POST /audit/events` lets a trusted API (`agentpass.introspection-clients`, with its client
-secret over HTTP Basic) record a call it refused, such as the MediBot tool server refusing Kasun's agent Nimal's
-record. Body: `{"type": "mcp.access_denied", "user", "agent", "client", "tool", "reason", "scope"}`. Only
-`mcp.access_denied` may be reported. It is always stored as **denied**, whatever the caller sends, with the reporting
-API as `reported_by`. Every field has a fixed shape (a 400 names the bad field and never echoes it). Any other client
+secret over HTTP Basic) record a call it allowed or refused, such as the MediBot tool server refusing Kasun's agent
+Nimal's record. Body: `{"type": "mcp.access_denied", "user", "agent", "client", "tool", "reason", "scope"}`. Only
+`mcp.access_granted` (stored as **success**, no `reason`) and `mcp.access_denied` (stored as **denied**) may be
+reported; the result is AgentPass's choice, never the caller's, and the reporting API is stored as `reported_by`. The
+MediBot tool server books, orders, pays and opens a record only after AgentPass has confirmed the row. Every field has a fixed shape (a 400 names the bad field and never echoes it). Any other client
 gets 401 or 403. The answer is 204.
+
+**Request id:** every answer carries `X-Correlation-Id`, made by AgentPass (an id sent by the caller is ignored). The
+same id is in the audit row (`correlation_id`) and in each log line (`request=`), so one row leads to its log lines.
 
 **Audit page** (console, `/audit`): filter by event, user (search by email), agent, time window and result. Every
 filter is in the URL, so a view can be bookmarked or shared. Denied and blocked rows are red, failures amber, each
@@ -665,32 +740,11 @@ In Grafana: Explore → Tempo → Search, service `agentpass`. With the agent, e
 
 Live check: run `k6 run tests/k6/token.js` (with `BASE_URL`) and watch the panels move.
 
-## Build and test
-
-```bash
-cd server && ./mvnw verify          # builds the user pages, then checkstyle, tests, JaCoCo, SpotBugs
-cd server && ./mvnw verify -Dskip.installnodenpm -Dskip.npm   # same, without rebuilding the user pages
-cd server/src/main/frontend && npm run lint && npm test && npm run build
-cd console && npm run lint && npm test && npm run build
-cd tests/scripts && uvx ruff check . && uvx ruff format --check .
-cd medibot/mcp-server && uv run ruff check . && uv run pytest
-cd medibot/agent && uv run ruff check . && uv run pytest
-uv run ruff check scripts tests/e2e  # repo root; uv run pytest tests/e2e needs everything running (above)
-k6 run tests/k6/token.js            # once /token supports client_credentials (week 6)
-```
-
 ## Standards
 
 OAuth 2.1, OpenID Connect Core and Discovery, PKCE (RFC 7636), JWT access tokens (RFC 9068), JWKS (RFC 7517),
 Token Revocation (RFC 7009), Introspection (RFC 7662), Dynamic Client Registration (RFC 7591), Server Metadata
 (RFC 8414), Token Exchange (RFC 8693), Protected Resource Metadata (RFC 9728), OpenID CIBA, WebAuthn, TOTP (RFC 6238).
-
-## Documentation
-
-- [Architecture](docs/architecture.md)
-- [Threat model](docs/threat-model.md)
-- [Architecture Decision Records](docs/adr)
-- [System hardening review](docs/review/system-hardening/10-production-readiness-report.md)
 
 ## License
 

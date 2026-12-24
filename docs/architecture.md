@@ -1,44 +1,80 @@
 # Architecture
 
-AgentPass is a stateless Spring Boot identity server. Permanent data lives in PostgreSQL and short-lived
-data (authorization codes, sessions, CIBA requests, rate-limit counters) lives in Redis with automatic expiry,
-so several copies can run behind a load balancer. Browser sessions are stored by Spring Session in Redis. Each copy
-keeps a few short in-memory caches (apps 30 s, public keys 60 s); a change is announced to every copy through Redis
-pub/sub right after it is saved, so the others drop their copy at once.
+AgentPass is one Spring Boot program, run in as many copies as needed. It keeps nothing important in its own memory:
+lasting data is in PostgreSQL, and data that lives for seconds or minutes (sessions, login codes, approvals, limits) is in
+Redis, where it disappears by itself ([ADR 0004](adr/0004-redis-for-short-lived-data.md)).
 
+```mermaid
+flowchart LR
+  person([Person]) -->|login, consent, approvals| pages
+  admin([Admin]) --> console
+  subgraph same["one https address"]
+    pages["User pages<br/>React"] --> ap
+    console["Admin console<br/>React, /console"] -->|/admin/api| ap
+    ap["AgentPass<br/>Java 21, Spring Boot<br/>1 or more copies"]
+  end
+  apps["Your apps"] -->|OpenID Connect| ap
+  medibot["MediBot agent<br/>Python, LangGraph"] -->|token exchange, CIBA| ap
+  medibot -->|tool call + one small token| mcp["MCP tool server<br/>Python"]
+  mcp -->|/jwks.json, /introspect, /audit/events| ap
+  ap --> pg[(PostgreSQL)]
+  ap --> redis[(Redis)]
 ```
-User pages (React, served  --JSON API /api/*-----> AgentPass server (Java 21, Spring Boot)
-  by the server itself)                              + OAuth endpoints /authorize, /token ...
-Admin console (React) -------Admin API------------>   oauth, oidc, keys, authn, agents,
-MediBot agent (Python) --token exchange, CIBA----->   delegation, ciba, audit, admin
-        |                                                  |              |
-        +--tool call + token--> MediBot MCP server --JWKS--+     PostgreSQL, Redis
-```
 
-## Server packages (package by feature)
+MediBot and its tool server are the demo of an AI agent and an API that trust AgentPass. The AI never decides what is
+allowed: AgentPass decides which token it gets, and the tool server checks that token before every tool.
 
-| Package | Responsibility |
+## Server packages (one per feature)
+
+| Package | What it does |
 |---|---|
-| `config` | Typed properties, security headers, CSRF, password encoder |
-| `web` | Serves the React user pages (`index.html` for each page route), CSRF cookie, API error format |
-| `oauth` | `/authorize`, `/token`, PKCE, grant types, `/revoke`, `/introspect`, `/register` |
-| `oidc` | ID tokens, `/userinfo`, discovery documents |
-| `keys` | Signing keys, `/jwks.json`, key rotation |
-| `authn` | Password (Argon2id), passkeys, TOTP; JSON API `/api/auth/*`, `/api/account` |
-| `agents` | Agent registry |
-| `delegation` | Consents and Token Exchange (RFC 8693) |
-| `ciba` | `/bc-authorize`, polling, approval page |
-| `audit` | Append-only audit log |
-| `admin` | Admin REST API for the console |
+| `oauth` | `/authorize`, `/token` (one handler per grant type), PKCE, refresh token families, `/revoke`, `/introspect`, `/register`, apps |
+| `oidc` | ID tokens, `/userinfo`, the two discovery documents |
+| `keys` | Signing keys (encrypted at rest), `/jwks.json`, the daily rotation |
+| `authn` | Sign-up, passwords (Argon2id), passkeys, 2-step login (TOTP), sessions, login limits, account pages' API |
+| `agents` | AI agents: owner, allowed and risky scopes, end date, suspend |
+| `consents` | What a user allowed an agent, for how long, and taking it back |
+| `delegation` | Token exchange (RFC 8693): which scopes an agent really gets |
+| `ciba` | Human approval: `/bc-authorize`, the approval pages' API, polling, single-use payment tokens |
+| `audit` | The append-only audit log and its search |
+| `admin` | The API behind the console (`/admin/api`), only for admins with a passkey or 2-step login |
+| `config` | Settings, security headers, CSRF, session and Redis set-up |
+| `web` | What every feature shares: error format, request ids, limits, one-time markers, answers during an outage |
 
-## User pages
+Each feature has thin controllers, services with the rules, and repositories. `web` knows no other package, and `audit` knows
+only `web`. `oauth`, `agents`, `consents` and `ciba` do know each other: they are one subject, split by feature and not by
+layer.
 
-Login, sign-up, account (and later consent, approval, passkeys, TOTP) are a React + TypeScript app in
-`server/src/main/frontend`, built by Maven into `classpath:/static` and served by AgentPass on the same origin as
-its API ([ADR 0003](adr/0003-react-user-pages.md)). The session lives in an `HttpOnly` cookie; CSRF uses the
-`XSRF-TOKEN` cookie + `X-XSRF-TOKEN` header; the CSP `default-src 'self'` allows no inline code.
+## The three flows
 
-## Data
+**A person logs in to an app** (OAuth 2.1 code flow). App → `/authorize` → login page → consent page → back to the app with a
+code that works once, for 60 seconds, and only for the app that started the login (PKCE) → `/token` → access token (15 minutes), ID token and a
+refresh token that changes at every use.
 
-Schema: `server/src/main/resources/db/migration/V1__init.sql`. `audit_events` is enforced append-only by a
-database trigger and has no foreign keys, so history survives deletions.
+**An agent acts for a person** (RFC 8693). MediBot sends the user's token and its own to `/token` and gets a new token for one
+tool, for at most 5 minutes. Its scopes are only those that the request, the agent, the user's consent and the API all allow.
+The token names both: `sub` is the user, `act.sub` is the agent.
+
+**An agent asks before something risky** (CIBA). MediBot sends the exact order, amount and payee to `/bc-authorize`. The user
+reads them on their phone and confirms with a passkey. MediBot then gets a token for exactly that payment, which the tool
+server uses up at `/introspect` before it pays.
+
+## How it is kept safe
+
+- **Single use** (codes, approvals, payment tokens, 2-step codes) is one atomic step in Redis or PostgreSQL, so two copies
+  can never both accept the same thing.
+- **Accountability.** A security change and its audit row are saved together or not at all. The tool server refuses to book,
+  order, pay or read a record when it cannot be recorded.
+- **When PostgreSQL or Redis is down** the answer is `503`, never "allowed".
+- **Caches.** Each copy remembers apps (30 seconds) and public keys (60 seconds); a change is announced to every copy through
+  Redis pub/sub as soon as it is saved. That a consent is still open is remembered in Redis itself and dropped when it is
+  revoked.
+
+More: [threat model](threat-model.md), [database schema](database-schema.md), [API reference](api-reference.md).
+
+## Pages
+
+The user pages (`server/src/main/frontend`) are built into the server's jar and served by it
+([ADR 0003](adr/0003-react-user-pages.md)). The console (`console/`) is its own small nginx image behind `/console` on the same
+address, because the login cookie only works there. The session is an `HttpOnly` cookie, every change carries a CSRF header, and
+the content security policy allows no inline code.

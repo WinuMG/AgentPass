@@ -9,6 +9,13 @@ doctor, the times, the medicine and the payee below are the demo data in
 token per tool, an audit log of every step, a human approving each risky action on their phone (CIBA), and an AI
 that is tricked but still cannot read someone else's data.
 
+## Without a phone: everything in containers
+
+To rehearse, or to show it on one computer with the passkey of that computer, use the three steps at the top of
+[`deploy/docker-compose.demo.yml`](../../deploy/docker-compose.demo.yml). MediBot is then on http://localhost:3001 and the
+console on http://localhost:5173/console. If Gemini answers "overloaded", set `MEDIBOT_MODEL=gemini-3.5-flash-lite` in
+`medibot/agent/.env`. For a phone, follow the steps below instead.
+
 ## Before the audience arrives (about 10 minutes)
 
 The audit log can never be deleted (a database trigger refuses it), so every demo starts from a fresh database.
@@ -48,9 +55,10 @@ The audit log can never be deleted (a database trigger refuses it), so every dem
 5. **MediBot**: put `GEMINI_API_KEY` in `medibot/agent/.env`, then `cd medibot/agent; uv run python medibot.py`
    (http://localhost:3001).
 
-6. **The console**: `cd console; $env:AGENTPASS_URL = "https://<tunnel-host>"; npm run dev`. Log in as
-   `admin@example.com`; the 2-step code comes from the secret in `scripts/.demo-seed.json` (add it to an
-   authenticator app once).
+6. **The console**: `cd console; npm run dev`, then http://localhost:5173. Leave `AGENTPASS_URL` at its default
+   (`http://localhost:8080`), **not** the tunnel: the login cookie belongs to one host name, and the console is on
+   `localhost`. Log in as `admin@example.com`; the 2-step code comes from the secret in `scripts/.demo-seed.json` (add
+   it to an authenticator app once).
 
 7. **Kasun's phone**: open `https://<tunnel-host>/login` and log in as `kasun@example.com`, then go to Account >
    Passkeys > Add a passkey. Leave the phone on `https://<tunnel-host>/approve`.
