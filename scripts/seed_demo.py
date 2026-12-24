@@ -18,6 +18,7 @@ What it does, through AgentPass's own APIs (so every step is checked and audited
    - scripts/.demo-seed.json   accounts, passwords, the admin's 2-step secret, MediBot's client: for tests/e2e
    - medibot/agent/.env        MediBot's client id and secret (other lines, such as the API key, are kept)
    - scripts/demo-env.ps1      the tool server's settings, PATIENT_LINKS with Kasun's and Nimal's account ids
+   - deploy/.env.demo          the same, for the tool server in a container (deploy/docker-compose.demo.yml)
 
 Doctors and medicines need no seeding: they are fixed in medibot/mcp-server/data.py and start fresh each time the
 tool server starts.
@@ -59,6 +60,7 @@ RISKY_SCOPES = ["payments:write"]
 AGENT_DAYS = 30
 AGENT_ENV = ROOT / "medibot" / "agent" / ".env"
 MCP_ENV = ROOT / "scripts" / "demo-env.ps1"
+MCP_COMPOSE_ENV = ROOT / "deploy" / ".env.demo"
 
 
 def parse_args() -> argparse.Namespace:
@@ -255,7 +257,13 @@ def write_mcp_env(state: SeedState, mcp_secret: str) -> None:
         f'$env:PATIENT_LINKS = "{links}"\n',
         encoding="utf-8",
     )
-    print(f"    {relative(MCP_ENV)}: PATIENT_LINKS={links}")
+    MCP_COMPOSE_ENV.write_text(
+        "# Written by scripts/seed_demo.py for deploy/docker-compose.demo.yml.\n"
+        f"CLIENT_SECRET={mcp_secret}\n"
+        f"PATIENT_LINKS={links}\n",
+        encoding="utf-8",
+    )
+    print(f"    {relative(MCP_ENV)} and {relative(MCP_COMPOSE_ENV)}: PATIENT_LINKS={links}")
 
 
 def print_next_steps(state: SeedState) -> None:

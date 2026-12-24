@@ -4,6 +4,7 @@
 #
 #   uv run python scripts/seed_demo.py     # users, an admin and the MediBot agent for the demo
 #   uv run pytest tests/e2e                # the whole MediBot story, with everything running
+#   uv run --group browser pytest tests/browser   # people's journeys in a real Chrome, with everything running
 [project]
 name = "agentpass-demo-tools"
 version = "0.1.0"
@@ -17,6 +18,10 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.3",
+]
+# Drives the Chrome already installed on this computer; no browser is downloaded.
+browser = [
+    "playwright>=1.55.0",
 ]
 
 [tool.uv]

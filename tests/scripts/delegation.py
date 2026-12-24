@@ -45,7 +45,7 @@ import jwt
 
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"
-MAX_LIFETIME_SECONDS = 15 * 60
+MAX_LIFETIME_SECONDS = 5 * 60
 CIBA_GRANT = "urn:openid:params:grant-type:ciba"
 MAX_CIBA_LIFETIME_SECONDS = 5 * 60
 SLOW_DOWN_SECONDS = 5
@@ -192,7 +192,7 @@ def run(http: httpx.Client, args: argparse.Namespace, secret: str) -> int:
         ("sub is still you, not the agent", claims.get("sub") == subject_claims.get("sub")),
         (f"aud is the resource ({args.resource})", audience(claims) == [args.resource]),
         (f"scopes are only what was asked ({' '.join(sorted(granted)) or 'none'})", bool(granted) and granted <= asked),
-        (f"lifetime is at most 15 minutes ({lifetime}s)", 0 < lifetime <= MAX_LIFETIME_SECONDS),
+        (f"lifetime is at most 5 minutes ({lifetime}s)", 0 < lifetime <= MAX_LIFETIME_SECONDS),
         ("still valid now", int(claims.get("exp", 0)) > time.time()),
         ("it names the consent (cid)", bool(claims.get("cid"))),
         ("no refresh token came with it", "refresh_token" not in exchanged),
