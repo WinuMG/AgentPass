@@ -31,7 +31,10 @@ export function verifyLoginCode(code: string): Promise<{ next: string }> {
   return apiPost('/api/auth/mfa/totp', { code })
 }
 
-/** Six digits; spaces the user typed are removed. */
-export function cleanCode(value: string): string {
-  return value.replace(/\s/g, '')
+export const CODE_MISSING = 'Enter the 6-digit code from your authenticator app.'
+
+/** The six digits the user typed, with or without spaces; null for anything else. */
+export function readCode(value: string): string | null {
+  const digits = value.replace(/\s/g, '')
+  return /^\d{6}$/.test(digits) ? digits : null
 }

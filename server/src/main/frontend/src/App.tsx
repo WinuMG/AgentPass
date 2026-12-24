@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router'
+import { Route, Routes } from 'react-router'
 import AccountPage from './pages/AccountPage.tsx'
 import ApproveDetailPage from './pages/ApproveDetailPage.tsx'
 import ApproveInboxPage from './pages/ApproveInboxPage.tsx'
@@ -6,6 +6,7 @@ import ConnectedAgentsPage from './pages/ConnectedAgentsPage.tsx'
 import ConsentPage from './pages/ConsentPage.tsx'
 import LoginPage from './pages/LoginPage.tsx'
 import MfaPage from './pages/MfaPage.tsx'
+import NotFoundPage from './pages/NotFoundPage.tsx'
 import OAuthErrorPage from './pages/OAuthErrorPage.tsx'
 import SignupPage from './pages/SignupPage.tsx'
 import TotpSetupPage from './pages/TotpSetupPage.tsx'
@@ -24,7 +25,7 @@ export default function App() {
       <Route path={ROUTES.oauthError} element={<OAuthErrorPage />} />
       <Route path={ROUTES.approve} element={<ApproveInboxPage />} />
       <Route path={ROUTES.approveDetail} element={<ApproveDetailPage />} />
-      <Route path="*" element={<Navigate to={ROUTES.login} replace />} />
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
   )
 }

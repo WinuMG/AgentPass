@@ -69,6 +69,21 @@ describe('SignupPage', () => {
     expect(screen.getByLabelText('Email')).toHaveAttribute('aria-invalid', 'true')
   })
 
+  it('says why when too many accounts were made from this address', async () => {
+    giveCsrfCookie()
+    const detail = 'Too many sign-ups from this address. Please try again in an hour.'
+    mockFetch(jsonResponse(429, { status: 429, code: 'too_many_attempts', detail }))
+    const { user } = renderApp('/signup')
+
+    await user.type(screen.getByLabelText('Email'), 'kasun@example.com')
+    await user.type(screen.getByLabelText('Password'), PASSWORD)
+    await user.type(screen.getByLabelText('Confirm password'), PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Create account' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail)
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeEnabled()
+  })
+
   it('shows the field errors the server sends', async () => {
     giveCsrfCookie()
     mockFetch(

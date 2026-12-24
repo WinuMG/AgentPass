@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ApiError, messageOf } from '../api/client.ts'
-import { TOTP_QR_URL, cleanCode, confirmTotp, startTotpSetup, type TotpSetup } from '../api/totp.ts'
+import { CODE_MISSING, TOTP_QR_URL, confirmTotp, readCode, startTotpSetup, type TotpSetup } from '../api/totp.ts'
 import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
-import { TextField } from '../components/TextField.tsx'
-import { ShieldCheckIcon, Spinner } from '../components/icons.tsx'
-import { ROUTES } from '../routes.ts'
+import { CodeField } from '../components/CodeField.tsx'
+import { Spinner } from '../components/icons.tsx'
+import { ROUTES, loginThen } from '../routes.ts'
 
 type State =
   | { kind: 'loading' }
@@ -31,7 +31,7 @@ export default function TotpSetupPage() {
           return
         }
         if (err instanceof ApiError && err.status === 401) {
-          navigate(ROUTES.login, { replace: true })
+          navigate(loginThen(ROUTES.totpSetup), { replace: true })
         } else if (err instanceof ApiError && err.code === 'reauth_required') {
           setState({ kind: 'reauth' })
         } else {
@@ -46,9 +46,9 @@ export default function TotpSetupPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const digits = cleanCode(code)
-    if (!/^\d{6}$/.test(digits)) {
-      setError('Enter the 6-digit code from your authenticator app.')
+    const digits = readCode(code)
+    if (digits === null) {
+      setError(CODE_MISSING)
       return
     }
     setError(undefined)
@@ -77,7 +77,7 @@ export default function TotpSetupPage() {
       {state.kind === 'reauth' && (
         <Alert tone="error">
           For your security, please log in again to turn on 2-step verification.{' '}
-          <Link to={`${ROUTES.login}?reauth`}>Log in again</Link>
+          <Link to={`${loginThen(ROUTES.totpSetup)}&reauth`}>Log in again</Link>
         </Alert>
       )}
       {state.kind === 'failed' && <Alert tone="error">{state.message}</Alert>}
@@ -93,19 +93,7 @@ export default function TotpSetupPage() {
           </p>
           {error !== undefined && <Alert tone="error">{error}</Alert>}
           <form method="post" onSubmit={handleSubmit} noValidate>
-            <TextField
-              id="code"
-              label="Code from the app"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9 ]{6,7}"
-              maxLength={7}
-              placeholder="123 456"
-              required
-              value={code}
-              onChange={setCode}
-              icon={<ShieldCheckIcon />}
-            />
+            <CodeField id="code" label="Code from the app" value={code} onChange={setCode} />
             <button type="submit" disabled={submitting}>
               {submitting && <Spinner />}
               {submitting ? 'Checking…' : 'Turn on'}

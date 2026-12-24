@@ -24,7 +24,7 @@ describe('returning after login', () => {
         if (path === '/api/auth/login') {
           return jsonResponse(200, { next })
         }
-        if (path.startsWith('/api/approvals')) {
+        if (path.startsWith('/api/approvals') || path === '/api/account/passkeys') {
           return jsonResponse(200, [])
         }
         return jsonResponse(200, { email: 'kasun@example.com', authTime: '2026-12-09T10:00:00Z' })

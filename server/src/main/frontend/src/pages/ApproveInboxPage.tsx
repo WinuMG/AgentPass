@@ -5,7 +5,7 @@ import { ApiError, messageOf } from '../api/client.ts'
 import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
 import { formatLeft, secondsLeftNow, useTick } from '../lib/countdown.ts'
-import { ROUTES, approvalPath } from '../routes.ts'
+import { ROUTES, approvalPath, loginThen } from '../routes.ts'
 
 /** How often the list is asked for again while the page is open and visible. */
 export const REFRESH_MS = 5000
@@ -51,7 +51,7 @@ export default function ApproveInboxPage() {
           return
         }
         if (err instanceof ApiError && err.status === 401) {
-          navigate(`${ROUTES.login}?next=${encodeURIComponent(ROUTES.approve)}`, { replace: true })
+          navigate(loginThen(ROUTES.approve), { replace: true })
           return
         }
         // A failed refresh keeps the list on screen; only a failed first load replaces it.

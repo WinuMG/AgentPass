@@ -18,6 +18,9 @@ export const ROUTES = {
 /** The link to one approval request. */
 export const approvalPath = (id: string) => `${ROUTES.approve}/${encodeURIComponent(id)}`
 
+/** The login page, which brings the person back to this page of the app afterwards (useGoNext). */
+export const loginThen = (page: string) => `${ROUTES.login}?next=${encodeURIComponent(page)}`
+
 const appRoutes = Object.values(ROUTES)
 
 /**

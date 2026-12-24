@@ -4,7 +4,7 @@ import { listConnectedAgents, revokeConnectedAgent, type ConnectedAgent } from '
 import { ApiError, messageOf } from '../api/client.ts'
 import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
-import { ROUTES } from '../routes.ts'
+import { ROUTES, loginThen } from '../routes.ts'
 
 type State = { kind: 'loading' } | { kind: 'ready'; agents: ConnectedAgent[] } | { kind: 'failed'; message: string }
 type Notice = { tone: 'success' | 'error'; text: string }
@@ -37,7 +37,7 @@ export default function ConnectedAgentsPage() {
           return
         }
         if (err instanceof ApiError && err.status === 401) {
-          navigate(ROUTES.login, { replace: true })
+          navigate(loginThen(ROUTES.connectedAgents), { replace: true })
         } else {
           setState({ kind: 'failed', message: messageOf(err) })
         }

@@ -7,7 +7,7 @@ import { AuthLayout } from '../components/AuthLayout.tsx'
 import { CheckCircleIcon, FingerprintIcon, Spinner } from '../components/icons.tsx'
 import { formatLeft, secondsLeftNow, useTick } from '../lib/countdown.ts'
 import { PasskeyError, confirmWithPasskey, isPasskeySupported } from '../lib/passkey.ts'
-import { ROUTES, approvalPath } from '../routes.ts'
+import { ROUTES, approvalPath, loginThen } from '../routes.ts'
 
 type State =
   | { kind: 'loading' }
@@ -45,7 +45,7 @@ export default function ApproveDetailPage() {
           return
         }
         if (err instanceof ApiError && err.status === 401) {
-          navigate(`${ROUTES.login}?next=${encodeURIComponent(approvalPath(id))}`, { replace: true })
+          navigate(loginThen(approvalPath(id)), { replace: true })
         } else if (err instanceof ApiError && err.status === 404) {
           setState({ kind: 'gone' })
         } else {
@@ -91,7 +91,7 @@ export default function ApproveDetailPage() {
       return
     }
     if (err.status === 401) {
-      navigate(`${ROUTES.login}?next=${encodeURIComponent(approvalPath(id))}`, { replace: true })
+      navigate(loginThen(approvalPath(id)), { replace: true })
     } else if (err.code === 'no_passkey') {
       setNoPasskey(true)
     } else if (err.status === 404 || err.code === 'no_longer_valid') {

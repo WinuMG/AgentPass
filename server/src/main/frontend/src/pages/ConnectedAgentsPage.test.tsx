@@ -107,10 +107,12 @@ describe('ConnectedAgentsPage', () => {
     expect(screen.getByRole('heading', { name: 'MediBot' })).toBeInTheDocument()
   })
 
-  it('sends people who are not logged in to the login page', async () => {
+  it('sends people who are not logged in to the login page, and back here afterwards', async () => {
     mockFetch(jsonResponse(401, { status: 401, code: 'not_logged_in', detail: 'Please log in' }))
     renderApp('/account/agents')
 
-    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/login'))
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/login?next=%2Faccount%2Fagents'),
+    )
   })
 })

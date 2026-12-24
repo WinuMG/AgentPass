@@ -3,9 +3,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { getAccount, logout, type Account } from '../api/auth.ts'
 import { ApiError, messageOf } from '../api/client.ts'
 import { deletePasskey, listPasskeys, type PasskeyInfo } from '../api/passkeys.ts'
-import { cleanCode, disableTotp } from '../api/totp.ts'
+import { CODE_MISSING, disableTotp, readCode } from '../api/totp.ts'
 import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
+import { CodeField } from '../components/CodeField.tsx'
 import { TextField } from '../components/TextField.tsx'
 import { PasskeyError, createPasskey, isPasskeySupported } from '../lib/passkey.ts'
 import { ROUTES } from '../routes.ts'
@@ -176,7 +177,8 @@ export default function AccountPage() {
                         ` · last used ${dateTime.format(new Date(passkey.lastUsedAt))}`}
                     </span>
                   </span>
-                  <button type="button" className="link" onClick={() => handleDelete(passkey)}>
+                  <button type="button" className="link" aria-label={`Remove ${passkey.name}`}
+                    onClick={() => handleDelete(passkey)}>
                     Remove
                   </button>
                 </li>
@@ -263,9 +265,9 @@ function TwoStepSection({ enabled, justTurnedOn, onChange }: TwoStepSectionProps
 
   async function handleTurnOff(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const digits = cleanCode(code)
-    if (!/^\d{6}$/.test(digits)) {
-      setNotice({ tone: 'error', text: 'Enter the 6-digit code from your authenticator app.' })
+    const digits = readCode(code)
+    if (digits === null) {
+      setNotice({ tone: 'error', text: CODE_MISSING })
       return
     }
     setBusy(true)
@@ -293,16 +295,7 @@ function TwoStepSection({ enabled, justTurnedOn, onChange }: TwoStepSectionProps
           </p>
           {turningOff ? (
             <form method="post" onSubmit={handleTurnOff} noValidate>
-              <TextField
-                id="disable-code"
-                label="Current code from your app"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={7}
-                required
-                value={code}
-                onChange={setCode}
-              />
+              <CodeField id="disable-code" label="Current code from your app" value={code} onChange={setCode} />
               <button type="submit" className="secondary" disabled={busy}>
                 {busy ? 'Turning off…' : 'Turn off 2-step verification'}
               </button>

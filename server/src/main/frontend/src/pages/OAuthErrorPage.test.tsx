@@ -15,6 +15,12 @@ describe('OAuthErrorPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('not registered with AgentPass')
   })
 
+  it('says when AgentPass itself has a problem', () => {
+    renderApp('/oauth/error?reason=UNAVAILABLE')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('not available for a moment')
+  })
+
   it('never shows text from the URL', () => {
     renderApp('/oauth/error?reason=Call%20+1-555-SCAM%20for%20help')
 

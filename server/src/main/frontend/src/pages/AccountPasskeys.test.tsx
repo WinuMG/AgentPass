@@ -16,7 +16,7 @@ describe('AccountPage passkeys', () => {
 
     const item = (await screen.findByText('Laptop')).closest('li')!
     expect(within(item).getByText(/synced/)).toBeInTheDocument()
-    expect(within(item).getByRole('button', { name: 'Remove' })).toBeInTheDocument()
+    expect(within(item).getByRole('button', { name: 'Remove Laptop' })).toBeInTheDocument()
   })
 
   it('adds a passkey and refreshes the list', async () => {
@@ -87,7 +87,7 @@ describe('AccountPage passkeys', () => {
     const { user } = renderApp('/account')
     const laptop = (await screen.findByText('Laptop')).closest('li')!
 
-    await user.click(within(laptop).getByRole('button', { name: 'Remove' }))
+    await user.click(within(laptop).getByRole('button', { name: 'Remove Laptop' }))
 
     expect(await screen.findByRole('status')).toHaveTextContent('Passkey "Laptop" removed')
     expect(screen.queryByText('Laptop')).not.toBeInTheDocument()
@@ -106,7 +106,7 @@ describe('AccountPage passkeys', () => {
     )
     const { user } = renderApp('/account')
 
-    await user.click(await screen.findByRole('button', { name: 'Remove' }))
+    await user.click(await screen.findByRole('button', { name: 'Remove Laptop' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('This is your only way to log in')
   })

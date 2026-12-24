@@ -47,7 +47,20 @@ describe('TotpSetupPage', () => {
     renderApp('/account/totp')
 
     const alert = await screen.findByRole('alert')
-    expect(within(alert).getByRole('link', { name: 'Log in again' })).toHaveAttribute('href', '/login?reauth')
+    expect(within(alert).getByRole('link', { name: 'Log in again' })).toHaveAttribute(
+      'href',
+      '/login?next=%2Faccount%2Ftotp&reauth',
+    )
+  })
+
+  it('sends people whose login ended to the login page, and back here afterwards', async () => {
+    giveCsrfCookie()
+    mockFetch(jsonResponse(401, { status: 401, code: 'not_logged_in', detail: 'Please log in' }))
+    renderApp('/account/totp')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/login?next=%2Faccount%2Ftotp'),
+    )
   })
 
   it('shows a wrong code', async () => {
