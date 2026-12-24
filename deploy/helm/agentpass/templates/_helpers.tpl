@@ -26,12 +26,40 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $issuer -}}
 {{- end -}}
 
+{{- define "agentpass.issuerHost" -}}
+{{- (urlParse (include "agentpass.issuer" .)).hostname -}}
+{{- end -}}
+
+{{/* The console's address: <issuer>/console unless set. Another host is refused: the login cookie would never reach the
+     console, and no admin could use it. */}}
+{{- define "agentpass.consoleUrl" -}}
+{{- $url := default (printf "%s/console" (include "agentpass.issuer" .)) .Values.config.consoleUrl -}}
+{{- if ne (urlParse $url).hostname (include "agentpass.issuerHost" .) -}}
+{{- fail (printf "config.consoleUrl must be on the issuer's host (got %q): the login cookie is sent to no other" $url) -}}
+{{- end -}}
+{{- $url -}}
+{{- end -}}
+
+{{- define "agentpass.secretName" -}}
+{{- default (include "agentpass.fullname" .) .Values.secrets.existingSecret -}}
+{{- end -}}
+
+{{/* The console's own name and labels: AgentPass's Service must never pick its pods. */}}
+{{- define "agentpass.consoleName" -}}
+{{- printf "%s-console" (include "agentpass.fullname" . | trunc 55 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "agentpass.consoleSelectorLabels" -}}
+app.kubernetes.io/name: {{ .Chart.Name }}-console
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
 {{/* Passkey relying party id: config.webauthn.rpId, else the issuer's host name (no port). */}}
 {{- define "agentpass.webauthnRpId" -}}
 {{- if .Values.config.webauthn.rpId -}}
 {{- .Values.config.webauthn.rpId -}}
 {{- else -}}
-{{- (urlParse (include "agentpass.issuer" .)).hostname -}}
+{{- include "agentpass.issuerHost" . -}}
 {{- end -}}
 {{- end -}}
 

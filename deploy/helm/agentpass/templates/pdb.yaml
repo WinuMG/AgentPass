@@ -1,0 +1,14 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+# Planned work on the cluster (draining a machine) always leaves one copy running.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "agentpass.fullname" . }}
+  labels:
+    {{- include "agentpass.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "agentpass.selectorLabels" . | nindent 6 }}
+{{- end }}

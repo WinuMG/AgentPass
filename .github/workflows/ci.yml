@@ -8,6 +8,8 @@ on:
 permissions:
   contents: read
 
+# Every action is pinned to a commit: a tag can be moved to other code, a commit cannot.
+
 jobs:
   server:
     name: Server (Java 21)
@@ -16,8 +18,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
@@ -29,7 +31,7 @@ jobs:
       - name: Coverage summary
         if: always() && hashFiles('server/target/site/jacoco/jacoco.csv') != ''
         run: python3 ../.github/scripts/coverage_summary.py target/site/jacoco/jacoco.csv >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: jacoco-report
@@ -42,8 +44,8 @@ jobs:
       run:
         working-directory: server/src/main/frontend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -52,6 +54,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npm audit --audit-level=high
 
   console:
     name: Console (React)
@@ -60,8 +63,8 @@ jobs:
       run:
         working-directory: console
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -70,6 +73,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npm audit --audit-level=high
 
   demo-client:
     name: Demo client (Python)
@@ -78,8 +82,8 @@ jobs:
       run:
         working-directory: tests/demo-client
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no major tag: pinned)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -95,23 +99,81 @@ jobs:
       run:
         working-directory: medibot/${{ matrix.project }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no major tag: pinned)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q
 
   demo-tools:
-    # scripts/ and tests/e2e: linted here; the e2e test itself needs every service running (README).
-    name: Demo set-up and e2e test (Python, lint)
+    # Linted here; the end-to-end, browser and conformance runs themselves need every service running (README).
+    name: Demo set-up and end-to-end tests (Python, lint)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no major tag: pinned)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked
-      - run: uv run ruff check scripts tests/e2e tests/security
-      - run: uv run ruff format --check scripts tests/e2e tests/security
+      - run: uv run ruff check scripts tests/e2e tests/security tests/browser tests/conformance
+      - run: uv run ruff format --check scripts tests/e2e tests/security tests/browser tests/conformance
       # The threat model may only name tests that exist (Day 55).
       - run: uv run python tests/security/check_threat_model.py
       - run: uv run pytest --collect-only -q tests/e2e
+
+  deploy-files:
+    name: Deployment files (Compose, Helm, alerts)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Compose files
+        run: |
+          docker compose -f deploy/docker-compose.yml --profile app --profile monitoring config -q
+          docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.demo.yml --profile app --profile demo config -q
+      - name: Helm chart
+        run: |
+          values=(--set secrets.dbPassword=ci --set secrets.masterKey=ci --set ingress.enabled=true --set ingress.tlsSecret=ci)
+          helm lint --strict deploy/helm/agentpass "${values[@]}"
+          helm template ci deploy/helm/agentpass "${values[@]}" > /dev/null
+          if helm template ci deploy/helm/agentpass; then
+            echo "The chart must refuse to install without a database password"; exit 1
+          fi
+          if helm template ci deploy/helm/agentpass "${values[@]}" --set config.consoleUrl=https://console.example.com; then
+            echo "The chart must refuse a console the login cookie would never reach"; exit 1
+          fi
+      - name: Alert rules
+        run: >
+          docker run --rm -v "$PWD/deploy/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.16.0
+          check rules /p/alerts.yml
+
+  secrets:
+    name: No secrets in the repository or its history
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --no-banner
+
+  images:
+    # Builds every image, refuses known High or Critical holes that have a fix, and keeps a list of what is inside (SBOM).
+    name: Image (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: server, context: server }
+          - { name: console, context: console }
+          - { name: mcp-server, context: medibot/mcp-server }
+          - { name: agent, context: medibot/agent }
+    env:
+      TRIVY: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /tmp/trivy:/root/.cache/trivy aquasec/trivy:0.76.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t agentpass-${{ matrix.name }}:ci ${{ matrix.context }}
+      - run: $TRIVY image --quiet --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 agentpass-${{ matrix.name }}:ci
+      - run: $TRIVY image --quiet --format cyclonedx agentpass-${{ matrix.name }}:ci > sbom-${{ matrix.name }}.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.name }}
+          path: sbom-${{ matrix.name }}.json

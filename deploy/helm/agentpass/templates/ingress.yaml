@@ -1,0 +1,39 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "agentpass.fullname" . }}
+  labels:
+    {{- include "agentpass.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ include "agentpass.issuerHost" . | quote }}]
+      secretName: {{ required "ingress.tlsSecret is required: AgentPass is only ever served over https" .Values.ingress.tlsSecret }}
+  rules:
+    - host: {{ include "agentpass.issuerHost" . | quote }}
+      http:
+        paths:
+          {{- if .Values.console.enabled }}
+          - path: /console
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "agentpass.consoleName" . }}
+                port:
+                  name: http
+          {{- end }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "agentpass.fullname" . }}
+                port:
+                  name: http
+{{- end }}

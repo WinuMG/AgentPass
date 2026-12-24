@@ -1,15 +1,19 @@
 # Multi-stage build: stage 1 builds the JAR with Maven, stage 2 holds only the JRE and the JAR.
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
-# Resolve dependencies first so they are cached between source changes
+# Resolve dependencies first so they are cached between source changes. The cache mount keeps what was already
+# downloaded when the connection drops, so a second try carries on instead of starting again.
 COPY mvnw pom.xml ./
 COPY .mvn .mvn
-RUN chmod +x mvnw && ./mvnw -q -B dependency:go-offline
+RUN --mount=type=cache,target=/root/.m2 chmod +x mvnw && ./mvnw -q -B dependency:go-offline
 COPY config config
 COPY src src
-RUN ./mvnw -q -B -DskipTests -Dcheckstyle.skip -Dspotbugs.skip -Djacoco.skip package
+RUN --mount=type=cache,target=/root/.m2 \
+    ./mvnw -q -B -DskipTests -Dcheckstyle.skip -Dspotbugs.skip -Djacoco.skip package
 
 FROM eclipse-temurin:21-jre
+# Base images are rebuilt only now and then. This adds the security updates that exist on the day of the build.
+RUN apt-get update -qq && apt-get upgrade -y -qq && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /src/target/*.jar app.jar
 # Numeric UID so Kubernetes runAsNonRoot can verify it

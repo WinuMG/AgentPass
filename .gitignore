@@ -29,6 +29,9 @@ __pycache__/
 scripts/.demo-seed.json
 scripts/demo-env.ps1
 
+# Pictures of every page, made by tests/browser
+tests/browser/screenshots/
+
 # Load test output
 tests/k6/*.json
 tests/k6/results/

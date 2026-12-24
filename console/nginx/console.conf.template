@@ -1,0 +1,41 @@
+# The admin console under /console/, plus the two AgentPass paths it calls, on one address: the browser then sends the
+# login cookie and there is no CORS. Behind an ingress that already sends /admin/api and /api to AgentPass (Helm), only
+# the /console/ part is used. AGENTPASS_* is filled in when the container starts.
+server {
+    listen 8080;
+    server_tokens off;
+    absolute_redirect off;
+    root /usr/share/nginx/html;
+    include /etc/nginx/security-headers.conf;
+
+    location = / { return 302 /console/; }
+    location = /console { return 301 /console/; }
+
+    # A page address such as /console/audit is index.html too; React shows the right page.
+    location /console/ {
+        try_files $uri /console/index.html;
+        add_header Cache-Control "no-cache" always;
+        include /etc/nginx/security-headers.conf;
+    }
+
+    # File names here change with their content, so browsers may keep them.
+    location /console/assets/ {
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        include /etc/nginx/security-headers.conf;
+    }
+
+    # The login page is AgentPass's own. A fixed address from the settings, never from the request.
+    location = /login { return 302 ${AGENTPASS_PUBLIC_URL}/login$is_args$args; }
+
+    location /admin/api/ { proxy_pass ${AGENTPASS_UPSTREAM}; }
+    location /api/ { proxy_pass ${AGENTPASS_UPSTREAM}; }
+
+    location = /healthz { access_log off; return 204; }
+
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 30s;
+}

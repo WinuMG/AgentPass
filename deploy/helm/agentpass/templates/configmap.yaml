@@ -6,10 +6,15 @@ metadata:
     {{- include "agentpass.labels" . | nindent 4 }}
 data:
   AGENTPASS_ISSUER: {{ include "agentpass.issuer" . | quote }}
-  AGENTPASS_CONSOLE_URL: {{ .Values.config.consoleUrl | quote }}
+  AGENTPASS_CONSOLE_URL: {{ include "agentpass.consoleUrl" . | quote }}
   DB_URL: {{ .Values.config.dbUrl | quote }}
   REDIS_HOST: {{ .Values.config.redisHost | quote }}
   REDIS_PORT: {{ .Values.config.redisPort | quote }}
+  REDIS_SSL: {{ .Values.config.redisSsl | quote }}
+  AGENTPASS_MCP_CLIENT_ID: {{ .Values.config.mcpClientId | quote }}
+  AGENTPASS_INTROSPECTION_CLIENTS: {{ .Values.config.introspectionClients | quote }}
+  AGENTPASS_SIGNUPS_PER_IP_PER_HOUR: {{ .Values.config.signupsPerIpPerHour | quote }}
+  JAVA_TOOL_OPTIONS: {{ .Values.javaOptions | quote }}
   COOKIE_SECURE: {{ .Values.config.cookieSecure | quote }}
   AGENTPASS_TRUSTED_PROXIES: {{ .Values.config.trustedProxies | quote }}
   MANAGEMENT_PORT: {{ .Values.management.port | quote }}

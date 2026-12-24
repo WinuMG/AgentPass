@@ -1,0 +1,5 @@
+# Everything but the code and its lock file. Never .env: it holds secrets and would end up in the image.
+*
+!*.py
+!pyproject.toml
+!uv.lock

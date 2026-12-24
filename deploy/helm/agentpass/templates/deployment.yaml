@@ -21,6 +21,14 @@ spec:
         prometheus.io/port: {{ .Values.management.port | quote }}
         prometheus.io/path: /actuator/prometheus
     spec:
+      # Copies on different machines when there are several, so losing one machine never stops every login.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "agentpass.selectorLabels" . | nindent 14 }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       # The server never calls the Kubernetes API.
       automountServiceAccountToken: false
@@ -49,7 +57,7 @@ spec:
             - configMapRef:
                 name: {{ include "agentpass.fullname" . }}
             - secretRef:
-                name: {{ include "agentpass.fullname" . }}
+                name: {{ include "agentpass.secretName" . }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp

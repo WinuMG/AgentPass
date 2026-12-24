@@ -17,15 +17,24 @@ config:
   # The public https address of AgentPass (TLS ends at the ingress). It becomes the iss of every token, so it must be
   # exactly what apps and browsers use. AgentPass refuses plain http except on localhost, and so does this chart.
   issuer: https://agentpass.local
-  # The admin console's address: admins who log in from it are sent back there (https in production).
-  consoleUrl: https://console.agentpass.local
+  # The admin console's address: admins who log in from it are sent back there. Empty means <issuer>/console, where
+  # the ingress below serves it. It must be on the issuer's own host: the login cookie is sent to no other.
+  consoleUrl: ""
   dbUrl: jdbc:postgresql://postgres:5432/agentpass
   redisHost: redis
   redisPort: "6379"
+  # Redis holds sessions and one-time codes: use TLS and a password (secrets.redisPassword) outside a test cluster.
+  redisSsl: "false"
   cookieSecure: "true"
   # The ingress controller's pod addresses (comma-separated IPs or CIDR ranges). Only these may tell AgentPass the
   # client's address (X-Forwarded-For). Empty trusts nobody: every client then looks like the ingress, so set it.
   trustedProxies: ""
+  # The client id of the only API that may use up a payment token (e.g. medibot-mcp). Empty: any trusted API may.
+  mcpClientId: ""
+  # Client ids of the trusted APIs (comma-separated) that may call /introspect and /audit/events.
+  introspectionClients: medibot-mcp
+  # New accounts one address may try to create per hour.
+  signupsPerIpPerHour: "20"
   # Passkeys (WebAuthn). The relying party id is the issuer's host name unless set here (a parent domain is
   # allowed); origins are the exact https addresses of the pages that use passkeys (comma-separated). Empty means the
   # issuer itself: the login, account and approval pages are all served there.
@@ -33,13 +42,45 @@ config:
     rpId: ""
     origins: ""
 
-# Override at install time (--set secrets.dbPassword=...) or use an external secret manager.
+# Give these at install time (a values file that is never committed), or let a secret manager create a Secret with the
+# keys DB_USERNAME, DB_PASSWORD, AGENTPASS_MASTER_KEY and, for Redis, REDIS_USERNAME and REDIS_PASSWORD, and name it in
+# existingSecret. The other values here are then not used.
 secrets:
+  existingSecret: ""
   dbUsername: agentpass
   # Required: no default, so a known password can never reach a real cluster.
   dbPassword: ""
   # Required: Base64 of 32 random bytes (openssl rand -base64 32). Same value for every replica and every upgrade.
   masterKey: ""
+  redisUsername: ""
+  redisPassword: ""
+
+# The admin console (console/Dockerfile), served under /console on AgentPass's own address.
+console:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: agentpass-console
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+# One host (the issuer's) for everything: /console goes to the console, the rest to AgentPass.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # The Secret with the certificate for the issuer's host (kubernetes.io/tls), in the same namespace.
+  tlsSecret: ""
+
+# The JVM takes a quarter of the memory limit for its heap by default, 256 MiB here: too little when many people log in
+# at once, because each password check needs its own block of memory.
+javaOptions: "-XX:MaxRAMPercentage=60"
 
 # Seconds Kubernetes waits after SIGTERM. Spring Boot finishes requests in flight (graceful shutdown, up to 30 s)
 # before the JVM exits, so this must be longer than that.

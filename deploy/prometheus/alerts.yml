@@ -1,0 +1,46 @@
+# What should wake someone up. Prometheus shows firing alerts at http://localhost:9090/alerts; sending them to a phone or
+# a chat needs an Alertmanager, which is the operator's choice (docs/deployment-guide.md).
+# The limits are starting points: adjust them to the traffic you really see.
+groups:
+  - name: agentpass
+    rules:
+      - alert: AgentPassDown
+        expr: up{job="agentpass"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: AgentPass does not answer on its management port
+          description: Nobody can log in and no agent gets a token if every copy is down.
+
+      - alert: AgentPassServerErrors
+        expr: |
+          sum(rate(http_server_requests_seconds_count{uri!~"/actuator.*", status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])) > 0.01
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: More than 1% of requests fail with a server error
+          description: Usually PostgreSQL or Redis is unreachable. AgentPass refuses requests it cannot check.
+
+      - alert: AgentPassTokenSlow
+        expr: |
+          histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{uri="/token"}[5m]))) > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: The slowest 1% of token requests take longer than half a second
+
+      - alert: AgentPassDatabasePoolFull
+        expr: max(hikaricp_connections_pending) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: Requests are waiting for a database connection
+          description: The database is slow, or DB_POOL_SIZE is too small for the traffic.
+
+      - alert: AgentPassLoginFailures
+        expr: sum(increase(agentpass_login_failures_total[5m])) > 50
+        labels: { severity: warning }
+        annotations:
+          summary: Many failed logins in five minutes
+          description: Someone may be guessing passwords. Look at login.failure in the console's audit log.
