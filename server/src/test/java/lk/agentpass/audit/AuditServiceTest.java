@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -33,7 +34,7 @@ class AuditServiceTest {
         audit.record(event);
 
         verify(jdbc).update(anyString(), eq("token.issued"), any(), any(), any(), any(), any(), eq("success"),
-                anyString());
+                anyString(), isNull());
         verify(metrics).count(event);
         verifyNoInteractions(transactions);
     }

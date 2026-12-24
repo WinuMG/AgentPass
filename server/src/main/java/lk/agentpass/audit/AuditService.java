@@ -2,6 +2,7 @@ package lk.agentpass.audit;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Set;
+import lk.agentpass.web.CorrelationId;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -22,6 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>A failure, denial or block is written in a transaction of its own, so a rollback of the surrounding work can
  *       never hide an attempt.</li>
  *   <li>The address is the caller's ({@link HttpServletRequest#getRemoteAddr()}) unless the event names one.</li>
+ *   <li>Each row names the request that wrote it ({@link CorrelationId}).</li>
  * </ul>
  */
 @Service
@@ -75,11 +77,12 @@ public class AuditService {
 
     private void insert(AuditEvent event, String ip) {
         jdbc.update("""
-                INSERT INTO audit_events (event_type, user_id, agent_id, client_id, scopes, ip, result, details)
-                VALUES (?, ?, ?, ?, ?, CAST(? AS inet), ?, CAST(? AS jsonb))""",
+                INSERT INTO audit_events (event_type, user_id, agent_id, client_id, scopes, ip, result, details,
+                                          correlation_id)
+                VALUES (?, ?, ?, ?, ?, CAST(? AS inet), ?, CAST(? AS jsonb), ?)""",
                 event.type().eventType(), event.userId(), event.agentId(), event.clientId(),
                 event.scopes() == null ? null : event.scopes().toArray(String[]::new),
-                ip, event.result().value(), json.writeValueAsString(event.details()));
+                ip, event.result().value(), json.writeValueAsString(event.details()), CorrelationId.current());
     }
 
     /**

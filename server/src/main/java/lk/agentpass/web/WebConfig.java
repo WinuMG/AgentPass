@@ -16,9 +16,13 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration(proxyBeanMethods = false)
 public class WebConfig implements WebMvcConfigurer {
 
-    /** Every page route gets {@code index.html}; React Router then shows the right page. */
+    /**
+     * Every page route gets {@code index.html}; React Router then shows the right page. The bare address leads to the
+     * account page, which asks for a login when there is none.
+     */
     @Override
     public void addViewControllers(ViewControllerRegistry registry) {
+        registry.addRedirectViewController("/", "/account");
         SpaPages.ROUTES.forEach(route -> registry.addViewController(route).setViewName("forward:/index.html"));
     }
 

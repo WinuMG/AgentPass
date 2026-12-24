@@ -109,12 +109,14 @@ class AdminAuditApiTest {
     @Test
     void theTimeWindowIncludesBothEnds() throws Exception {
         audit.record(AuditEvent.of(AuditEventType.TOTP_ENABLED).withUser(kasun.getId()));
-        Instant at = jdbc.queryForObject("select time from audit_events where user_id = ?", java.sql.Timestamp.class,
-                kasun.getId()).toInstant();
+        Instant at = jdbc.queryForObject("select time from audit_events where user_id = ?"
+                + " and event_type = 'totp.enabled'",
+                java.sql.Timestamp.class, kasun.getId()).toInstant();
+        String enabled = "type=totp.enabled&userId=" + kasun.getId();
 
-        search("userId=" + kasun.getId() + "&from=" + at + "&to=" + at).andExpect(jsonPath("$.total").value(1));
-        search("userId=" + kasun.getId() + "&from=" + at.plusMillis(1)).andExpect(jsonPath("$.total").value(0));
-        search("userId=" + kasun.getId() + "&to=" + at.minusMillis(1)).andExpect(jsonPath("$.total").value(0));
+        search(enabled + "&from=" + at + "&to=" + at).andExpect(jsonPath("$.total").value(1));
+        search(enabled + "&from=" + at.plusMillis(1)).andExpect(jsonPath("$.total").value(0));
+        search(enabled + "&to=" + at.minusMillis(1)).andExpect(jsonPath("$.total").value(0));
     }
 
     @Test
@@ -124,7 +126,7 @@ class AdminAuditApiTest {
                     .withDetails(Map.of("method", "passkey")));
         }
 
-        search("userId=" + kasun.getId() + "&size=2&page=1")
+        search("userId=" + kasun.getId() + "&type=login.success&size=2&page=1")
                 .andExpect(jsonPath("$.total").value(3))
                 .andExpect(jsonPath("$.items.length()").value(1));
         search("userId=" + kasun.getId() + "&size=500").andExpect(jsonPath("$.size").value(100));

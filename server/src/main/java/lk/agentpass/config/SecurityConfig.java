@@ -1,5 +1,6 @@
 package lk.agentpass.config;
 
+import jakarta.servlet.DispatcherType;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -18,6 +19,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.header.writers.CrossOriginOpenerPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.CrossOriginResourcePolicyHeaderWriter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -50,16 +52,18 @@ public class SecurityConfig {
                         auth.requestMatchers("/actuator/prometheus").permitAll();
                     }
                     auth
+                        // The server's own answer after an error. Nobody can ask for /error directly: that would count
+                        // as a server error and set off the alarm.
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(
                                 "/.well-known/**",
                                 "/jwks.json",
                                 "/actuator/health/**",
-                                "/actuator/info",
-                                "/error")
+                                "/actuator/info")
                         .permitAll()
                         // The React pages (index.html for every page route) and their built files.
                         .requestMatchers(SpaPages.ROUTES.toArray(String[]::new)).permitAll()
-                        .requestMatchers("/index.html", "/assets/**", "/favicon.svg").permitAll()
+                        .requestMatchers("/", "/index.html", "/assets/**", "/favicon.svg").permitAll()
                         // JSON API behind the pages; the controllers check the AgentPass session themselves.
                         .requestMatchers("/api/auth/**", "/api/account", "/api/account/**", "/api/consent",
                                 "/api/approvals", "/api/approvals/**").permitAll()
@@ -69,7 +73,7 @@ public class SecurityConfig {
                         .requestMatchers("/authorize", "/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize",
                                 "/register")
                         .permitAll()
-                        // Trusted APIs report blocked attempts; oauth.AuditEventsController checks their credentials.
+                        // Trusted APIs report tool calls; oauth.AuditEventsController checks their credentials.
                         .requestMatchers(HttpMethod.POST, "/audit/events").permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll();
@@ -97,7 +101,10 @@ public class SecurityConfig {
                                 "camera=(), microphone=(), geolocation=(), payment=(), "
                                         + "publickey-credentials-get=(self), publickey-credentials-create=(self)"))
                         .crossOriginOpenerPolicy(opener -> opener.policy(
-                                CrossOriginOpenerPolicyHeaderWriter.CrossOriginOpenerPolicy.SAME_ORIGIN)))
+                                CrossOriginOpenerPolicyHeaderWriter.CrossOriginOpenerPolicy.SAME_ORIGIN))
+                        // Other sites cannot embed our files. Apps that fetch the JWKS with CORS are not affected.
+                        .crossOriginResourcePolicy(resource -> resource.policy(
+                                CrossOriginResourcePolicyHeaderWriter.CrossOriginResourcePolicy.SAME_ORIGIN)))
                 .httpBasic(basic -> basic.disable())
                 .formLogin(form -> form.disable())
                 // authn.LoginController owns logout (POST /api/auth/logout).

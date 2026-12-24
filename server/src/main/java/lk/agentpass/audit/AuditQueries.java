@@ -82,7 +82,8 @@ public class AuditQueries {
         paged.add((long) pageNumber * pageSize);
         List<Row> rows = jdbc.query("""
                 select e.id, e.time, e.event_type, e.user_id, u.email, e.agent_id, a.name as agent_name, e.client_id,
-                       e.scopes, host(e.ip) as ip, e.result, e.details::text as details
+                       e.scopes, host(e.ip) as ip, e.result, e.details::text as details,
+                       e.correlation_id
                 from audit_events e
                 left join users u on u.id = e.user_id
                 left join agents a on a.id = e.agent_id""" + where
@@ -97,7 +98,8 @@ public class AuditQueries {
                 rs.getObject("user_id", UUID.class), rs.getString("email"), rs.getObject("agent_id", UUID.class),
                 rs.getString("agent_name"), rs.getString("client_id"),
                 scopes == null ? List.of() : List.of((String[]) scopes.getArray()), rs.getString("ip"),
-                rs.getString("result"), details == null ? Map.of() : json.readValue(details, DETAILS));
+                rs.getString("result"), details == null ? Map.of() : json.readValue(details, DETAILS),
+                rs.getObject("correlation_id", UUID.class));
     }
 
     /**
@@ -105,10 +107,11 @@ public class AuditQueries {
      *
      * @param userEmail {@code null} when there is no user or the account was deleted
      * @param agentName {@code null} when there is no agent or it was deleted
+     * @param correlationId the request that wrote it, as in its log lines; {@code null} for scheduled jobs and old rows
      */
     public record Row(long id, Instant time, String type, UUID userId, String userEmail, UUID agentId,
             String agentName, String clientId, List<String> scopes, String ip, String result,
-            Map<String, Object> details) {
+            Map<String, Object> details, UUID correlationId) {
     }
 
     /** A page of events, newest first. */

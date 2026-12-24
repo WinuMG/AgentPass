@@ -27,6 +27,12 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # Redis holds sessions and one-time codes: give it a password and TLS wherever others can reach it. Empty and
+      # false suit only a Redis on this computer.
+      username: ${REDIS_USERNAME:}
+      password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL:false}
       # Every Redis check fails closed (an error answer) when Redis does not answer; these make it fail fast. The
       # client's default command timeout is 60 s, which held requests (and their threads) for a minute.
       timeout: 2s
@@ -112,7 +118,7 @@ agentpass:
   # The admin console (console/). An admin whose login started there is sent back after login; the Account page links
   # to it for admins. https, or plain http on localhost only.
   console:
-    url: ${AGENTPASS_CONSOLE_URL:http://localhost:5174}
+    url: ${AGENTPASS_CONSOLE_URL:http://localhost:5173}
   access-token-ttl: 15m
   id-token-ttl: 15m
   # Tokens an agent gets for the user (Token Exchange) are shorter than the user's own (security rules, Section 12.1):
@@ -122,7 +128,7 @@ agentpass:
   authorization-code-ttl: 60s
   ciba-request-ttl: 2m
   # Signing key rotation (FR-17): publish a next key, start signing with it later, delete the old one once every token
-  # it signed has expired. Admins can do each step by hand: /admin/api/keys (see README, "Key rotation").
+  # it signed has expired. Admins can do each step by hand: /admin/api/keys (see README, "Signing key rotation").
   keys:
     rotation-cron: ${AGENTPASS_KEY_ROTATION_CRON:0 15 3 * * *} # daily job, server time; "-" turns it off
     rotation-period: 30d      # a key signs this long before the job publishes a next key
@@ -135,6 +141,9 @@ agentpass:
     - uri: https://mcp.medibot.local
       name: MediBot tools
       scopes: [doctors:read, appointments:book, medicine:order, payments:write, records:read]
+      # Optional: the client this API logs in with. Then only it can use up a payment token; another trusted API gets
+      # "inactive" and the token stays unused. Set it as soon as introspection-clients lists more than one API.
+      client-id: ${AGENTPASS_MCP_CLIENT_ID:}
   ciba:
     # Optional phone push for new approval requests (ntfy). Empty = off. The topic is a secret: anyone who knows it
     # can read the pushes, which therefore never carry the request's details.
@@ -143,8 +152,10 @@ agentpass:
   # Base64 of 32 random bytes (openssl rand -base64 32). No default on purpose: never commit a real key.
   master-key: ${AGENTPASS_MASTER_KEY}
   # Client ids of the trusted APIs (comma-separated): they may call /introspect, whose answer says who a token belongs
-  # to, and report blocked attempts to /audit/events.
+  # to, and report tool calls (allowed and blocked) to /audit/events.
   introspection-clients: ${AGENTPASS_INTROSPECTION_CLIENTS:medibot-mcp}
+  # New accounts one address may try to create per hour. Raise it where many people share one address (a clinic).
+  signups-per-ip-per-hour: ${AGENTPASS_SIGNUPS_PER_IP_PER_HOUR:20}
   login-rate-limit:
     max-failures-per-email: 5
     max-failures-per-ip: 20
@@ -165,4 +176,5 @@ logging:
   pattern:
     # With the OpenTelemetry agent (README, "Monitoring"), each line names its trace: search it in Grafana → Tempo.
     # Without the agent there is no trace id, and nothing is printed.
-    correlation: "%replace(trace=%X{trace_id} ){'^trace= $', ''}"
+    # request= is the X-Correlation-Id of the answer and audit_events.correlation_id (web.CorrelationId).
+    correlation: "%replace(request=%X{request_id} ){'^request= $', ''}%replace(trace=%X{trace_id} ){'^trace= $', ''}"

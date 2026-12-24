@@ -11,6 +11,11 @@ import java.util.Set;
  */
 public enum AuditEventType {
 
+    // New accounts
+    USER_REGISTERED("user.registered", Set.of()),
+    /** Too many sign-up attempts from one address (ip), now blocked. */
+    SIGNUP_RATE_LIMITED("user.signup_rate_limited", Set.of()),
+
     // Logging in
     LOGIN_SUCCESS("login.success", Set.of("method")),
     /** reason: bad_password, bad_code, disabled, unknown_account. Never the typed email or password. */
@@ -19,7 +24,8 @@ public enum AuditEventType {
     PASSKEY_REGISTERED("passkey.registered", Set.of("name")),
     PASSKEY_DELETED("passkey.deleted", Set.of("name")),
     TOTP_ENABLED("totp.enabled", Set.of()),
-    TOTP_DISABLED("totp.disabled", Set.of()),
+    /** reason, only on a failed or blocked attempt: bad_code or too_many_attempts. */
+    TOTP_DISABLED("totp.disabled", Set.of("reason")),
 
     // Tokens
     TOKEN_ISSUED("token.issued", Set.of("grant_type", "request_id")),
@@ -54,8 +60,10 @@ public enum AuditEventType {
     // Apps that registered themselves (POST /register; client_id says which, ip where from)
     CLIENT_REGISTERED("client.registered", Set.of("client_name", "auth_method", "grant_types")),
 
-    // Reported by a trusted API (POST /audit/events). user_id and agent_id come from the token the API refused;
-    // reported_by is the API that sent it; the scope it lacked, if any, is in scopes.
+    // Reported by a trusted API (POST /audit/events). user_id and agent_id come from the token the API was shown;
+    // reported_by is the API that sent it; the scope the tool needs is in scopes.
+    /** tool: the tool it was about to run, after every check passed. */
+    MCP_ACCESS_GRANTED("mcp.access_granted", Set.of("tool", "reported_by")),
     /** tool: the tool it refused; reason: a short fixed word such as not_own_record or token_inactive. */
     MCP_ACCESS_DENIED("mcp.access_denied", Set.of("tool", "reason", "reported_by")),
 
