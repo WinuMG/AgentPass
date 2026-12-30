@@ -13,6 +13,9 @@
   blocked itself to AUDIT_URL. Without a secret AgentPass cannot be asked, so every tool refuses every call.
 - TOOL_AUTHORIZATION_URL: default AUTHORIZATION_SERVER/internal/api/tool-authorizations. AgentPass does not
   publish /internal to the internet: in a cluster, set this to AgentPass's internal address.
+- ALLOW_CLUSTER_HTTP: "true" lets the two addresses above be plain http when the host is a Kubernetes service
+  (<service>.<namespace>.svc or .svc.cluster.local). Off by default: the secret and the tokens then cross the
+  cluster's own network unencrypted.
 - PATIENT_LINKS: which demo record belongs to which AgentPass account, as "<sub>=kasun,<sub>=nimal". Account
   ids differ in every database, so they cannot be written into data.py.
 """
@@ -27,6 +30,7 @@ from urllib.parse import urlsplit
 import httpx
 
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+CLUSTER_SUFFIXES = (".svc", ".svc.cluster.local")  # names only a Kubernetes cluster's own DNS answers
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,7 @@ class Settings:
     client_secret: str = field(default="", repr=False)
     tool_authorization_url: str = ""
     audit_url: str = ""
+    allow_cluster_http: bool = False
     patient_links: dict[str, str] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
@@ -63,9 +68,20 @@ class Settings:
         if self.client_secret:
             # The secret goes to these two addresses with every call: never in clear text over a network.
             for name in ("tool_authorization_url", "audit_url"):
-                parts = urlsplit(getattr(self, name))
-                if parts.scheme != "https" and parts.hostname not in LOOPBACK_HOSTS:
-                    raise ValueError(f"{name.upper()} must use https (plain http only for localhost)")
+                if not self._safe_for_secrets(getattr(self, name)):
+                    raise ValueError(
+                        f"{name.upper()} must use https (plain http only for localhost, or for a"
+                        " Kubernetes service with ALLOW_CLUSTER_HTTP=true)"
+                    )
+
+    def _safe_for_secrets(self, url: str) -> bool:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        return (
+            parts.scheme == "https"
+            or host in LOOPBACK_HOSTS
+            or (self.allow_cluster_http and host.endswith(CLUSTER_SUFFIXES))
+        )
 
     @property
     def metadata_url(self) -> str:
@@ -85,8 +101,17 @@ class Settings:
             client_secret=os.getenv("CLIENT_SECRET", ""),
             tool_authorization_url=os.getenv("TOOL_AUTHORIZATION_URL", ""),
             audit_url=os.getenv("AUDIT_URL", ""),
+            allow_cluster_http=parse_switch("ALLOW_CLUSTER_HTTP"),
             patient_links=parse_patient_links(os.getenv("PATIENT_LINKS", "")),
         )
+
+
+def parse_switch(name: str) -> bool:
+    """Off unless it says "true"; a typing mistake is an error, never a guess."""
+    value = os.getenv(name, "").strip().lower()
+    if value not in ("", "true", "false"):
+        raise ValueError(f"{name} must be true or false, not {value!r}")
+    return value == "true"
 
 
 def parse_patient_links(text: str) -> dict[str, str]:

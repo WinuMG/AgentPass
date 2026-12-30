@@ -20,7 +20,8 @@ uv run ruff check . && uv run pytest
 | `JWKS_URL` | `AUTHORIZATION_SERVER/jwks.json` | AgentPass's public keys. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where to listen. |
 | `CLIENT_ID`, `CLIENT_SECRET` | `medibot-mcp`, none | This server's own AgentPass client, a trusted API (`agentpass.introspection-clients`). The `dev` profile registers `medibot-mcp` / `medibot-mcp-secret`. **Without a secret AgentPass cannot be asked, so every tool refuses every call.** |
-| `TOOL_AUTHORIZATION_URL` | `AUTHORIZATION_SERVER/internal/api/tool-authorizations` | Where every tool asks "may I act now?". Must be https, except for localhost. AgentPass does not publish `/internal` to the internet: in a cluster, use its internal address. |
+| `TOOL_AUTHORIZATION_URL` | `AUTHORIZATION_SERVER/internal/api/tool-authorizations` | Where every tool asks "may I act now?". Must be https, except for localhost. AgentPass does not publish `/internal` to the internet: in a cluster, use its internal address (next row). |
+| `ALLOW_CLUSTER_HTTP` | `false` | `true` lets `TOOL_AUTHORIZATION_URL` and `AUDIT_URL` use plain http when the host is a Kubernetes service, e.g. `http://agentpass.identity.svc:8080/internal/api/tool-authorizations`. The secret and the tokens then cross the cluster's network unencrypted, so allow only pods you trust there, or use a service mesh with TLS. |
 | `AUDIT_URL` | `AUTHORIZATION_SERVER/audit/events` | Where this server reports the calls it blocked itself. The same https rule. |
 | `PATIENT_LINKS` | none | Which demo record belongs to which AgentPass account: `<kasun's sub>=kasun,<nimal's sub>=nimal`. Account ids differ in every database. |
 
