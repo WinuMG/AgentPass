@@ -6,10 +6,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.admission.ToolAnswer.TooManyCalls;
 import lk.agentpass.admission.ToolDecision.Outcome;
 import lk.agentpass.admission.ToolRules.Ruling;
 import lk.agentpass.agents.Agent;
 import lk.agentpass.agents.AgentAccess;
+import lk.agentpass.agents.AgentQuota;
+import lk.agentpass.agents.AgentQuotas;
 import lk.agentpass.audit.AuditEvent;
 import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditResult;
@@ -24,6 +27,7 @@ import lk.agentpass.oauth.LiveAccessTokens;
 import lk.agentpass.oauth.TrustedApis;
 import lk.agentpass.oauth.UsedTokens;
 import lk.agentpass.oauth.VerifiedAccessToken;
+import lk.agentpass.web.FixedWindowCounter.Window;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -32,6 +36,7 @@ import org.springframework.stereotype.Service;
  * Decides whether a tool may act now (ADR 0007). In this order:
  * <ol>
  *   <li>the token is good this moment: genuine, not cancelled, consent in force, person and agent active;</li>
+ *   <li>the agent is not over its limit (ADR 0009); every try counts, also one that is refused below;</li>
  *   <li>it is for the API that asks, that API has the tool, and the token has the tool's scope;</li>
  *   <li>the rules ({@link ToolRules}): a policy can forbid it, also with an approval; a risky scope or a policy can
  *       ask for a person's approval;</li>
@@ -56,6 +61,8 @@ public class ToolAuthorizationService {
     private final UsedTokens usedTokens;
     private final AuditService audit;
     private final ToolRules rules;
+    private final AgentQuotas quotas;
+    private final AgentCallCounter calls;
     private final Clock clock;
 
     /** @param agent the agent behind the token, or {@code null} when the token is not an agent's */
@@ -63,7 +70,8 @@ public class ToolAuthorizationService {
     }
 
     public ToolAuthorizationService(LiveAccessTokens liveTokens, AgentAccess agents, ResourceServers resources,
-            TrustedApis trustedApis, UsedTokens usedTokens, AuditService audit, ToolRules rules, Clock clock) {
+            TrustedApis trustedApis, UsedTokens usedTokens, AuditService audit, ToolRules rules,
+            AgentQuotas quotas, AgentCallCounter calls, Clock clock) {
         this.liveTokens = liveTokens;
         this.agents = agents;
         this.resources = resources;
@@ -71,15 +79,45 @@ public class ToolAuthorizationService {
         this.usedTokens = usedTokens;
         this.audit = audit;
         this.rules = rules;
+        this.quotas = quotas;
+        this.calls = calls;
         this.clock = clock;
     }
 
     /** @param caller the authenticated client of a trusted API */
-    public ToolDecision authorize(Client caller, ToolCall call) {
+    public ToolAnswer authorize(Client caller, ToolCall call) {
         return switch (liveTokens.check(call.token())) {
             case Rejected rejected -> refuseDeadToken(caller, call, rejected);
-            case Verified verified -> decide(question(caller, call, verified.token()));
+            case Verified verified -> {
+                Question question = question(caller, call, verified.token());
+                Optional<TooManyCalls> stopped = overLimit(question);
+                yield stopped.isPresent() ? stopped.get() : decide(question);
+            }
         };
+    }
+
+    /**
+     * Counts this try, and stops it when the agent has none left. Before anything else is looked at, so an approval is
+     * still good a minute later. Only the first call over the limit is written down: an agent in a loop must not fill
+     * the audit log.
+     */
+    private Optional<TooManyCalls> overLimit(Question question) {
+        Agent agent = question.agent();
+        if (agent == null) {
+            return Optional.empty();
+        }
+        Window tried = calls.count(agent.getId());
+        AgentQuota quota = quotas.of(agent.getId());
+        if (quota.allows(tried.count())) {
+            return Optional.empty();
+        }
+        if (calls.isFirstOver(agent.getId(), tried)) {
+            LOG.warn("Agent {} is over its limit of {} calls a minute", agent.getId(), quota.perMinute());
+            audit.record(eventAbout(question, AuditEventType.AGENT_LIMIT_REACHED).withResult(AuditResult.BLOCKED)
+                    .withDetails(Map.of("tool", question.call().action(), "reported_by", question.caller().getId(),
+                            "per_minute", quota.perMinute())));
+        }
+        return Optional.of(new TooManyCalls(tried.timeLeft()));
     }
 
     /** The API only learns that the token is no longer good; the audit log says why. */
@@ -90,7 +128,10 @@ public class ToolAuthorizationService {
             LOG.info("{} asked about {} with a token that is not valid", caller.getId(), call.action());
             return new ToolDecision(Outcome.DENIED, TOKEN_INACTIVE, null);
         }
-        record(question(caller, call, token), null, new Ruling(Outcome.DENIED, rejected.reason(), null));
+        // A stopped agent that goes on trying says the same thing again and again: the first rows are enough.
+        if (calls.countDeadToken(token.clientId()) <= AgentCallCounter.MAX_DEAD_TOKEN_ROWS) {
+            record(question(caller, call, token), null, new Ruling(Outcome.DENIED, rejected.reason(), null));
+        }
         return new ToolDecision(Outcome.DENIED, TOKEN_INACTIVE, token.jti());
     }
 
@@ -158,17 +199,20 @@ public class ToolAuthorizationService {
         if (ruling.policyId() != null) {
             details.put("policy_id", ruling.policyId().toString());
         }
-        Agent agent = question.agent();
-        audit.record(AuditEvent.of(switch (ruling.outcome()) {
+        audit.record(eventAbout(question, switch (ruling.outcome()) {
             case ALLOWED -> AuditEventType.MCP_ACCESS_GRANTED;
             case DENIED -> AuditEventType.MCP_ACCESS_DENIED;
             case APPROVAL_REQUIRED -> AuditEventType.MCP_APPROVAL_REQUIRED;
         })
-                .withUser(personOf(question.token()))
-                .withAgent(agent == null ? null : agent.getId(), question.token().clientId())
                 .withScopes(scope == null ? null : List.of(scope))
                 .withResult(ruling.outcome() == Outcome.ALLOWED ? AuditResult.SUCCESS : AuditResult.DENIED)
                 .withDetails(details));
+    }
+
+    private static AuditEvent eventAbout(Question question, AuditEventType type) {
+        Agent agent = question.agent();
+        return AuditEvent.of(type).withUser(personOf(question.token()))
+                .withAgent(agent == null ? null : agent.getId(), question.token().clientId());
     }
 
     private static UUID personOf(VerifiedAccessToken token) {

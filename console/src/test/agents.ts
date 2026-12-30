@@ -1,4 +1,4 @@
-import type { AgentOptions, AgentView } from '../api/agents.ts'
+import type { AgentDetail, AgentLimit, AgentOptions, AgentView } from '../api/agents.ts'
 
 /** What GET /admin/api/agents/options answers. */
 export const AGENT_OPTIONS: AgentOptions = {
@@ -33,4 +33,13 @@ export function agent(overrides: Partial<AgentView> = {}): AgentView {
     createdAt: '2026-11-30T10:00:00Z',
     ...overrides,
   }
+}
+
+export function limit(overrides: Partial<AgentLimit> = {}): AgentLimit {
+  return { enabled: true, perMinute: 60, version: 0, used: 0, resetsAt: null, ...overrides }
+}
+
+/** What GET /admin/api/agents/{id} answers. */
+export function agentDetail(overrides: Partial<AgentDetail> = {}): AgentDetail {
+  return { ...agent(), policies: [], limit: limit(), ...overrides }
 }

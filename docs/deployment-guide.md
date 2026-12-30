@@ -93,6 +93,7 @@ page of the console, so losing one phone locks nobody out. Developers and audito
 | `AGENTPASS_WEBAUTHN_RP_ID`, `AGENTPASS_WEBAUTHN_ORIGINS` | localhost | The passkey domain and page addresses |
 | `AGENTPASS_INTROSPECTION_CLIENTS` | `medibot-mcp` | APIs that may ask `/introspect` and report to `/audit/events` |
 | `AGENTPASS_MCP_CLIENT_ID` | empty | The one API that may use up a payment token |
+| `AGENTPASS_AGENT_CALLS_PER_MINUTE` | `60` | Tool calls an agent may try in a minute (1 to 10000), until it gets a limit of its own in the console |
 | `AGENTPASS_SIGNUPS_PER_IP_PER_HOUR` | `20` | New accounts per address |
 | `AGENTPASS_KEY_ROTATION_CRON` | `0 15 3 * * *` | Daily key job; `-` turns it off |
 | `AGENTPASS_CIBA_NTFY_TOPIC`, `AGENTPASS_CIBA_NTFY_URL` | off | A phone push that says only "an agent is waiting" |

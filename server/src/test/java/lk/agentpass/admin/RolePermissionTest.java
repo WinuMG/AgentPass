@@ -80,6 +80,7 @@ class RolePermissionTest {
             Map.entry("POST /admin/api/agents/{id}/suspend", ADMINS),
             Map.entry("POST /admin/api/agents/{id}/activate", ADMINS),
             Map.entry("POST /admin/api/agents/{id}/secret", ADMINS),
+            Map.entry("PUT /admin/api/agents/{id}/limit", ADMINS),
             Map.entry("DELETE /admin/api/agents/{id}", ADMINS),
             Map.entry("GET /admin/api/policies", READERS),
             Map.entry("GET /admin/api/policies/options", READERS),

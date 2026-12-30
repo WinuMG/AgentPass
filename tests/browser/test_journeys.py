@@ -557,9 +557,7 @@ def test_22_the_admin_stops_an_agent_in_every_way(seed: SeedState, http: httpx.C
     page, name = story.admin_page, story.agent_name
 
     def log_in_again(allow: str | None) -> None:
-        code, verifier, _ = login_to(
-            story.user_page, seed.issuer, story.agent[0], MEDIBOT_REDIRECT, LOGIN_SCOPE, allow
-        )
+        code, verifier, _ = login_to(story.user_page, seed.issuer, story.agent[0], MEDIBOT_REDIRECT, LOGIN_SCOPE, allow)
         form = {"grant_type": "authorization_code", "code": code, "redirect_uri": MEDIBOT_REDIRECT}
         story.login = token(http, seed.issuer, story.agent, {**form, "code_verifier": verifier})
 

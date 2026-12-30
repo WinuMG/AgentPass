@@ -1,5 +1,5 @@
 // AI agents in the Admin API (server class lk.agentpass.admin.AdminAgentController).
-import { adminDelete, adminGet, adminPost } from './client.ts'
+import { adminDelete, adminGet, adminPost, adminPut } from './client.ts'
 import type { AgentPolicy } from './policies.ts'
 
 export type AgentStatus = 'active' | 'suspended' | 'revoked' | 'expired'
@@ -24,9 +24,23 @@ export interface AgentView {
   createdAt: string
 }
 
-/** One agent on its own page, with the policies for it. */
+/** How many tool calls the agent may try in a minute. */
+export interface AgentLimit {
+  /** False: no limit. */
+  enabled: boolean
+  perMinute: number
+  /** Sent back with a change, so nobody overwrites a newer one. */
+  version: number
+  /** Tried in the minute that is running, also refused calls. */
+  used: number
+  /** ISO-8601; null when no minute is running. */
+  resetsAt: string | null
+}
+
+/** One agent on its own page, with the policies for it and its limit. */
 export interface AgentDetail extends AgentView {
   policies: AgentPolicy[]
+  limit: AgentLimit
 }
 
 /** The answer to register / rotate. The secret is shown once and must never be stored anywhere. */
@@ -81,4 +95,7 @@ export const registerAgent = (agent: NewAgent) => adminPost<AgentSecret>('/agent
 export const suspendAgent = (id: string, reason: string) => adminPost(`${path(id)}/suspend`, { reason })
 export const activateAgent = (id: string) => adminPost(`${path(id)}/activate`)
 export const rotateAgentSecret = (id: string) => adminPost<AgentSecret>(`${path(id)}/secret`)
+/** 409 limit_changed when somebody else saved another limit first. */
+export const changeAgentLimit = (id: string, limit: Pick<AgentLimit, 'enabled' | 'perMinute' | 'version'>) =>
+  adminPut<AgentLimit>(`${path(id)}/limit`, limit)
 export const deleteAgent = (id: string) => adminDelete(path(id))

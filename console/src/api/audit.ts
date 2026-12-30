@@ -81,6 +81,8 @@ const EVENT_TEXT: Record<string, string> = {
   'authorization_code.reuse_detected': 'Login code reused',
   'agent.registered': 'Agent registered',
   'agent.suspended': 'Agent suspended',
+  'agent.limit_changed': 'Agent limit changed',
+  'agent.limit_reached': 'Agent reached its limit',
   'agent.activated': 'Agent activated',
   'agent.secret_rotated': 'Agent secret rotated',
   'agent.deleted': 'Agent deleted',
