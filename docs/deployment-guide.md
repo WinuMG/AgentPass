@@ -1,6 +1,7 @@
 # Deployment, configuration and recovery
 
-For the people who run AgentPass. Two ways are ready: Docker Compose for one computer, and a Helm chart for Kubernetes.
+For the people who run AgentPass. Version 1.0 is delivered with Docker
+Compose, for one computer. A Helm chart for Kubernetes is included too, but it was never tried on a real cluster.
 
 ## What you need
 
