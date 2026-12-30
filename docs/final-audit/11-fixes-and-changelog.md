@@ -45,7 +45,7 @@ security hardening or a clear problem for users. P3: small.
 | [FA-35](#fa-35) | P3 | The same code, and two security rules, written in several places | FIXED AND VERIFIED |
 | [FA-36](#fa-36) | P3 | The browser's Back button did not work in the console's lists | FIXED AND VERIFIED |
 | [FA-37](#fa-37) | P3 | A device added twice at once could be called "failed" instead of "already registered" | FIXED AND VERIFIED |
-| [FA-38](#fa-38) | P3 | With Redis full, callers get an error 500 instead of 503 | CONFIRMED ISSUE |
+| [FA-38](#fa-38) | P3 | With Redis full, callers get an error 500 instead of 503 | FIXED AND VERIFIED after the audit |
 | [FA-39](#fa-39) | P3 | The phone demo's console could not stay logged in | FIXED AND VERIFIED |
 | [FA-40](#fa-40) | P2 | One OpenID conformance module fails, because of a rule made on purpose | CONFIRMED ISSUE |
 
@@ -410,13 +410,16 @@ VERIFIED
 - **Proof:** `PasskeyFlowTest.aDeviceAddedByAnotherRequestDuringTheChecksIsAlreadyRegistered` makes the moment repeatable; it failed before.
 
 ### FA-38
-**With Redis full, callers get an error 500 instead of 503.** Reliability · CONFIRMED ISSUE, open
+**With Redis full, callers get an error 500 instead of 503.** Reliability · FIXED AND VERIFIED after the audit, on 30 December 2026
 
-- **Where:** `server/web/OutageAnswers.java` knows "Redis cannot be reached" but not "Redis has no memory left".
+- **Where:** `server/web/OutageAnswers.java` knew "Redis cannot be reached" but not "Redis has no memory left".
 - **Seen:** with Redis limited to 1 MB, login and `/introspect` answered `500`. Nothing was allowed, no internal detail was shown, and logins
   worked again as soon as Redis had memory.
 - **Impact:** a caller is not told to try again later.
-- **To do:** answer `503` for this error too. Until then, watch Redis's memory.
+- **Fix:** Redis's own "OOM command not allowed" is treated as an outage: `503` with `Retry-After`. Every other refusal of Redis is still a
+  `500`, because it means a mistake in AgentPass.
+- **Proof:** `FullRedisTest` with a real Redis limited to 1 MB: login and `/introspect` answer `503`, and login works again once there is
+  memory. `OutageAnswersTest` checks that other Redis errors stay a `500`.
 
 ### FA-39
 **The phone demo's console could not stay logged in.** Documentation · FIXED AND VERIFIED

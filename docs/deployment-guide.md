@@ -126,6 +126,7 @@ Nothing is ever allowed because a check could not be made. Each row was tried on
 | What stops | What people and apps see | Afterwards |
 |---|---|---|
 | Redis | Logged-in pages, agents' tokens, `/userinfo` and `/introspect` answer `503` within about 4 seconds. An app's own token (client credentials) still works | Works again within seconds; logins are kept if Redis kept its data |
+| Redis is full (`maxmemory` reached) | What must write to Redis answers `503`: logins and wrong app passwords, for example. A copy of AgentPass that starts now stops with "OOM command not allowed" | Works again as soon as Redis has memory; start the stopped copy again |
 | PostgreSQL | Everything that needs it answers `503` within about 5 seconds. `/jwks.json` still answers, so other APIs keep checking tokens. MediBot's tools refuse to book, order, pay or read a record, because they cannot record it | Works again within about 15 seconds |
 | One copy of AgentPass | The other copy carries on, with the same logins and tokens | The copy joins again by itself |
 | The MediBot tool server | MediBot says it cannot do that right now | Works again when it is back |
