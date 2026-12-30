@@ -8,8 +8,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
-import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lk.agentpass.admin.AdminUserService.Outcome;
 import lk.agentpass.audit.AuditService;
@@ -20,6 +20,8 @@ import lk.agentpass.authn.totp.TotpService;
 import lk.agentpass.oauth.RefreshFamilies;
 import lk.agentpass.oauth.RefreshTokenRepository;
 import lk.agentpass.oauth.RevokedAccessTokens;
+import lk.agentpass.roles.Role;
+import lk.agentpass.roles.UserRoles;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -30,27 +32,31 @@ class AdminUserServiceTest {
 
     private final UserRepository users = mock(UserRepository.class);
     private final RefreshTokenRepository refreshTokens = mock(RefreshTokenRepository.class);
-    private final AdminUserService service = new AdminUserService(users,
+    private final UserRoles roles = mock(UserRoles.class);
+    private final AdminUserService service = new AdminUserService(users, roles,
             new RefreshFamilies(refreshTokens, mock(RevokedAccessTokens.class)),
             mock(PasskeyRepository.class), mock(TotpService.class), Clock.systemUTC(), mock(AuditService.class));
 
     @Test
     void theLastActiveAdminCanNeverBeDisabledOrDeleted() {
-        User actor = user(UUID.randomUUID(), true);
-        User lastAdmin = user(UUID.randomUUID(), true);
+        User actor = user(UUID.randomUUID());
+        User lastAdmin = user(UUID.randomUUID());
         when(users.findById(lastAdmin.getId())).thenReturn(Optional.of(lastAdmin));
-        when(users.lockActiveAdmins()).thenReturn(List.of(lastAdmin));
+        when(roles.of(lastAdmin.getId())).thenReturn(Set.of(Role.ADMIN));
+        when(roles.lockAndCountActiveAdmins()).thenReturn(1);
 
         assertThat(service.disable(actor, lastAdmin.getId())).isEqualTo(Outcome.LAST_ADMIN);
         assertThat(service.delete(actor, lastAdmin.getId())).isEqualTo(Outcome.LAST_ADMIN);
+        assertThat(service.changeRoles(actor, lastAdmin.getId(), Set.of(Role.AUDITOR))).isEqualTo(Outcome.LAST_ADMIN);
+        verify(roles, never()).replace(any(), any(), any());
         verify(refreshTokens, never()).revokeAllForUser(any(), any());
         verify(users, never()).delete(any());
     }
 
     @Test
     void disablingRevokesTheRefreshTokens() {
-        User actor = user(UUID.randomUUID(), true);
-        User target = user(UUID.randomUUID(), false);
+        User actor = user(UUID.randomUUID());
+        User target = user(UUID.randomUUID());
         when(users.findById(target.getId())).thenReturn(Optional.of(target));
 
         assertThat(service.disable(actor, target.getId())).isEqualTo(Outcome.DONE);
@@ -65,10 +71,9 @@ class AdminUserServiceTest {
         assertThat(AdminUserService.likePattern(null)).isEqualTo("%%");
     }
 
-    private static User user(UUID id, boolean admin) {
+    private static User user(UUID id) {
         User user = User.withPassword(id + "@example.com", "hash");
         ReflectionTestUtils.setField(user, "id", id);
-        ReflectionTestUtils.setField(user, "admin", admin);
         return user;
     }
 }

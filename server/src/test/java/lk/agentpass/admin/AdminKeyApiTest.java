@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.UUID;
 import lk.agentpass.MovableClockConfig;
 import lk.agentpass.MutableClock;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.SignupService;
@@ -70,7 +71,7 @@ class AdminKeyApiTest {
         keyService.refreshActive();
         clock.advance(Duration.ofSeconds(1));
         admin = newUser("admin");
-        jdbc.update("update users set is_admin = true where id = ?", admin.getId());
+        TestRoles.makeAdmin(jdbc, admin.getId());
         adminSession = session(admin);
     }
 

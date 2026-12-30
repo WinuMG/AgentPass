@@ -76,6 +76,8 @@ public enum AuditEventType {
     ADMIN_USER_ENABLED("admin.user_enabled", Set.of("admin_id")),
     ADMIN_USER_DELETED("admin.user_deleted", Set.of("admin_id")),
     ADMIN_TOTP_RESET("admin.totp_reset", Set.of("admin_id")),
+    /** before and after: the role names the account had and has now. */
+    ADMIN_ROLES_CHANGED("admin.roles_changed", Set.of("admin_id", "before", "after")),
 
     // Signing keys (FR-17). by: admin or scheduler; admin_id only when an admin acted. Never any key material.
     KEY_CREATED("key.created", Set.of("kid", "by", "admin_id")),

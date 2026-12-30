@@ -10,6 +10,7 @@ import lk.agentpass.admin.AdminClientService.Created;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.GrantTypes;
 import lk.agentpass.oauth.ScopeDescriptions;
+import lk.agentpass.roles.Permission;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.CacheControl;
@@ -49,6 +50,7 @@ public class AdminClientController {
     }
 
     @GetMapping("/admin/api/clients/options")
+    @RequiresPermission(Permission.APPS_READ)
     Options options() {
         List<ScopeOption> scopes = ScopeDescriptions.supported().stream()
                 .map(scope -> new ScopeOption(scope, ScopeDescriptions.describe(scope),
@@ -58,16 +60,19 @@ public class AdminClientController {
     }
 
     @GetMapping("/admin/api/clients")
+    @RequiresPermission(Permission.APPS_READ)
     List<ClientView> list() {
         return service.list();
     }
 
     @GetMapping("/admin/api/clients/{id}")
+    @RequiresPermission(Permission.APPS_READ)
     ResponseEntity<?> get(@PathVariable String id) {
         return service.get(id).<ResponseEntity<?>>map(ResponseEntity::ok).orElseGet(AdminClientController::notFound);
     }
 
     @PostMapping("/admin/api/clients")
+    @RequiresPermission(Permission.APPS_MANAGE)
     ResponseEntity<?> create(@RequestBody ClientRequest body, HttpServletRequest request) {
         Map<String, String> errors = ClientRules.check(body.name(), body.type(), body.uris(), body.scopes(),
                 body.grants(), body.pkceRequired());
@@ -98,6 +103,7 @@ public class AdminClientController {
     }
 
     @PutMapping("/admin/api/clients/{id}")
+    @RequiresPermission(Permission.APPS_MANAGE)
     ResponseEntity<?> update(@PathVariable String id, @RequestBody ClientRequest body, HttpServletRequest request) {
         ClientView current = service.get(id).orElse(null);
         if (current == null) {
@@ -123,6 +129,7 @@ public class AdminClientController {
     }
 
     @PostMapping("/admin/api/clients/{id}/secret")
+    @RequiresPermission(Permission.APPS_MANAGE)
     ResponseEntity<?> rotateSecret(@PathVariable String id, HttpServletRequest request) {
         ClientView current = service.get(id).orElse(null);
         if (current == null) {
@@ -141,6 +148,7 @@ public class AdminClientController {
     }
 
     @DeleteMapping("/admin/api/clients/{id}")
+    @RequiresPermission(Permission.APPS_MANAGE)
     ResponseEntity<?> delete(@PathVariable String id, HttpServletRequest request) {
         if (service.isAgentClient(id)) {
             return agentClient();

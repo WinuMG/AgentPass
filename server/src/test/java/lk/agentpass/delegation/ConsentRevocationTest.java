@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.agents.AgentService;
 import lk.agentpass.agents.AgentService.Registered;
@@ -162,7 +163,7 @@ class ConsentRevocationTest {
     @Test
     void anAdminCanRevokeToo() throws Exception {
         User admin = signupService.signup("admin-" + UUID.randomUUID() + "@example.com", "correct horse battery");
-        jdbc.update("update users set is_admin = true where id = ?", admin.getId());
+        TestRoles.makeAdmin(jdbc, admin.getId());
         MockHttpSession adminSession = loggedIn(admin);
         adminSession.setAttribute(SessionKeys.LOGIN_METHOD, "passkey");
 

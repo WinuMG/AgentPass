@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.util.Set;
 import java.util.UUID;
 import lk.agentpass.config.ConsoleSettings;
+import lk.agentpass.roles.UserRoles;
 import lk.agentpass.web.CsrfTokens;
 import org.springframework.stereotype.Component;
 
@@ -36,12 +37,15 @@ public class SessionLogin {
     private final CsrfTokens csrfTokens;
     private final Clock clock;
     private final UserRepository users;
+    private final UserRoles roles;
     private final ConsoleSettings console;
 
-    public SessionLogin(CsrfTokens csrfTokens, Clock clock, UserRepository users, ConsoleSettings console) {
+    public SessionLogin(CsrfTokens csrfTokens, Clock clock, UserRepository users, UserRoles roles,
+            ConsoleSettings console) {
         this.csrfTokens = csrfTokens;
         this.clock = clock;
         this.users = users;
+        this.roles = roles;
         this.console = console;
     }
 
@@ -112,10 +116,10 @@ public class SessionLogin {
     }
 
     /**
-     * Back to the {@code /authorize} request that sent the user here; else the console for an admin with a strong
-     * login who came from there; else the account page. The saved values are checked again, and the console address
-     * comes from {@link ConsoleSettings} only, so nothing a browser sends can choose the destination (no open
-     * redirect).
+     * Back to the {@code /authorize} request that sent the user here; else the console for someone with a console role
+     * and a strong login who came from there; else the account page. The saved values are checked again, and the
+     * console address comes from {@link ConsoleSettings} only, so nothing a browser sends can choose the destination
+     * (no open redirect).
      */
     private String nextPage(HttpSession session, UUID userId, String loginMethod) {
         Object saved = session.getAttribute(SessionKeys.CONTINUE);
@@ -125,13 +129,13 @@ public class SessionLogin {
         if (saved instanceof String path && (path.equals("/authorize") || path.startsWith("/authorize?"))) {
             return path;
         }
-        if (CONSOLE.equals(target) && isStrong(loginMethod) && isAdmin(userId)) {
+        if (CONSOLE.equals(target) && isStrong(loginMethod) && mayUseConsole(userId)) {
             return console.url();
         }
         return "/account";
     }
 
-    private boolean isAdmin(UUID userId) {
-        return users.findById(userId).map(user -> user.isAdmin() && !user.isDisabled()).orElse(false);
+    private boolean mayUseConsole(UUID userId) {
+        return users.existsByIdAndDisabledFalse(userId) && !roles.of(userId).isEmpty();
     }
 }

@@ -19,7 +19,7 @@ signing_keys      audit_events (no links on purpose: history survives deletions)
 
 | Table | What one row is | Rules the database itself keeps |
 |---|---|---|
-| `users` | One account: `email`, `password_hash` (empty for passkey-only), `is_admin`, `disabled` | One account per email, upper or lower case alike |
+| `users` | One account: `email`, `password_hash` (empty for passkey-only), `disabled` (`is_admin` is only still written for version 1.0) | One account per email, upper or lower case alike |
 | `passkeys` | One passkey: public key, `name`, `sign_count`, sync flags | `credential_id` is unique; removed with the user |
 | `totp_secrets` | 2-step login of one user: encrypted secret, `last_used_step` so a code works once | One per user; removed with the user |
 | `clients` | One app: `type`, `secret_hash`, `redirect_uris`, `allowed_scopes`, `grant_types`, `require_pkce`, `dynamic` (registered itself) | A confidential app has a secret; public and self-registered apps always use PKCE |

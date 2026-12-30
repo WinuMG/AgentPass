@@ -48,6 +48,15 @@ class AgentRulesTest {
     }
 
     @Test
+    void paymentsAlwaysNeedApproval() {
+        Registration r = new Registration("MediBot", OWNER.toString(), ALLOWED, List.of("doctors:read"),
+                List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), RESOURCES);
+
+        assertThat(check(r, owner(false)))
+                .containsEntry("riskyScopes", "payments:write always needs the person's approval");
+    }
+
+    @Test
     void theEndDateMustBeInTheFutureAndAtMostAYearAway() {
         assertThat(check(withExpiry(NOW.toString()), owner(false))).containsEntry("expiresAt", "Must be in the future");
         assertThat(check(withExpiry(in(Duration.ofDays(366))), owner(false)))
@@ -123,7 +132,7 @@ class AgentRulesTest {
     }
 
     private static Registration withExpiry(String expiresAt) {
-        return new Registration("MediBot", OWNER.toString(), ALLOWED, List.of(),
+        return new Registration("MediBot", OWNER.toString(), ALLOWED, List.of("payments:write"),
                 List.of("http://localhost:3000/callback"), expiresAt, RESOURCES);
     }
 
@@ -133,7 +142,7 @@ class AgentRulesTest {
     }
 
     private static Registration withResources(List<String> resources) {
-        return new Registration("MediBot", OWNER.toString(), ALLOWED, List.of(),
+        return new Registration("MediBot", OWNER.toString(), ALLOWED, List.of("payments:write"),
                 List.of("http://localhost:3000/callback"), in(Duration.ofDays(30)), resources);
     }
 

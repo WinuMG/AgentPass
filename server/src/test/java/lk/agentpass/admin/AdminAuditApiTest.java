@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.audit.AuditEvent;
 import lk.agentpass.audit.AuditEventType;
@@ -62,7 +63,7 @@ class AdminAuditApiTest {
     @BeforeEach
     void setUp() {
         User admin = newUser("admin");
-        jdbc.update("update users set is_admin = true where id = ?", admin.getId());
+        TestRoles.makeAdmin(jdbc, admin.getId());
         adminSession = session(admin);
         kasun = newUser("kasun");
     }

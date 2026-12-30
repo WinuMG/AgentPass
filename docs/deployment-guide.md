@@ -71,11 +71,11 @@ schema is created and updated when the server starts; several copies starting to
 There is no sign-up for admins. Create a normal account, then once, in the database:
 
 ```sql
-UPDATE users SET is_admin = TRUE WHERE email = 'you@example.com';
+INSERT INTO user_roles (user_id, role) SELECT id, 'ADMIN' FROM users WHERE email = 'you@example.com';
 ```
 
-Then add a passkey or 2-step login to that account; the console asks for it. Make a second admin the same way, so losing
-one phone locks nobody out.
+Then add a passkey or 2-step login to that account; the console asks for it. Make a second admin on the **Users**
+page of the console, so losing one phone locks nobody out. Developers and auditors get their role there too.
 
 ## Settings
 

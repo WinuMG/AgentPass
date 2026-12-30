@@ -42,10 +42,6 @@ public class User {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    /** May use the admin API (and console). Set by SQL; there is no endpoint that grants it. */
-    @Column(name = "is_admin", nullable = false)
-    private boolean admin;
-
     /** Switched off by an admin: no login of any kind, no tokens. */
     @Column(nullable = false)
     private boolean disabled;
@@ -104,10 +100,6 @@ public class User {
 
     public Instant getUpdatedAt() {
         return updatedAt;
-    }
-
-    public boolean isAdmin() {
-        return admin;
     }
 
     public boolean isDisabled() {

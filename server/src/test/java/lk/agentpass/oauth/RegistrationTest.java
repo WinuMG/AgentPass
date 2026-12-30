@@ -23,6 +23,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.SignupService;
@@ -240,7 +241,7 @@ class RegistrationTest {
                  "token_endpoint_auth_method": "client_secret_post"}""")
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.client_id");
         User admin = newUser();
-        jdbc.update("update users set is_admin = true where id = ?", admin.getId());
+        TestRoles.makeAdmin(jdbc, admin.getId());
         MockHttpSession adminSession = loggedIn(admin);
         adminSession.setAttribute(SessionKeys.LOGIN_METHOD, "passkey");
 

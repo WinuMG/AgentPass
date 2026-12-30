@@ -4,8 +4,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 import lk.agentpass.authn.totp.TotpService;
 import lk.agentpass.config.ConsoleSettings;
+import lk.agentpass.roles.Role;
+import lk.agentpass.roles.UserRoles;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,13 +28,15 @@ public class AccountController {
     private final TotpService totp;
     private final ConsoleSettings console;
     private final AccountActivity activity;
+    private final UserRoles userRoles;
 
     public AccountController(AccountStatus accounts, TotpService totp, ConsoleSettings console,
-            AccountActivity activity) {
+            AccountActivity activity, UserRoles userRoles) {
         this.accounts = accounts;
         this.totp = totp;
         this.console = console;
         this.activity = activity;
+        this.userRoles = userRoles;
     }
 
     @GetMapping("/api/account")
@@ -41,14 +46,14 @@ public class AccountController {
             return ApiProblems.problem(HttpStatus.UNAUTHORIZED, "not_logged_in", "Please log in");
         }
         HttpSession session = request.getSession(false);
-        boolean admin = user.get().isAdmin();
+        Set<Role> roles = userRoles.of(user.get().getId());
         return ResponseEntity.ok(new AccountView(
                 user.get().getEmail(),
                 (Instant) session.getAttribute(SessionKeys.AUTH_TIME),
                 (String) session.getAttribute(SessionKeys.LOGIN_METHOD),
                 totp.isEnabled(user.get().getId()),
-                admin,
-                admin ? console.url() : null,
+                roles.contains(Role.ADMIN),
+                roles.isEmpty() ? null : console.url(),
                 activity.connectedAgents(user.get().getId()),
                 activity.approvalsWaiting(user.get().getId())));
     }
@@ -60,8 +65,9 @@ public class AccountController {
      * @param authTime    when this session logged in
      * @param loginMethod how this session logged in
      * @param totpEnabled two-step login is on
-     * @param admin       the account is an admin (the console still asks for a strong login)
-     * @param consoleUrl  for admins only: where the admin console is; {@code null} for everyone else
+     * @param admin       the account is an administrator
+     * @param consoleUrl  where the console is, for an account with any console role (the console still asks for a
+     *                    strong login); {@code null} for everyone else
      * @param connectedAgents  AI agents allowed to act for the user right now
      * @param approvalsWaiting approval requests waiting for the user's answer
      */

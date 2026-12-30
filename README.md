@@ -314,19 +314,25 @@ There are no recovery codes yet. A user who loses their phone asks an admin, who
 
 ### Admin console
 
-The console (`console/`) uses the Admin API at `/admin/api/*`. It has no login form of its own: an admin logs in on
-the AgentPass login page, with a **passkey or password + 2-step verification**. A password-only login gets
-`403 strong_login_required`. There is no sign-up for admins; make the first one in the database:
+The console (`console/`) uses the Admin API at `/admin/api/*`. It has no login form of its own: a person with a
+console role logs in on the AgentPass login page, with a **passkey or password + 2-step verification**. A password-only
+login gets `403 strong_login_required`. There is no sign-up for admins; make the first one in the database, and give
+all other roles on the **Users** page:
 
 ```sql
-UPDATE users SET is_admin = TRUE WHERE email = 'you@example.com';
+INSERT INTO user_roles (user_id, role) SELECT id, 'ADMIN' FROM users WHERE email = 'you@example.com';
 ```
 
 **Logging in from the console:** "Open AgentPass login" opens `/login?to=console` in the same tab. After the login
-(and the 2-step code), an admin with a strong login is sent straight back to the console; everyone else lands on
-their Account page. The console's address comes from AgentPass's setting `AGENTPASS_CONSOLE_URL` (default
+(and the 2-step code), a person with a console role and a strong login is sent straight back to the console; everyone
+else lands on their Account page. The console's address comes from AgentPass's setting `AGENTPASS_CONSOLE_URL` (default
 `http://localhost:5173`; https, or plain http on localhost only), never from the link, so the login page cannot be
-used to send people to another site. Admins also find an **Open the admin console** button on their Account page.
+used to send people to another site. People with a role also find an **Open the admin console** button on their
+Account page.
+
+**Roles** ([ADR 0006](docs/adr/0006-console-roles.md)): an *administrator* may do everything, a *developer* registers
+agents of their own and sees only those, an *auditor* sees everything and changes nothing. A role that is given or
+taken away counts from the next request.
 
 The console relies on the session cookie (`SameSite=Lax`, HttpOnly), and the Admin API never allows CORS with
 cookies. In development Vite proxies `/admin/api` and `/api` to `AGENTPASS_URL` (default `http://localhost:8080`;

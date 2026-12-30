@@ -44,6 +44,7 @@ public class AgentService {
 
     private static final Logger LOG = LoggerFactory.getLogger(AgentService.class);
     private static final int ID_ATTEMPTS = 5;
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "createdAt");
     private static final int SLUG_LENGTH = 60;
     private static final char[] BASE32 = "abcdefghijklmnopqrstuvwxyz234567".toCharArray();
 
@@ -137,9 +138,19 @@ public class AgentService {
                 secret);
     }
 
+    /** Every agent, newest first. */
     @Transactional(readOnly = true)
     public List<AgentView> list() {
-        List<Agent> all = agents.findAll(Sort.by(Sort.Direction.DESC, "createdAt"));
+        return views(agents.findAll(NEWEST_FIRST));
+    }
+
+    /** The agents this account answers for, newest first. */
+    @Transactional(readOnly = true)
+    public List<AgentView> listOwnedBy(UUID ownerUserId) {
+        return views(agents.findByOwnerUserId(ownerUserId, NEWEST_FIRST));
+    }
+
+    private List<AgentView> views(List<Agent> all) {
         Map<UUID, User> owners = users.findAllById(all.stream().map(Agent::getOwnerUserId).distinct().toList())
                 .stream().collect(Collectors.toMap(User::getId, Function.identity()));
         Map<String, Client> agentClients = clients.findAllById(all.stream().map(Agent::getClientId).toList())

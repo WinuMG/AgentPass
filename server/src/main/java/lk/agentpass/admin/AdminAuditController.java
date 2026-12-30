@@ -8,10 +8,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lk.agentpass.audit.AuditEventType;
-import lk.agentpass.audit.AuditQueries;
 import lk.agentpass.audit.AuditQueries.Filter;
 import lk.agentpass.audit.AuditQueries.Row;
+import lk.agentpass.audit.AuditQueries;
 import lk.agentpass.audit.AuditResult;
+import lk.agentpass.roles.Permission;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,11 +39,13 @@ public class AdminAuditController {
     }
 
     @GetMapping("/admin/api/audit/options")
+    @RequiresPermission(Permission.AUDIT_READ)
     Options options() {
         return new Options(AuditEventType.names(), AuditResult.names());
     }
 
     @GetMapping("/admin/api/audit")
+    @RequiresPermission(Permission.AUDIT_READ)
     ResponseEntity<?> search(@RequestParam(defaultValue = "") String type,
             @RequestParam(defaultValue = "") String userId, @RequestParam(defaultValue = "") String agentId,
             @RequestParam(defaultValue = "") String from, @RequestParam(defaultValue = "") String to,

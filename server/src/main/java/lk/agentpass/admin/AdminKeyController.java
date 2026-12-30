@@ -7,6 +7,7 @@ import lk.agentpass.keys.KeyRotationException;
 import lk.agentpass.keys.KeyRotationService;
 import lk.agentpass.keys.KeyService.KeyInfo;
 import lk.agentpass.keys.KeyService.Promoted;
+import lk.agentpass.roles.Permission;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -45,21 +46,25 @@ public class AdminKeyController {
     }
 
     @GetMapping("/admin/api/keys")
+    @RequiresPermission(Permission.KEYS_READ)
     List<KeyInfo> list() {
         return rotation.list();
     }
 
     @PostMapping("/admin/api/keys/rotate")
+    @RequiresPermission(Permission.KEYS_MANAGE)
     ResponseEntity<KeyInfo> rotate(HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(rotation.rotate(adminId(request)));
     }
 
     @PostMapping("/admin/api/keys/promote")
+    @RequiresPermission(Permission.KEYS_MANAGE)
     Promoted promote(@RequestParam(defaultValue = "false") boolean force, HttpServletRequest request) {
         return rotation.promote(adminId(request), force);
     }
 
     @DeleteMapping("/admin/api/keys/{kid}")
+    @RequiresPermission(Permission.KEYS_MANAGE)
     ResponseEntity<?> delete(@PathVariable String kid, HttpServletRequest request) {
         if (!rotation.deleteRetired(adminId(request), kid)) {
             return ApiProblems.problem(HttpStatus.NOT_FOUND, "not_found", "No such key");

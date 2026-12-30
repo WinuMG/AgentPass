@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.SignupService;
@@ -60,7 +61,7 @@ class CorrelationIdTest {
                 + " and user_id = ?", UUID.class, user)).hasToString(id);
 
         User admin = signupService.signup("admin-" + UUID.randomUUID() + "@example.com", "correct horse battery");
-        jdbc.update("update users set is_admin = true where id = ?", admin.getId());
+        TestRoles.makeAdmin(jdbc, admin.getId());
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(SessionKeys.USER_ID, admin.getId());
         session.setAttribute(SessionKeys.AUTH_TIME, Instant.now());
