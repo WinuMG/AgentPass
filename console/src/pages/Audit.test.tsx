@@ -286,4 +286,22 @@ describe('Audit page', () => {
     expect(screen.queryByText(/NullPointerException/)).not.toBeInTheDocument()
     expect(screen.queryByText('Nothing has happened yet.')).not.toBeInTheDocument()
   })
+
+  it('opens one event from a link, and goes back to all of them', async () => {
+    const calls = server((call) =>
+      jsonResponse(200, page(call.url.searchParams.has('id') ? [DENIED] : [EXCHANGED, DENIED])),
+    )
+    const { user } = renderApp('/audit?id=2&type=login.success')
+
+    const panel = await screen.findByRole('complementary')
+    expect(panel).toHaveTextContent('risky_scope')
+    const asked = searches(calls).at(-1)!.url.searchParams
+    expect(asked.get('id')).toBe('2')
+    expect(asked.has('type')).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: 'Show all events' }))
+    expect(await screen.findByTestId('audit-row-1')).toBeInTheDocument()
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/audit$/)
+  })
 })

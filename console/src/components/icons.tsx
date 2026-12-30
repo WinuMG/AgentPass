@@ -79,6 +79,22 @@ export const RulesIcon = (props: IconProps) => (
   </Icon>
 )
 
+export const ShieldAlertIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 3 4 6v6c0 4.5 3.2 7.8 8 9 4.8-1.2 8-4.5 8-9V6z" />
+    <path d="M12 8v4" />
+    <path d="M12 16h.01" />
+  </Icon>
+)
+
+export const FlaskIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M9 3h6" />
+    <path d="M10 3v6L4.8 18a2 2 0 0 0 1.7 3h11a2 2 0 0 0 1.7-3L14 9V3" />
+    <path d="M7.5 15h9" />
+  </Icon>
+)
+
 export const ListIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M8 6h13" />
