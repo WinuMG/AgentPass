@@ -79,7 +79,6 @@ Measured on 24 December 2026 on one laptop (Core i7-13620H, 16 GB). Nothing here
 | Whoever runs it | [Deployment guide](docs/deployment-guide.md): settings, https, backups, updates, alarms |
 | Architects and security reviewers | [Architecture](docs/architecture.md), [threat model](docs/threat-model.md), [decision records](docs/adr), [database schema](docs/database-schema.md) |
 | Everyone | [Known limitations](docs/known-limitations.md), [release notes](docs/release-notes.md) |
-| Planning the full product | [SaaS guide](docs/saas-guide/README.md): requirements, web pages, design, 13-week plan, work packages and handover plan ([PDF](AgentPass_SaaS_Guide.pdf)) |
 | Acceptance | [Proof for every requirement](docs/acceptance.md), [final audit](docs/final-audit/12-final-handover-report.md), [earlier hardening review](docs/review/system-hardening/10-production-readiness-report.md) |
 
 ## Repository layout
