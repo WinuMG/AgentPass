@@ -51,9 +51,12 @@ describe('AccountPage', () => {
     expect(await screen.findByRole('link', { name: /0\s*No agents yet/ })).toBeInTheDocument()
   })
 
-  it('gives an admin a button to the admin console', async () => {
+  it.each([
+    ['an admin', true],
+    ['a developer or an auditor', false],
+  ])('gives %s a button to the admin console', async (_who, admin) => {
     mockFetch(
-      jsonResponse(200, { ...ACCOUNT, admin: true, consoleUrl: 'http://localhost:5174' }),
+      jsonResponse(200, { ...ACCOUNT, admin, consoleUrl: 'http://localhost:5174' }),
       jsonResponse(200, []),
     )
 

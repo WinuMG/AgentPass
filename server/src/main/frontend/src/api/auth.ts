@@ -25,9 +25,9 @@ export interface Account {
   loginMethod: string
   /** Two-step verification (an authenticator app code after the password) is on. */
   totpEnabled: boolean
-  /** An admin account (the console still needs a passkey or 2-step login). */
+  /** An administrator. Developers and auditors are not, but have a consoleUrl too. */
   admin: boolean
-  /** Where the admin console is; only for admins, otherwise null. */
+  /** Where the admin console is; only for accounts with a console role, otherwise null. */
   consoleUrl: string | null
   /** AI agents allowed to act for the user right now (the Connected agents page). */
   connectedAgents: number
