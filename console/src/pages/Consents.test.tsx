@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { ConsentView } from '../api/consents.ts'
-import { fakeServer, giveCsrfCookie, goBack, jsonResponse, renderApp } from '../test/helpers.tsx'
+import { answerDialog, fakeServer, giveCsrfCookie, goBack, jsonResponse, renderApp } from '../test/helpers.tsx'
 
 function consent(overrides: Partial<ConsentView> = {}): ConsentView {
   return {
@@ -94,12 +94,11 @@ describe('Consents page', () => {
       }
       return jsonResponse(200, page(revoked ? [] : [consent()]))
     })
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { user } = renderApp('/consents')
 
     await user.click(await screen.findByRole('button', { name: 'Revoke MediBot for kasun@example.com' }))
+    await answerDialog(user, 'Revoke', 'It stops at once')
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('It stops at once'))
     expect(await screen.findByRole('status')).toHaveTextContent('MediBot can no longer act for kasun@example.com.')
     expect(await screen.findByText('No agent may act for anyone right now.')).toBeInTheDocument()
     expect(calls.find((call) => call.method === 'POST')!.path).toBe(
@@ -109,10 +108,10 @@ describe('Consents page', () => {
 
   it('does nothing when "Are you sure?" is cancelled', async () => {
     const calls = fakeServer(() => jsonResponse(200, page([consent()])))
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     const { user } = renderApp('/consents')
 
     await user.click(await screen.findByRole('button', { name: 'Revoke MediBot for kasun@example.com' }))
+    await answerDialog(user, 'Cancel')
 
     expect(calls.every((call) => call.method === 'GET')).toBe(true)
   })

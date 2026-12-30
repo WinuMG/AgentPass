@@ -1,7 +1,7 @@
-import { render } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { render, screen, within } from '@testing-library/react'
+import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
 import App from '../App.tsx'
 
 /** A JSON answer like the server sends. Problems use application/problem+json. */
@@ -46,4 +46,13 @@ export function renderApp(url: string) {
     </MemoryRouter>,
   )
   return { user, ...view }
+}
+
+/** Answers the open "Are you sure?" with one of its buttons, after checking what it says. */
+export async function answerDialog(user: UserEvent, button: string, text?: string): Promise<void> {
+  const dialog = await screen.findByRole('dialog')
+  if (text !== undefined) {
+    expect(dialog).toHaveTextContent(text)
+  }
+  await user.click(within(dialog).getByRole('button', { name: button }))
 }

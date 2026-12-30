@@ -1,5 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError, messageOf } from '../api/client.ts'
+import { Alert } from './Alert.tsx'
+import { Dialog } from './Dialog.tsx'
 
 interface ConfirmDeleteDialogProps {
   /** For example "Delete Demo app?". */
@@ -18,22 +20,16 @@ interface ConfirmDeleteDialogProps {
 }
 
 /**
- * "Are you sure?" for something that cannot be undone. The admin types the id to unlock the button. A native modal
- * dialog: focus stays inside, Escape cancels (not while deleting).
+ * "Are you sure?" for something that cannot be undone. The admin types the id to unlock the button. Escape cancels
+ * (not while deleting).
  */
 export function ConfirmDeleteDialog(props: ConfirmDeleteDialogProps) {
   const { title, children, confirmText, buttonLabel, onConfirm, onClose, onDeleted } = props
   const ids = useId()
-  const dialog = useRef<HTMLDialogElement>(null)
+  const field = useRef<HTMLInputElement>(null)
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
 
   async function remove() {
     if (busy || typed !== confirmText) {
@@ -55,50 +51,42 @@ export function ConfirmDeleteDialog(props: ConfirmDeleteDialogProps) {
   }
 
   return (
-    <dialog
-      ref={dialog}
-      className="dialog"
-      aria-labelledby={`${ids}-title`}
-      aria-describedby={`${ids}-text`}
+    <Dialog
+      title={title}
+      first={field}
+      busy={busy}
       onClose={onClose}
-      onCancel={(event) => {
-        if (busy) {
-          event.preventDefault()
-        }
-      }}
+      actions={
+        <>
+          <button
+            type="button"
+            className="button danger-fill"
+            disabled={busy || typed !== confirmText}
+            onClick={() => void remove()}
+          >
+            {busy ? 'Deleting…' : buttonLabel}
+          </button>
+          <button type="button" className="button" disabled={busy} onClick={onClose}>
+            Cancel
+          </button>
+        </>
+      }
     >
-      <h2 id={`${ids}-title`}>{title}</h2>
-      <div id={`${ids}-text`}>{children}</div>
+      {children}
       <div className="field">
         <label htmlFor={`${ids}-confirm`}>
           Type <code>{confirmText}</code> to confirm
         </label>
         <input
           id={`${ids}-confirm`}
+          ref={field}
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
           autoComplete="off"
           spellCheck={false}
         />
       </div>
-      {error && (
-        <p className="alert error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="actions">
-        <button
-          type="button"
-          className="button danger"
-          disabled={busy || typed !== confirmText}
-          onClick={() => void remove()}
-        >
-          {busy ? 'Deleting…' : buttonLabel}
-        </button>
-        <button type="button" className="button" disabled={busy} onClick={() => dialog.current?.close()}>
-          Cancel
-        </button>
-      </div>
-    </dialog>
+      {error && <Alert tone="error">{error}</Alert>}
+    </Dialog>
   )
 }

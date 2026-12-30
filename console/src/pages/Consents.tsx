@@ -4,6 +4,7 @@ import { CONSENT_PAGE_SIZE, listConsents, revokeConsent, type ConsentView } from
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { EmailSearch } from '../components/EmailSearch.tsx'
 import { Pager } from '../components/Pager.tsx'
+import { useConfirm } from '../lib/useConfirm.tsx'
 import { useLatest } from '../lib/useLatest.ts'
 import { useListParams } from '../lib/useListParams.ts'
 
@@ -23,6 +24,7 @@ export default function Consents() {
   const [message, setMessage] = useState<AlertMessage | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [reloads, setReloads] = useState(0)
+  const { ask, dialog } = useConfirm()
   const { result, loading } = useLatest(
     JSON.stringify([search, status, page, reloads]),
     (signal) => listConsents(status, search, page, signal),
@@ -30,10 +32,13 @@ export default function Consents() {
   )
 
   async function revoke(consent: ConsentView) {
-    const question =
-      `Revoke what ${consent.userEmail} allowed ${consent.agentName}? It stops at once; ` +
-      'the user can allow it again later.'
-    if (busyId !== null || !window.confirm(question)) {
+    const question = {
+      title: `Revoke what ${consent.userEmail} allowed ${consent.agentName}?`,
+      text: 'It stops at once. The user can allow it again later.',
+      yes: 'Revoke',
+      danger: true,
+    }
+    if (busyId !== null || !(await ask(question))) {
       return
     }
     setBusyId(consent.id)
@@ -80,7 +85,7 @@ export default function Consents() {
 
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
 
-      <div className="table-wrap" aria-busy={loading}>
+      <div className="table-wrap" aria-busy={loading} role="region" aria-label="Consents" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -138,6 +143,7 @@ export default function Consents() {
         </table>
       </div>
 
+      {dialog}
       {result && <Pager page={page} pageSize={CONSENT_PAGE_SIZE} total={result.total} onPage={goToPage} />}
     </section>
   )

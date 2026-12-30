@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { agent } from '../test/agents.ts'
-import { fakeServer, giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
+import { answerDialog, fakeServer, giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
 
 function rowOf(name: string): HTMLElement {
   return screen.getByRole('rowheader', { name }).closest('tr')!
@@ -47,12 +47,11 @@ describe('Agents page', () => {
       }
       return jsonResponse(200, [agent({ status: suspended ? 'suspended' : 'active' })])
     })
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { user } = renderApp('/agents')
 
     await user.click(await screen.findByRole('button', { name: 'Suspend MediBot' }))
+    await answerDialog(user, 'Suspend', 'stops at once')
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('stops at once'))
     expect(await screen.findByRole('status')).toHaveTextContent('MediBot is suspended.')
     expect(await screen.findByRole('button', { name: 'Activate MediBot' })).toBeInTheDocument()
     expect(calls.find((call) => call.method === 'POST')!.path).toBe(
@@ -62,10 +61,10 @@ describe('Agents page', () => {
 
   it('does nothing when "Are you sure?" is cancelled', async () => {
     const calls = fakeServer(() => jsonResponse(200, [agent({ status: 'suspended' })]))
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     const { user } = renderApp('/agents')
 
     await user.click(await screen.findByRole('button', { name: 'Activate MediBot' }))
+    await answerDialog(user, 'Cancel')
 
     expect(calls.every((call) => call.method === 'GET')).toBe(true)
   })
@@ -77,10 +76,10 @@ describe('Agents page', () => {
         ? jsonResponse(409, { status: 409, code: 'agent_expired', detail: "This agent's permission has ended" })
         : jsonResponse(200, [agent({ status: 'suspended' })]),
     )
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { user } = renderApp('/agents')
 
     await user.click(await screen.findByRole('button', { name: 'Activate MediBot' }))
+    await answerDialog(user, 'Activate')
 
     expect(await screen.findByRole('alert')).toHaveTextContent("This agent's permission has ended")
   })
@@ -92,12 +91,11 @@ describe('Agents page', () => {
         ? jsonResponse(200, { agent: agent(), clientSecret: 'new-agent-secret' })
         : jsonResponse(200, [agent()]),
     )
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { user } = renderApp('/agents')
 
     await user.click(await screen.findByRole('button', { name: 'Rotate secret of MediBot' }))
+    await answerDialog(user, 'Make a new secret', 'The old secret stops working at once')
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('The old secret stops working at once'))
     expect(await screen.findByLabelText('Secret')).toHaveValue('new-agent-secret')
     expect(screen.getByText('agent-medibot-x7k2')).toBeInTheDocument()
     expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
@@ -113,10 +111,10 @@ describe('Agents page', () => {
 
   it('keeps the old secret when "Are you sure?" is cancelled', async () => {
     const calls = fakeServer(() => jsonResponse(200, [agent()]))
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     const { user } = renderApp('/agents')
 
     await user.click(await screen.findByRole('button', { name: 'Rotate secret of MediBot' }))
+    await answerDialog(user, 'Cancel')
 
     expect(calls.every((call) => call.method === 'GET')).toBe(true)
   })

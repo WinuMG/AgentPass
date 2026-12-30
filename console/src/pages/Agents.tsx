@@ -13,6 +13,7 @@ import {
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
 import { SecretOnce } from '../components/SecretOnce.tsx'
+import { useConfirm } from '../lib/useConfirm.tsx'
 import { useLatest } from '../lib/useLatest.ts'
 
 const STATUS_TEXT: Record<AgentView['status'], string> = {
@@ -30,6 +31,7 @@ export default function Agents() {
   // A new secret lives only here, in memory, until "I have saved it" (or leaving the page) drops it.
   const [rotated, setRotated] = useState<AgentSecret | null>(null)
   const [reloads, setReloads] = useState(0)
+  const { ask, dialog } = useConfirm()
 
   const { result: agents, loading } = useLatest(String(reloads), listAgents, (error) =>
     setMessage({ tone: 'error', text: messageOf(error) }),
@@ -38,9 +40,14 @@ export default function Agents() {
   async function change(agent: AgentView, action: 'suspend' | 'activate') {
     const question =
       action === 'suspend'
-        ? `Suspend ${agent.name}? It stops at once: no new tokens, and the tokens it has stop working.`
-        : `Activate ${agent.name} again?`
-    if (busyId !== null || !window.confirm(question)) {
+        ? {
+            title: `Suspend ${agent.name}?`,
+            text: 'It stops at once: no new tokens, and the tokens it has stop working. You can activate it again.',
+            yes: 'Suspend',
+            danger: true,
+          }
+        : { title: `Activate ${agent.name} again?`, text: 'It can act for its users again at once.', yes: 'Activate' }
+    if (busyId !== null || !(await ask(question))) {
       return
     }
     setBusyId(agent.id)
@@ -60,10 +67,13 @@ export default function Agents() {
   }
 
   async function rotate(agent: AgentView) {
-    const question =
-      `Make a new secret for ${agent.name}? The old secret stops working at once: ` +
-      'the agent must get the new one before it can act again.'
-    if (busyId !== null || !window.confirm(question)) {
+    const question = {
+      title: `Make a new secret for ${agent.name}?`,
+      text: 'The old secret stops working at once: the agent must get the new one before it can act again.',
+      yes: 'Make a new secret',
+      danger: true,
+    }
+    if (busyId !== null || !(await ask(question))) {
       return
     }
     setBusyId(agent.id)
@@ -207,6 +217,7 @@ export default function Agents() {
         </div>
       )}
 
+      {dialog}
       {deleting && (
         <ConfirmDeleteDialog
           title={`Delete ${deleting.name}?`}
