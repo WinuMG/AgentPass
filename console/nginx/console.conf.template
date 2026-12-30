@@ -25,8 +25,9 @@ server {
         include /etc/nginx/security-headers.conf;
     }
 
-    # The login page is AgentPass's own. A fixed address from the settings, never from the request.
+    # The login and account pages are AgentPass's own. Fixed addresses from the settings, never from the request.
     location = /login { return 302 ${AGENTPASS_PUBLIC_URL}/login$is_args$args; }
+    location = /account { return 302 ${AGENTPASS_PUBLIC_URL}/account; }
 
     location /admin/api/ { proxy_pass ${AGENTPASS_UPSTREAM}; }
     location /api/ { proxy_pass ${AGENTPASS_UPSTREAM}; }

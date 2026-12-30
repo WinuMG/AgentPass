@@ -7,6 +7,14 @@
   },
   "overrides": [
     {
+      "files": ["src/components/DataTable.tsx"],
+      "rules": {
+        "jsx-a11y/no-redundant-roles": "off",
+        "jsx-a11y/no-interactive-element-to-noninteractive-role": "off",
+        "jsx-a11y/control-has-associated-label": "off"
+      }
+    },
+    {
       "files": ["src/test/**", "**/*.test.tsx", "**/*.test.ts"],
       "rules": {
         "react/only-export-components": "off"

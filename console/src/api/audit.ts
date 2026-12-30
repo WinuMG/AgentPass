@@ -43,8 +43,13 @@ export interface AuditFilter {
 
 export const AUDIT_PAGE_SIZE = 50
 
-export function searchAudit(filter: AuditFilter, page: number, signal?: AbortSignal): Promise<Page<AuditRow>> {
-  const query = new URLSearchParams({ page: String(page), size: String(AUDIT_PAGE_SIZE) })
+export function searchAudit(
+  filter: AuditFilter,
+  page: number,
+  signal?: AbortSignal,
+  size = AUDIT_PAGE_SIZE,
+): Promise<Page<AuditRow>> {
+  const query = new URLSearchParams({ page: String(page), size: String(size) })
   for (const [name, value] of Object.entries(filter)) {
     if (value) {
       query.set(name, value)
@@ -52,6 +57,10 @@ export function searchAudit(filter: AuditFilter, page: number, signal?: AbortSig
   }
   return adminGet(`/audit?${query.toString()}`, signal)
 }
+
+/** Only how many events match. */
+export const countAudit = (filter: AuditFilter, signal?: AbortSignal) =>
+  searchAudit(filter, 0, signal, 1).then((found) => found.total)
 
 export const getAuditOptions = (signal?: AbortSignal) => adminGet<AuditOptions>('/audit/options', signal)
 
