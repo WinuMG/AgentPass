@@ -39,7 +39,7 @@ not enough. Your technical team makes the first admin ([deployment guide](deploy
 |---|---|
 | **Users** | Find someone by email. *Disable* logs them out everywhere at once and can be undone. *Reset 2-step* helps someone who lost their phone: check who they are first. *Delete* is final: you type the email to confirm. Someone who owns AI agents cannot be deleted before those agents are. |
 | **Apps** | Register an app that logs people in. Its secret is shown **once**: copy it then. *Rotate secret* makes a new one and the old one stops at once. *Self-registered* apps added themselves; delete the ones you do not know. |
-| **Agents** | Register an AI agent: who owns it, what it may ever do, which of those are *risky* (the user approves each time), which API it is for, and the day its permission ends. *Suspend* stops it at once and can be undone. *Rotate secret* gives it a new secret and ends the old one. |
+| **Agents** | Register an AI agent: who owns it, what it may ever do, which of those are *risky* (the user approves each time), which API it is for, and the day its permission ends. *Suspend* stops it at once and asks for the reason. *Activate* lets it act again, but its users must log in to it again, and an approval that was waiting has to be asked for again. *Rotate secret* gives it a new secret and ends the old one. |
 | **Consents** | Who allowed which agent to do what, until when. *Revoke* ends one. |
 | **Audit log** | Everything that happened, newest first. Red rows were refused or blocked. *Details* shows who, which agent, and the request id your technical team can look up. |
 

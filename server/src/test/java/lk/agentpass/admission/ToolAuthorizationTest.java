@@ -27,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import lk.agentpass.TestcontainersConfiguration;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.agents.AgentService;
 import lk.agentpass.agents.AgentService.Registered;
 import lk.agentpass.authn.SignupService;
@@ -79,6 +80,9 @@ class ToolAuthorizationTest {
     private TokenService tokens;
 
     @Autowired
+    private AgentAccess agents;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     @MockitoSpyBean
@@ -94,7 +98,7 @@ class ToolAuthorizationTest {
     @BeforeEach
     void setUp() throws Exception {
         fixture = new AgentFixture(mvc, agentService);
-        tools = new ToolCheckFixture(mvc, tokens, jdbc);
+        tools = new ToolCheckFixture(mvc, tokens, agents, jdbc);
         kasun = signupService.signup("kasun-" + UUID.randomUUID() + "@example.com", "correct horse battery");
         kasunSession = loggedIn(kasun);
         medibot = fixture.registerMediBot(kasun);
@@ -206,10 +210,10 @@ class ToolAuthorizationTest {
 
     @Test
     void aPaymentWithoutAnApprovalAsksForOneWhateverTheAgentWasRegisteredWith() throws Exception {
-        String clientId = medibot.agent().clientId();
         UUID consent = jdbc.queryForObject("select id from consents where agent_id = ?", UUID.class,
                 medibot.agent().id());
-        String token = tokens.issueDelegatedToken(kasun.getId(), clientId, AgentFixture.RESOURCE,
+        String token = tokens.issueDelegatedToken(kasun.getId(),
+                agents.agentOf(medibot.agent().clientId()).orElseThrow(), AgentFixture.RESOURCE,
                 List.of("payments:write"), consent, null, Instant.now().plus(Duration.ofHours(1))).value();
         // As version 1.0 allowed it: an agent that may pay, and never has to ask.
         jdbc.update("update agents set risky_scopes = '{}' where id = ?", medibot.agent().id());

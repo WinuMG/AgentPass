@@ -405,6 +405,10 @@ console's **Agents** page or with `POST /admin/api/agents`.
 - An agent acting as itself (`client_credentials`) never gets a risky scope or a scope that means a person.
 - An agent's client is listed on the Apps page but can only be changed on the Agents page; the Apps API answers
   `409 agent_client`. App ids may not start with `agent-`.
+- **Suspending is final for what the agent holds.** Tokens and waiting approvals from before never work again, also
+  after the agent is activated: each carries the agent's number (claim `gen`), and suspending changes the number
+  ([ADR 0008](docs/adr/0008-agent-generation.md)). The agent's users log in to it again. Suspending needs a reason,
+  which is kept in the audit log.
 
 **Agent consent** (FR-11): when a user logs in through an agent, the consent page asks "Allow MediBot to act for
 you?" with the agent's owner, the scopes, the risky actions it will ask about each time (never allowed here), and a

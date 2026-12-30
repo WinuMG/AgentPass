@@ -241,8 +241,8 @@ public class CibaController {
         // 5. The ticket (in the agent's order of allowed scopes, like every other token)
         List<String> scopes = agent.getAllowedScopes().stream().filter(requested::contains)
                 .filter(api.get().scopes()::contains).toList();
-        Optional<Created> created = requests.create(new NewRequest(agent.getClientId(), agent.getId(), userId,
-                consent.get().getId(), scopes, resource, message.get(), details));
+        Optional<Created> created = requests.create(new NewRequest(agent.getClientId(), agent.getId(),
+                agent.getAuthGeneration(), userId, consent.get().getId(), scopes, resource, message.get(), details));
         if (created.isEmpty()) {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_request", "too_many_pending",
                     "Too many approval requests are waiting for this user");

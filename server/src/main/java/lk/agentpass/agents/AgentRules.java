@@ -23,6 +23,7 @@ public final class AgentRules {
 
     static final int MAX_NAME_LENGTH = 100;
     static final int MAX_RESOURCES = 5;
+    static final int MAX_REASON_LENGTH = 200;
     /** An agent's permission always ends, and never more than a year ahead: the owner must renew it. */
     static final Duration MAX_LIFETIME = Duration.ofDays(365);
     /**
@@ -150,5 +151,19 @@ public final class AgentRules {
             errors.put("expiresAt", "At most one year from now");
         }
         return errors;
+    }
+
+    /** What is wrong with the reason for suspending an agent, or empty: 1 to 200 characters of plain text. */
+    public static Optional<String> reasonProblem(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return Optional.of("Say why this agent is suspended");
+        }
+        if (reason.strip().length() > MAX_REASON_LENGTH) {
+            return Optional.of("At most " + MAX_REASON_LENGTH + " characters");
+        }
+        // Control and invisible direction characters could make the audit log show something else than it holds.
+        boolean plain = reason.strip().codePoints().noneMatch(c -> Character.isISOControl(c)
+                || Character.getType(c) == Character.FORMAT || Character.getType(c) == Character.SURROGATE);
+        return plain ? Optional.empty() : Optional.of("Only plain text on one line");
     }
 }

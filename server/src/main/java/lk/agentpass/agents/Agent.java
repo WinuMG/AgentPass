@@ -57,6 +57,10 @@ public class Agent {
     @Column(nullable = false, length = 20)
     private AgentStatus status;
 
+    /** Goes into every token and approval of this agent; suspending adds 1, so the older ones never work again. */
+    @Column(name = "auth_generation", nullable = false)
+    private long authGeneration = 1;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -92,8 +96,15 @@ public class Agent {
         return status.value();
     }
 
-    void changeStatus(AgentStatus next) {
-        status = next;
+    /** Stops the agent. What was made for it until now stays dead, also after {@link #activate}. */
+    void suspend() {
+        status = AgentStatus.SUSPENDED;
+        authGeneration++;
+    }
+
+    /** Lets the agent act again, with new tokens only. */
+    void activate() {
+        status = AgentStatus.ACTIVE;
     }
 
     void allowResources(List<String> resources) {
@@ -139,6 +150,11 @@ public class Agent {
 
     public AgentStatus getStatus() {
         return status;
+    }
+
+    /** The number a token or approval must carry to be good now (ADR 0008). */
+    public long getAuthGeneration() {
+        return authGeneration;
     }
 
     public Instant getCreatedAt() {

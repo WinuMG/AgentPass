@@ -25,10 +25,11 @@ import java.util.UUID;
  *                  active once only
  * @param authorizationDetails what exactly a single-use token was approved for (RFC 9396, e.g. one payment), or
  *                  {@code null}
+ * @param agentGeneration the agent's number when the token was made ({@code gen}, ADR 0008), or {@code null}
  */
 public record VerifiedAccessToken(String subject, String clientId, Set<String> scopes, String jti, Instant issuedAt,
         Instant expiresAt, List<String> audience, String actor, UUID consentId, boolean singleUse,
-        List<Map<String, Object>> authorizationDetails) {
+        List<Map<String, Object>> authorizationDetails, Long agentGeneration) {
 
     public VerifiedAccessToken {
         // Keeps the token's order: introspection answers echo the scope string as it was issued.

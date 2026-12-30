@@ -19,6 +19,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import lk.agentpass.agents.Agent;
 import lk.agentpass.authn.User;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.keys.KeyService;
@@ -43,6 +44,11 @@ public class TokenService {
     public static final String ACTOR = "act";
     /** The agent consent a token stands on; revoking it stops the token at once. */
     public static final String CONSENT_ID = "cid";
+    /**
+     * The agent's number when the token was made ({@link Agent#getAuthGeneration}, ADR 0008): a token with another
+     * number than the agent has now was made before a suspension and is never good again.
+     */
+    public static final String AGENT_GENERATION = "gen";
     /** A token that works for one action only: {@code /introspect} says "active" for it once (CIBA, FR-13). */
     public static final String SINGLE_USE = "single_use";
     /** RFC 9396: exactly what a single-use token was approved for (the one payment), when the agent named it. */
@@ -68,33 +74,22 @@ public class TokenService {
     /**
      * An access token for what the user allowed with this code; for an agent never longer than the consent, and it
      * carries the consent id ({@code cid}) so revoking the consent stops it at once.
+     *
+     * @param scopes the scopes the token may really hold: for a code bound to an API ({@code resource}) only the
+     *               scopes that API accepts ({@link ApiScopes}), and its {@code aud} is that API instead of the app
+     * @param agent  the agent the code was given to, exactly as it was when {@code AgentAccess.mayAct} said yes;
+     *               {@code null} for an app that is not an agent
      */
-    public AccessToken issueAccessToken(AuthorizationCode code) {
-        return issueAccessToken(code, code.scopes());
-    }
-
-    /**
-     * The same, with the scopes the token may really hold: for a code bound to an API ({@code resource}) only the
-     * scopes that API accepts ({@link ApiScopes}), and its {@code aud} is that API instead of the app.
-     */
-    public AccessToken issueAccessToken(AuthorizationCode code, List<String> scopes) {
-        return issueAccessToken(code, scopes, null);
-    }
-
-    /**
-     * @param jti the token's id, chosen by the caller so it can be recorded first (a refresh token row), or
-     *            {@code null} for a new random one
-     */
-    public AccessToken issueAccessToken(AuthorizationCode code, List<String> scopes, String jti) {
+    public AccessToken issueAccessToken(AuthorizationCode code, List<String> scopes, Agent agent) {
         JWTClaimsSet.Builder claims = baseClaims(code.userId().toString(), code.clientId(), scopes, code.authTime(),
-                jti);
+                null);
         if (code.resource() != null) {
             claims.audience(code.resource());
         }
         if (code.consentId() != null) {
             claims.claim(CONSENT_ID, code.consentId().toString());
         }
-        return sign(claims, accessTokenTtl, code.notAfter(), String.join(" ", scopes));
+        return sign(withGeneration(claims, agent), accessTokenTtl, code.notAfter(), String.join(" ", scopes));
     }
 
     /** Whether a token limited by {@code notAfter} (the end of a consent) can still be issued now. */
@@ -105,13 +100,14 @@ public class TokenService {
     /**
      * A delegated token (RFC 8693, Token Exchange): the agent acts for the user at one API.
      *
+     * @param agent     the agent, exactly as it was when {@code AgentAccess.mayAct} said yes
      * @param resource  the API it is for ({@code aud})
      * @param consentId the user's consent ({@code cid}); revoking it stops this token at once
      * @param notAfter  the latest expiry allowed (consent end, agent end, subject token end); must be in the future
      */
-    public AccessToken issueDelegatedToken(UUID userId, String agentClientId, String resource, List<String> scopes,
+    public AccessToken issueDelegatedToken(UUID userId, Agent agent, String resource, List<String> scopes,
             UUID consentId, Instant authTime, Instant notAfter) {
-        return sign(delegatedClaims(userId, agentClientId, resource, scopes, consentId, authTime), delegatedTokenTtl,
+        return sign(delegatedClaims(userId, agent, resource, scopes, consentId, authTime), delegatedTokenTtl,
                 notAfter, String.join(" ", scopes));
     }
 
@@ -119,20 +115,14 @@ public class TokenService {
      * A delegated token for one risky action the user approved (CIBA): it lives only minutes and says
      * {@code "single_use": true}, so {@code /introspect} answers "active" for it once only.
      *
+     * @param agent    the agent, exactly as it was when {@code AgentAccess.mayAct} said yes
      * @param lifetime how long the token lives at most (still never past {@code notAfter})
-     */
-    public AccessToken issueSingleUseToken(UUID userId, String agentClientId, String resource, List<String> scopes,
-            UUID consentId, Instant notAfter, Duration lifetime) {
-        return issueSingleUseToken(userId, agentClientId, resource, scopes, consentId, notAfter, lifetime, null);
-    }
-
-    /**
      * @param authorizationDetails what exactly the user approved (RFC 9396, e.g. one payment), signed into the token
      *                             so the API can compare it with what it is asked to do; {@code null} for none
      */
-    public AccessToken issueSingleUseToken(UUID userId, String agentClientId, String resource, List<String> scopes,
+    public AccessToken issueSingleUseToken(UUID userId, Agent agent, String resource, List<String> scopes,
             UUID consentId, Instant notAfter, Duration lifetime, List<Map<String, Object>> authorizationDetails) {
-        JWTClaimsSet.Builder claims = delegatedClaims(userId, agentClientId, resource, scopes, consentId, null)
+        JWTClaimsSet.Builder claims = delegatedClaims(userId, agent, resource, scopes, consentId, null)
                 .claim(SINGLE_USE, true);
         if (authorizationDetails != null) {
             claims.claim(AUTHORIZATION_DETAILS, authorizationDetails);
@@ -140,52 +130,55 @@ public class TokenService {
         return sign(claims, lifetime, notAfter, String.join(" ", scopes));
     }
 
-    private JWTClaimsSet.Builder delegatedClaims(UUID userId, String agentClientId, String resource,
+    private JWTClaimsSet.Builder delegatedClaims(UUID userId, Agent agent, String resource,
             List<String> scopes, UUID consentId, Instant authTime) {
-        return baseClaims(userId.toString(), agentClientId, scopes, authTime, null)
+        JWTClaimsSet.Builder claims = baseClaims(userId.toString(), agent.getClientId(), scopes, authTime, null)
                 .audience(resource)
-                .claim(ACTOR, Map.of("sub", agentClientId))
+                .claim(ACTOR, Map.of("sub", agent.getClientId()))
                 .claim(CONSENT_ID, consentId.toString());
+        return withGeneration(claims, agent);
+    }
+
+    private static JWTClaimsSet.Builder withGeneration(JWTClaimsSet.Builder claims, Agent agent) {
+        return agent == null ? claims : claims.claim(AGENT_GENERATION, agent.getAuthGeneration());
     }
 
     /**
-     * An access token, for any grant.
+     * A client's token for itself (client credentials): {@code sub} is the client and no person is behind it.
+     *
+     * @param audience the API the token is for (RFC 8707, {@code aud}), or {@code null} for the app itself
+     * @param agent    the agent, exactly as it was when {@code AgentAccess.mayAct} said yes; {@code null} for an app
+     */
+    public AccessToken issueMachineToken(String clientId, List<String> scopes, String audience, Agent agent) {
+        JWTClaimsSet.Builder claims = baseClaims(clientId, clientId, scopes, null, null);
+        if (audience != null) {
+            claims.audience(audience);
+        }
+        return sign(withGeneration(claims, agent), accessTokenTtl, null, String.join(" ", scopes));
+    }
+
+    /**
+     * An access token of an app, never of an agent.
      *
      * @param subject  the user id, or the client id when no person is involved (client credentials)
      * @param authTime when the user logged in, or {@code null} when no person is involved
      */
     public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime) {
-        return issueAccessToken(subject, clientId, scopes, authTime, null);
-    }
-
-    /**
-     * @param notAfter the latest expiry allowed (the end of an agent consent), or {@code null} for the normal
-     *                 lifetime; must be in the future
-     */
-    public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime,
-            Instant notAfter) {
-        return issueAccessToken(subject, clientId, scopes, authTime, notAfter, null);
+        return issueAccessToken(subject, clientId, scopes, authTime, null, null);
     }
 
     /**
      * @param audience the API the token is for (RFC 8707, {@code aud}), or {@code null} for the app itself
+     * @param jti      the token's id, chosen by the caller so it can be recorded first (a refresh token row), or
+     *                 {@code null} for a new random one
      */
     public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime,
-            Instant notAfter, String audience) {
-        return issueAccessToken(subject, clientId, scopes, authTime, notAfter, audience, null);
-    }
-
-    /**
-     * @param jti the token's id, chosen by the caller so it can be recorded first (a refresh token row), or
-     *            {@code null} for a new random one
-     */
-    public AccessToken issueAccessToken(String subject, String clientId, List<String> scopes, Instant authTime,
-            Instant notAfter, String audience, String jti) {
+            String audience, String jti) {
         JWTClaimsSet.Builder claims = baseClaims(subject, clientId, scopes, authTime, jti);
         if (audience != null) {
             claims.audience(audience);
         }
-        return sign(claims, accessTokenTtl, notAfter, String.join(" ", scopes));
+        return sign(claims, accessTokenTtl, null, String.join(" ", scopes));
     }
 
     /** The claims every access token has; {@code aud} is the client unless the caller sets another. */

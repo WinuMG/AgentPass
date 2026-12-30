@@ -121,13 +121,13 @@ public class CibaRequests {
     }
 
     /** What the agent asks for, after every check. */
-    public record NewRequest(String clientId, UUID agentId, UUID userId, UUID consentId, List<String> scopes,
-            String resource, String bindingMessage, ApprovalDetails details) {
+    public record NewRequest(String clientId, UUID agentId, long agentGeneration, UUID userId, UUID consentId,
+            List<String> scopes, String resource, String bindingMessage, ApprovalDetails details) {
 
         /** A request that does not name its action. */
-        public NewRequest(String clientId, UUID agentId, UUID userId, UUID consentId, List<String> scopes,
-                String resource, String bindingMessage) {
-            this(clientId, agentId, userId, consentId, scopes, resource, bindingMessage, null);
+        public NewRequest(String clientId, UUID agentId, long agentGeneration, UUID userId, UUID consentId,
+                List<String> scopes, String resource, String bindingMessage) {
+            this(clientId, agentId, agentGeneration, userId, consentId, scopes, resource, bindingMessage, null);
         }
     }
 
@@ -156,6 +156,7 @@ public class CibaRequests {
                 Map.entry("requestId", requestId),
                 Map.entry("clientId", ask.clientId()),
                 Map.entry("agentId", ask.agentId().toString()),
+                Map.entry("agentGeneration", String.valueOf(ask.agentGeneration())),
                 Map.entry("userId", ask.userId().toString()),
                 Map.entry("consentId", ask.consentId().toString()),
                 Map.entry("scopes", String.join(" ", ask.scopes())),
@@ -178,7 +179,8 @@ public class CibaRequests {
         if (created == null || created == 0) {
             return Optional.empty();
         }
-        CibaRequest request = new CibaRequest(requestId, ask.clientId(), ask.agentId(), ask.userId(),
+        CibaRequest request = new CibaRequest(requestId, ask.clientId(), ask.agentId(),
+                ask.agentGeneration(), ask.userId(),
                 ask.consentId(), ask.scopes(), ask.resource(), ask.bindingMessage(), Status.PENDING, now, expiresAt,
                 ask.details());
         return Optional.of(new Created(authReqId, request, ttl.toSeconds(), interval.toSeconds()));
@@ -288,6 +290,8 @@ public class CibaRequests {
                 (String) fields.get("requestId"),
                 (String) fields.get("clientId"),
                 UUID.fromString((String) fields.get("agentId")),
+                // A request from version 1.0 has no number: 0, which no agent ever has, so it cannot be approved.
+                Long.parseLong((String) fields.getOrDefault("agentGeneration", "0")),
                 UUID.fromString((String) fields.get("userId")),
                 UUID.fromString((String) fields.get("consentId")),
                 List.copyOf(ScopeDescriptions.split((String) fields.get("scopes"))),

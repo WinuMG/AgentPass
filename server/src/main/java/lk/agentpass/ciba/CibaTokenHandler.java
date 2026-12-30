@@ -93,7 +93,7 @@ public class CibaTokenHandler {
 
     private ResponseEntity<?> issue(Client client, CibaRequest request) {
         Optional<Agent> agent = agents.agentOf(client.getId())
-                .filter(found -> found.getId().equals(request.agentId()) && agents.mayAct(found));
+                .filter(found -> request.isFrom(found) && agents.mayAct(found));
         Optional<Consent> consent = consents.active(request.userId(), request.agentId())
                 .filter(found -> found.getId().equals(request.consentId()));
         if (agent.isEmpty() || consent.isEmpty() || !users.existsByIdAndDisabledFalse(request.userId())) {
@@ -103,7 +103,7 @@ public class CibaTokenHandler {
         if (!tokens.isStillValid(notAfter)) {
             return ended();
         }
-        AccessToken token = tokens.issueSingleUseToken(request.userId(), request.clientId(), request.resource(),
+        AccessToken token = tokens.issueSingleUseToken(request.userId(), agent.get(), request.resource(),
                 request.scopes(), request.consentId(), notAfter, tokenTtl,
                 request.details() == null ? null : request.details().asClaim());
         audit.record(AuditEvent.of(AuditEventType.TOKEN_ISSUED)

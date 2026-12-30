@@ -37,7 +37,7 @@ public enum AuditEventType {
 
     // AI agents and what users allowed them
     AGENT_REGISTERED("agent.registered", Set.of("name", "risky_scopes", "expires_at")),
-    AGENT_SUSPENDED("agent.suspended", Set.of()),
+    AGENT_SUSPENDED("agent.suspended", Set.of("reason")),
     AGENT_ACTIVATED("agent.activated", Set.of()),
     AGENT_SECRET_ROTATED("agent.secret_rotated", Set.of()),
     AGENT_DELETED("agent.deleted", Set.of("name")),

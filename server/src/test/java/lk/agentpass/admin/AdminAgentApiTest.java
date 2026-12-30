@@ -50,6 +50,7 @@ class AdminAgentApiTest {
 
     private static final String PASSWORD = "correct horse battery";
     private static final String CALLBACK = "http://localhost:3000/callback";
+    private static final String REASON = "{\"reason\": \"It books at night\"}";
 
     @Autowired
     private MockMvc mvc;
@@ -193,7 +194,8 @@ class AdminAgentApiTest {
         Map<String, String> agent = registered();
         machineToken(agent.get("clientId"), agent.get("secret"), null).andExpect(status().isOk());
 
-        mvc.perform(post("/admin/api/agents/" + agent.get("id") + "/suspend").session(adminSession).with(csrf()))
+        mvc.perform(post("/admin/api/agents/" + agent.get("id") + "/suspend").session(adminSession).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(REASON))
                 .andExpect(status().isNoContent());
         machineToken(agent.get("clientId"), agent.get("secret"), null)
                 .andExpect(status().isUnauthorized())
@@ -207,11 +209,38 @@ class AdminAgentApiTest {
     }
 
     @Test
+    void suspendingNeedsAReasonAndTheSecondTimeChangesNothing() throws Exception {
+        Map<String, String> agent = registered();
+        String url = "/admin/api/agents/" + agent.get("id") + "/suspend";
+        for (String body : List.of("{}", "{\"reason\": null}", "{\"reason\": \"   \"}",
+                "{\"reason\": \"" + "x".repeat(201) + "\"}", "{\"reason\": \"one\\ntwo\"}",
+                "{\"reason\": \"turned \\u202E around\"}")) {
+            mvc.perform(post(url).session(adminSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.reason").exists());
+        }
+        mvc.perform(post(url).session(adminSession).with(csrf())).andExpect(status().isBadRequest());
+        machineToken(agent.get("clientId"), agent.get("secret"), null).andExpect(status().isOk());
+
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url).session(adminSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                    .content(REASON)).andExpect(status().isNoContent());
+        }
+
+        UUID id = UUID.fromString(agent.get("id"));
+        assertThat(jdbc.queryForList("select details->>'reason' from audit_events where event_type = 'agent.suspended'"
+                + " and agent_id = ?", String.class, id)).containsExactly("It books at night");
+        assertThat(jdbc.queryForObject("select auth_generation from agents where id = ?", Long.class, id))
+                .isEqualTo(2);
+    }
+
+    @Test
     void aSuspendedAgentGetsTheSameAnswerAsAWrongSecret() throws Exception {
         Map<String, String> agent = registered();
         String wrong = machineToken(agent.get("clientId"), "wrong", null)
                 .andReturn().getResponse().getContentAsString();
-        mvc.perform(post("/admin/api/agents/" + agent.get("id") + "/suspend").session(adminSession).with(csrf()));
+        mvc.perform(post("/admin/api/agents/" + agent.get("id") + "/suspend").session(adminSession).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(REASON));
 
         String suspended = machineToken(agent.get("clientId"), agent.get("secret"), null)
                 .andReturn().getResponse().getContentAsString();
@@ -305,7 +334,8 @@ class AdminAgentApiTest {
     void everyChangeIsAuditedWithoutTheSecret() throws Exception {
         Map<String, String> agent = registered();
         UUID id = UUID.fromString(agent.get("id"));
-        mvc.perform(post("/admin/api/agents/" + id + "/suspend").session(adminSession).with(csrf()));
+        mvc.perform(post("/admin/api/agents/" + id + "/suspend").session(adminSession).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(REASON));
         mvc.perform(post("/admin/api/agents/" + id + "/activate").session(adminSession).with(csrf()));
 
         List<Map<String, Object>> rows = jdbc.queryForList(
