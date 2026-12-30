@@ -1,7 +1,7 @@
 """Two ways a token that looks fine here can still be wrong.
 
-1. INTROSPECT_TOOLS: tokens are normally checked here only (signature, aud, exp), so a token whose consent was
-   revoked still works until it expires. Tools listed in INTROSPECT_TOOLS ask AgentPass on every call instead.
+1. A token's signature cannot say that its consent was ended or its agent suspended a moment ago, so every
+   tool asks AgentPass right before it acts, and does nothing without a clear yes.
 2. At startup the server checks that AgentPass answers and that its issuer is AUTHORIZATION_SERVER: a wrong
    port would otherwise make every token fail with a silent 401.
 """
@@ -10,117 +10,119 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from conftest import ISSUER, KASUN, NOW, RESOURCE, call, result_of
+from conftest import ISSUER, KASUN, call, result_of
 from starlette.testclient import TestClient
+from test_orders_and_payments import INHALER, order, payment_token
 
+from agentpass_api import Decision, TooManyCalls
 from server import create_app
 from settings import Settings, authorization_server_problem
 
 NEXT_MONDAY_9 = "2026-12-21T09:00"
-# Where the secret may go over plain http (the https rule allows localhost only).
-LOCAL = "http://localhost:8080"
 BOOKING = {"doctor_id": "dr-perera", "date_time": NEXT_MONDAY_9}
+TOOLS = ["search_doctors", "book_appointment", "order_medicine", "pay", "get_patient_record"]
 
 
 @pytest.fixture
-def strict_client(patched_jwks, store, api):
-    """The real app with book_appointment asking AgentPass on every call."""
-    settings = Settings(
-        resource=RESOURCE,
-        authorization_server=ISSUER,
-        public_url="http://localhost:8000",
-        client_secret="medibot-mcp-secret",
-        introspection_url="http://localhost:8080/introspect",
-        audit_url="http://localhost:8080/audit/events",
-        introspect_tools=frozenset({"book_appointment"}),
-    )
-    app = create_app(settings, store=store, now=lambda: NOW, api=api)
-    with TestClient(app, base_url="http://localhost:8000") as test_client:
-        yield test_client
+def use_tool(client, make_token):
+    """use_tool(name): a call of that tool that is fine in every way this server can see."""
+    placed = order(client, make_token, [{"name": INHALER, "quantity": 1}])
+    calls = {
+        "search_doctors": ("doctors:read", {}),
+        "book_appointment": ("appointments:book", BOOKING),
+        "order_medicine": ("medicine:order", {"items": [{"name": INHALER, "quantity": 2}]}),
+        "get_patient_record": ("records:read", {"patient_id": KASUN}),
+    }
+
+    def use(tool: str) -> dict:
+        if tool == "pay":
+            arguments = {"order_id": placed["id"], "amount": placed["total_lkr"], "payee": placed["payee"]}
+            return result_of(call(client, payment_token(make_token, placed), "pay", arguments))
+        scope, arguments = calls[tool]
+        return result_of(call(client, make_token(scope=scope), tool, arguments))
+
+    return use
 
 
-def test_a_listed_tool_works_while_agentpass_says_the_token_is_good(strict_client, make_token, store, api):
-    booked = result_of(
-        call(strict_client, make_token(scope="appointments:book"), "book_appointment", BOOKING)
-    )
-
-    assert booked["patient"] == KASUN
-    assert len(api.introspected) == 1
+def assert_nothing_done(store) -> None:
+    assert store.appointments == [] and store.payments == []
+    # The one order the fixture placed, still unpaid.
+    assert [(o["total_lkr"], o["status"]) for o in store.orders] == [(1450, "awaiting_payment")]
 
 
-def test_a_revoked_consent_stops_a_listed_tool_at_once(strict_client, make_token, store, api):
-    # The token is still signed and unexpired, but Kasun revoked MediBot a moment ago.
-    api.answer = lambda claims: {"active": False}
+@pytest.mark.parametrize("tool", TOOLS)
+def test_every_tool_asks_agentpass_once_and_then_acts(use_tool, api, tool):
+    api.asked.clear()
 
-    refused = result_of(
-        call(strict_client, make_token(scope="appointments:book"), "book_appointment", BOOKING)
-    )
+    answer = use_tool(tool)
 
-    assert "no longer valid" in refused["error"]
-    assert store.appointments == []
-    assert [report["reason"] for report in api.reports] == ["token_inactive"]
+    assert "error" not in answer
+    assert [asked for asked, _ in api.asked] == [tool]
 
 
-def test_an_answer_about_another_token_is_not_believed(strict_client, make_token, store, api):
-    api.answer = lambda claims: {"active": True, "sub": KASUN, "jti": "some-other-token"}
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_dead_token_stops_every_tool_at_once(use_tool, store, api, tool):
+    # The token is still signed and unexpired, but the agent was suspended a moment ago.
+    api.answer = Decision("denied", "token_inactive")
 
-    refused = result_of(
-        call(strict_client, make_token(scope="appointments:book"), "book_appointment", BOOKING)
-    )
+    refused = use_tool(tool)
 
     assert "no longer valid" in refused["error"]
-    assert store.appointments == []
+    assert_nothing_done(store)
+    assert api.reports == []  # AgentPass wrote its own row; a second one would count it twice
 
 
-def test_when_agentpass_cannot_answer_nothing_is_done(strict_client, make_token, store, api):
+@pytest.mark.parametrize("tool", TOOLS)
+def test_without_an_answer_no_tool_does_anything(use_tool, store, api, tool):
     api.down = True
 
-    refused = result_of(
-        call(strict_client, make_token(scope="appointments:book"), "book_appointment", BOOKING)
-    )
+    refused = use_tool(tool)
 
-    assert "nothing was done" in refused["error"]
+    assert "Could not confirm this call with AgentPass" in refused["error"]
+    assert set(refused) == {"error"}  # not even a doctor's name or a line of the record
+    assert_nothing_done(store)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_an_unexpected_error_while_asking_stops_every_tool(use_tool, store, api, tool):
+    api.error = RuntimeError("a bug in the client")
+
+    assert "error" in use_tool(tool)
+    assert_nothing_done(store)
+
+
+def test_an_agent_over_its_limit_is_told_when_to_try_again(use_tool, store, api):
+    api.error = TooManyCalls(17)
+
+    assert "try again in 17 seconds; nothing was booked" in use_tool("book_appointment")["error"]
+    assert_nothing_done(store)
+
+
+def test_a_reason_this_server_does_not_know_is_still_a_no(use_tool, store, api):
+    api.answer = Decision("denied", "a_reason_from_next_year")
+
+    assert "AgentPass refused this call; nothing was ordered" in use_tool("order_medicine")["error"]
+    assert_nothing_done(store)
+
+
+def test_a_needed_approval_comes_back_as_data(client, make_token, store, api):
+    api.answer = Decision("approval_required", "policy")
+
+    response = call(client, make_token(scope="appointments:book"), "book_appointment", BOOKING)
+
+    result = response.json()["result"]
+    assert result["isError"] is True
+    assert result["structuredContent"]["error"] == "approval_required"
+    assert result["structuredContent"]["reason"] == "policy"
+    assert "must approve this on their phone" in result["content"][0]["text"]
     assert store.appointments == []
+    assert api.reports == []
 
 
-def test_unlisted_tools_never_ask_agentpass(strict_client, make_token, api):
-    result_of(call(strict_client, make_token(scope="doctors:read"), "search_doctors"))
-
-    assert api.introspected == []
-
-
-def test_by_default_no_tool_asks_agentpass(client, make_token, api):
-    result_of(call(client, make_token(scope="appointments:book"), "book_appointment", BOOKING))
-
-    assert api.introspected == []
-
-
-def test_an_unknown_tool_in_introspect_tools_stops_the_server():
-    settings = Settings(
-        authorization_server=LOCAL, client_secret="s", introspect_tools=frozenset({"no_such"})
-    )
-
-    with pytest.raises(ValueError, match="does not have"):
-        create_app(settings)
-
-
-@pytest.mark.parametrize(
-    ("tools", "secret", "problem"),
-    [
-        (frozenset({"pay"}), "s", "pay always asks"),
-        (frozenset({"book_appointment"}), "", "needs CLIENT_SECRET"),
-    ],
-)
-def test_a_wrong_introspect_tools_setting_stops_the_server(tools, secret, problem):
-    with pytest.raises(ValueError, match=problem):
-        Settings(authorization_server=LOCAL, client_secret=secret, introspect_tools=tools)
-
-
-def test_introspect_tools_is_read_from_the_environment(monkeypatch):
-    monkeypatch.setenv("CLIENT_SECRET", "s")
-    monkeypatch.setenv("INTROSPECT_TOOLS", " book_appointment , order_medicine ,")
-
-    assert Settings.from_env().introspect_tools == {"book_appointment", "order_medicine"}
+def test_the_connections_to_agentpass_are_closed_at_the_end(settings, patched_jwks, store, api):
+    with TestClient(create_app(settings, store=store, api=api), base_url="http://localhost:8000"):
+        assert not api.closed
+    assert api.closed
 
 
 def test_a_matching_issuer_is_fine():

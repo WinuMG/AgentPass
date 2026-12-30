@@ -11,12 +11,15 @@ import pytest
 from conftest import AGENT, KASUN
 from mcp.server.auth.provider import AccessToken
 
-from agentpass_api import AgentPassApi, denial_event
+from agentpass_api import AgentPassApi, Decision, TooManyCalls, denial_event
 from data import Store
 from settings import Settings, parse_patient_links
 
 SECRET = "s3cret:with/odd&chars"
 TOKEN = "eyJ.secret-token.sig"
+JTI = "the-tokens-id"
+PAYMENT = {"type": "payment", "order_id": "ord-1", "amount": 1450, "currency": "LKR", "payee": "pharmacy"}
+YES = {"decision": "allowed", "reasonCode": "allowed", "jti": JTI, "correlationId": "c"}
 
 
 @pytest.fixture
@@ -30,7 +33,7 @@ def access(subject: str = KASUN, actor: str | None = AGENT) -> AccessToken:
         client_id=AGENT,
         scopes=["records:read"],
         subject=subject,
-        claims={"act": {"sub": actor}} if actor else {},
+        claims={"jti": JTI} | ({"act": {"sub": actor}} if actor else {}),
     )
 
 
@@ -53,58 +56,114 @@ def answer(status: int, body=None, content: bytes | None = None):
     return handler
 
 
-# introspect
+# authorize_tool
 
 
-def test_introspection_sends_the_token_in_the_body_with_basic_authentication(settings_with_secret):
-    api, seen = api_with(settings_with_secret, answer(200, {"active": True}))
+def test_the_question_carries_the_token_in_the_body_with_basic_authentication(settings_with_secret):
+    api, seen = api_with(settings_with_secret, answer(200, YES))
 
-    result = anyio.run(api.introspect, TOKEN)
+    decision = anyio.run(api.authorize_tool, access(), "pay", PAYMENT)
 
-    assert result == {"active": True}
+    assert decision == Decision("allowed", "allowed")
     request = seen[0]
-    assert str(request.url) == "http://localhost:8080/introspect"
+    assert str(request.url) == "http://localhost:8080/internal/api/tool-authorizations"
     assert request.url.query == b""  # never in the URL, where it would end up in logs
-    assert dict(httpx.QueryParams(request.content.decode())) == {
-        "token": TOKEN,
-        "token_type_hint": "access_token",
-    }
+    assert json.loads(request.content) == {"token": TOKEN, "action": "pay", "operation": PAYMENT}
     user, _, password = base64.b64decode(request.headers["authorization"].removeprefix("Basic ")).partition(
         b":"
     )
     assert (user, password) == (b"medibot-mcp", b"s3cret%3Awith%2Fodd%26chars")
 
 
+def test_a_tool_that_needs_no_approval_sends_only_its_name(settings_with_secret):
+    api, seen = api_with(settings_with_secret, answer(200, YES))
+
+    anyio.run(api.authorize_tool, access(), "get_patient_record")
+
+    assert json.loads(seen[0].content) == {"token": TOKEN, "action": "get_patient_record"}
+
+
+@pytest.mark.parametrize("outcome", ["denied", "approval_required"])
+def test_a_no_is_a_decision_with_its_reason(settings_with_secret, outcome):
+    api, _ = api_with(settings_with_secret, answer(200, YES | {"decision": outcome, "reasonCode": "why"}))
+
+    assert anyio.run(api.authorize_tool, access(), "pay") == Decision(outcome, "why")
+
+
+def test_a_no_about_a_token_agentpass_does_not_know_names_no_token(settings_with_secret):
+    body = {"decision": "denied", "reasonCode": "token_inactive", "jti": None}
+    api, _ = api_with(settings_with_secret, answer(200, body))
+
+    assert anyio.run(api.authorize_tool, access(), "pay") == Decision("denied", "token_inactive")
+
+
 @pytest.mark.parametrize(
     "handler",
     [
-        answer(500, {"error": "server_error"}),
+        answer(500, YES),
+        answer(503, {"error": "temporarily_unavailable"}),
         answer(401, {"error": "invalid_client"}),
-        answer(302, {}),
+        answer(403, {"error": "unauthorized_client"}),
+        answer(400, {"error": "invalid_request"}),
+        answer(302, YES),
+        answer(201, YES),
         answer(200, content=b"<html>not json</html>"),
-        answer(200, ["active"]),
+        answer(200, ["allowed"]),
+        answer(200, {}),
+        answer(200, YES | {"decision": "Allowed"}),
+        answer(200, YES | {"decision": True}),
+        answer(200, YES | {"reasonCode": None}),
+        # A yes about another token is no yes.
+        answer(200, YES | {"jti": "another-token"}),
+        answer(200, YES | {"jti": None}),
+        answer(200, YES | {"decision": "approval_required", "jti": "another-token"}),
     ],
 )
-def test_anything_but_a_json_object_is_no_answer(settings_with_secret, handler):
-    api, _ = api_with(settings_with_secret, handler)
+def test_anything_but_a_clear_decision_about_this_token_is_no_decision(settings_with_secret, handler):
+    api, seen = api_with(settings_with_secret, handler)
 
-    assert anyio.run(api.introspect, TOKEN) is None
+    assert anyio.run(api.authorize_tool, access(), "pay", PAYMENT) is None
+    assert len(seen) == 1  # never asked twice: the lost answer may have used the approval up
 
 
-def test_agentpass_unreachable_is_no_answer(settings_with_secret):
+def test_a_token_without_an_id_is_never_allowed(settings_with_secret):
+    token = AccessToken(token=TOKEN, client_id=AGENT, scopes=[], subject=KASUN, claims={})
+    api, _ = api_with(settings_with_secret, answer(200, YES | {"jti": None}))
+
+    assert anyio.run(api.authorize_tool, token, "pay") is None
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ReadTimeout, httpx.PoolTimeout])
+def test_agentpass_unreachable_or_slow_is_no_decision(settings_with_secret, error):
     async def down(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused", request=request)
+        raise error("no answer", request=request)
 
-    api, _ = api_with(settings_with_secret, down)
+    api, seen = api_with(settings_with_secret, down)
 
-    assert anyio.run(api.introspect, TOKEN) is None
+    assert anyio.run(api.authorize_tool, access(), "pay", PAYMENT) is None
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize(
+    ("header", "seconds"),
+    [("17", 17), ("0", 1), ("999999", 3600), ("soon", None), ("-5", None), (None, None)],
+)
+def test_too_many_calls_says_when_to_try_again(settings_with_secret, header, seconds):
+    async def limited(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": header} if header else {})
+
+    api, _ = api_with(settings_with_secret, limited)
+
+    with pytest.raises(TooManyCalls) as stopped:
+        anyio.run(api.authorize_tool, access(), "pay")
+    assert stopped.value.retry_after == seconds
 
 
 def test_without_a_secret_nothing_is_sent(settings):
-    api, seen = api_with(settings, answer(200, {"active": True}))
+    api, seen = api_with(settings, answer(200, YES))
 
-    assert anyio.run(api.introspect, TOKEN) is None
-    anyio.run(api.report_denied, access(), "pay", "token_inactive")
+    assert anyio.run(api.authorize_tool, access(), "pay") is None
+    anyio.run(api.report_denied, access(), "pay", "amount_mismatch")
     assert seen == []
 
 
@@ -175,7 +234,7 @@ def test_the_token_and_the_secret_are_never_logged(settings_with_secret, caplog)
         raise httpx.ConnectError(f"refused {request.content!r}", request=request)
 
     api, _ = api_with(settings_with_secret, down)
-    anyio.run(api.introspect, TOKEN)
+    anyio.run(api.authorize_tool, access(), "pay", PAYMENT)
     anyio.run(api.report_denied, access(), "pay", "token_inactive")
 
     assert caplog.records
@@ -196,9 +255,16 @@ def test_the_secret_never_goes_over_plain_http_to_another_computer():
             client_secret=SECRET,
         )
 
+    with pytest.raises(ValueError, match="TOOL_AUTHORIZATION_URL must use https"):
+        Settings(
+            authorization_server="https://agentpass.example",
+            tool_authorization_url="http://agentpass.internal/internal/api/tool-authorizations",
+            client_secret=SECRET,
+        )
+
     assert Settings(
         authorization_server="https://agentpass.example", client_secret=SECRET
-    ).introspection_url == ("https://agentpass.example/introspect")
+    ).tool_authorization_url == ("https://agentpass.example/internal/api/tool-authorizations")
     assert Settings(authorization_server="http://127.0.0.1:8091", client_secret=SECRET)
 
 

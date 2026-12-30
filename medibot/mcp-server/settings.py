@@ -9,14 +9,10 @@
 - JWKS_URL: AgentPass's public keys (default AUTHORIZATION_SERVER/jwks.json).
 - HOST and PORT: where to listen (default 127.0.0.1:8000, so only this computer can call it).
 - CLIENT_ID and CLIENT_SECRET: this server's own AgentPass client (default id medibot-mcp), a trusted API. It
-  uses them to ask INTROSPECTION_URL whether a payment token is still good, and to report each allowed and
-  blocked call to AUDIT_URL. Without a secret nothing can be reported, so book_appointment, order_medicine,
-  pay and get_patient_record refuse every call.
-- INTROSPECT_TOOLS: tools that ask AgentPass's /introspect on every call, e.g.
-  "book_appointment,order_medicine". Tokens are otherwise checked here only, so a token whose consent was
-  revoked keeps working until it expires (at most 5 minutes). Listed tools see a revocation at once, at the
-  price of one call to AgentPass each; they need CLIENT_SECRET. pay always asks, so it is not listed. Empty by
-  default.
+  uses them to ask TOOL_AUTHORIZATION_URL whether a tool may act, before every call, and to report a call it
+  blocked itself to AUDIT_URL. Without a secret AgentPass cannot be asked, so every tool refuses every call.
+- TOOL_AUTHORIZATION_URL: default AUTHORIZATION_SERVER/internal/api/tool-authorizations. AgentPass does not
+  publish /internal to the internet: in a cluster, set this to AgentPass's internal address.
 - PATIENT_LINKS: which demo record belongs to which AgentPass account, as "<sub>=kasun,<sub>=nimal". Account
   ids differ in every database, so they cannot be written into data.py.
 """
@@ -43,32 +39,30 @@ class Settings:
     port: int = 8000
     client_id: str = "medibot-mcp"
     client_secret: str = field(default="", repr=False)
-    introspection_url: str = ""
+    tool_authorization_url: str = ""
     audit_url: str = ""
     patient_links: dict[str, str] = field(default_factory=dict, hash=False)
-    introspect_tools: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         base = self.authorization_server.rstrip("/")
         for name, default in (
             ("jwks_url", base + "/jwks.json"),
-            ("introspection_url", base + "/introspect"),
+            ("tool_authorization_url", base + "/internal/api/tool-authorizations"),
             ("audit_url", base + "/audit/events"),
         ):
             if not getattr(self, name):
                 object.__setattr__(self, name, default)
-        for name in ("resource", "authorization_server", "public_url", "introspection_url", "audit_url"):
+        for name in (
+            "resource",
+            "authorization_server",
+            "public_url",
+            "tool_authorization_url",
+            "audit_url",
+        ):
             _require_plain_url(name, getattr(self, name))
-        # Unknown tool names are refused by server.create_app, which knows the tools.
-        if "pay" in self.introspect_tools:
-            raise ValueError("INTROSPECT_TOOLS: pay always asks AgentPass; leave it out")
-        if self.introspect_tools and not self.client_secret:
-            raise ValueError(
-                "INTROSPECT_TOOLS needs CLIENT_SECRET: asking AgentPass is for trusted APIs only"
-            )
         if self.client_secret:
             # The secret goes to these two addresses with every call: never in clear text over a network.
-            for name in ("introspection_url", "audit_url"):
+            for name in ("tool_authorization_url", "audit_url"):
                 parts = urlsplit(getattr(self, name))
                 if parts.scheme != "https" and parts.hostname not in LOOPBACK_HOSTS:
                     raise ValueError(f"{name.upper()} must use https (plain http only for localhost)")
@@ -89,12 +83,9 @@ class Settings:
             port=int(os.getenv("PORT", str(cls.port))),
             client_id=os.getenv("CLIENT_ID", cls.client_id),
             client_secret=os.getenv("CLIENT_SECRET", ""),
-            introspection_url=os.getenv("INTROSPECTION_URL", ""),
+            tool_authorization_url=os.getenv("TOOL_AUTHORIZATION_URL", ""),
             audit_url=os.getenv("AUDIT_URL", ""),
             patient_links=parse_patient_links(os.getenv("PATIENT_LINKS", "")),
-            introspect_tools=frozenset(
-                name.strip() for name in os.getenv("INTROSPECT_TOOLS", "").split(",") if name.strip()
-            ),
         )
 
 
