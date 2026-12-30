@@ -31,6 +31,8 @@ export interface AuditOptions {
 }
 
 export interface AuditFilter {
+  /** One row. */
+  id?: string
   type?: string
   userId?: string
   agentId?: string

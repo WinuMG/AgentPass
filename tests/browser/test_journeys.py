@@ -430,7 +430,7 @@ def test_17_every_page_fits_a_phone_a_tablet_and_a_desktop(
     admins = [f"{console_url}/{path}" for path in ("", "users", "apps", "apps/new", "agents", "agents/new")]
     admins += [f"{console_url}/{path}" for path in ("consents", "audit", f"apps/clinic-{RUN}/edit")]
     agent = story.admin_page.request.get(f"{seed.issuer}/admin/api/agents").json()[0]
-    admins += [f"{console_url}/{path}" for path in ("policies", "policies/new", f"agents/{agent['id']}")]
+    admins += [f"{console_url}/{path}" for path in ("policies", "policies/new", "playground", "security", f"agents/{agent['id']}")]
     guests = [f"{seed.issuer}{path}" for path in ("/login", "/signup", "/oauth/error?error=x", "/no-such-page")]
     problems = []
     for page, addresses in ((story.user_page, users), (story.admin_page, admins), (new_person(), guests)):

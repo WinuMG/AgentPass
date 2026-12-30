@@ -1,12 +1,14 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { listAgents } from '../api/agents.ts'
 import { countAudit } from '../api/audit.ts'
 import { listClients } from '../api/clients.ts'
+import { getSecuritySummary } from '../api/security.ts'
 import { searchUsers } from '../api/users.ts'
 import { EmptyState } from '../components/EmptyState.tsx'
-import { AppIcon, BanIcon, BotIcon, ClockIcon, CrossCircleIcon, UsersIcon } from '../components/icons.tsx'
+import { AppIcon, BanIcon, BotIcon, ClockIcon, CrossCircleIcon, ShieldAlertIcon, UsersIcon } from '../components/icons.tsx'
 import { PageHeader } from '../components/PageHeader.tsx'
+import { Tile } from '../components/Tile.tsx'
 import { useMay } from '../lib/me.ts'
 import { endsSoon } from '../lib/agents.ts'
 import { toLocalMinute } from '../lib/localTime.ts'
@@ -70,14 +72,23 @@ function LogTiles() {
   const from = new Date(since).toISOString()
   const blocked = useLoad((signal) => countAudit({ result: 'blocked', from }, signal))
   const denied = useLoad((signal) => countAudit({ result: 'denied', from }, signal))
+  const refused = useLoad((signal) => getSecuritySummary(from, signal).then((all) => all.refusedCalls))
   const inLog = (result: string) => `/audit?${new URLSearchParams({ result, from: since }).toString()}`
 
   return (
     <>
       <Tile
+        icon={<ShieldAlertIcon />}
+        title="Refused tool calls"
+        text="Agents that wanted more than they may, last 24 hours"
+        to="/security"
+        load={refused}
+        tone="error"
+      />
+      <Tile
         icon={<BanIcon />}
         title="Blocked"
-        text="Agent actions that a tool stopped, last 24 hours"
+        text="Stopped by a tool or a limit, last 24 hours"
         to={inLog('blocked')}
         load={blocked}
         tone="error"
@@ -107,45 +118,4 @@ function AppsTile() {
 /** A number taken from something that loads. */
 function part<T>(load: Load<T>, pick: (result: T) => number): Load<number> {
   return { ...load, result: load.result === null ? null : pick(load.result) }
-}
-
-interface TileProps {
-  icon: ReactNode
-  title: string
-  text: string
-  to: string
-  load: Load<number>
-  /** How it looks when the number is not zero. */
-  tone?: 'warn' | 'error'
-}
-
-function Tile({ icon, title, text, to, load, tone }: TileProps) {
-  if (load.error !== null) {
-    return (
-      <li className="tile failed">
-        <p>
-          <strong>{title}</strong>
-        </p>
-        <p role="alert">{load.error}</p>
-        <button type="button" className="button" aria-label={`Try again: ${title}`} onClick={load.retry}>
-          Try again
-        </button>
-      </li>
-    )
-  }
-  const attention = tone !== undefined && load.result !== null && load.result > 0 ? ` ${tone}` : ''
-  return (
-    <li className={`tile${attention}`}>
-      <Link to={to}>
-        <span className="tile-top">
-          <span className="tile-icon">{icon}</span>
-          {title}
-        </span>
-        <span className="tile-number">
-          {load.result === null ? <span className="skeleton" /> : load.result.toLocaleString()}
-        </span>
-        <span className="tile-text">{text}</span>
-      </Link>
-    </li>
-  )
 }

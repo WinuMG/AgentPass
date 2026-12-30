@@ -958,6 +958,10 @@ code.block {
 
 /* ---------- Search and filters ---------- */
 
+[hidden] {
+  display: none !important;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;

@@ -68,3 +68,17 @@ export const changePolicy = (id: string, policy: PolicyDraft & { version: number
   adminPut<PolicyView>(path(id), policy)
 /** Ends it for good; it stays readable in the audit log. */
 export const endPolicy = (id: string) => adminDelete(path(id))
+
+export interface Simulation {
+  decision: 'allowed' | 'denied' | 'approval_required'
+  /** A short fixed word: which rule decided. */
+  reasonCode: string
+  /** ISO-8601: the moment it is about. */
+  at: string
+  /** The policy that decided, or null when it was something else. */
+  policy: { id: string; name: string } | null
+}
+
+/** What AgentPass would decide; nothing happens. */
+export const simulate = (question: { agentId: string | null; action: string; at?: string }) =>
+  adminPost<Simulation>('/policies/simulate', question)

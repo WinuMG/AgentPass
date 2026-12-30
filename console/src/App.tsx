@@ -14,8 +14,10 @@ import Audit from './pages/Audit.tsx'
 import Consents from './pages/Consents.tsx'
 import NotAllowed from './pages/NotAllowed.tsx'
 import Overview from './pages/Overview.tsx'
+import Playground from './pages/Playground.tsx'
 import Policies from './pages/Policies.tsx'
 import PolicyForm from './pages/PolicyForm.tsx'
+import Security from './pages/Security.tsx'
 import Users from './pages/Users.tsx'
 
 export default function App() {
@@ -36,7 +38,9 @@ export default function App() {
               <Route path="policies" element={only('policies:read', <Policies />)} />
               <Route path="policies/new" element={only('policies:manage', <PolicyForm />)} />
               <Route path="policies/:id" element={only('policies:manage', <PolicyForm />)} />
+              <Route path="playground" element={only('policies:read', <Playground />)} />
               <Route path="consents" element={only('consents:read', <Consents />)} />
+              <Route path="security" element={only('audit:read', <Security />)} />
               <Route path="audit" element={only('audit:read', <Audit />)} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

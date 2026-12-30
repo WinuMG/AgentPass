@@ -22,6 +22,8 @@ function answer(call: Call): Response {
       return jsonResponse(200, [app(), app({ id: 'agent-medibot', agent: true })])
     case '/admin/api/users':
       return page(1204)
+    case '/admin/api/security/summary':
+      return jsonResponse(200, { from: '', to: '', refusedCalls: 7, limitsReached: 0, suspensions: 0, agents: [] })
     default:
       return page(call.url.searchParams.get('result') === 'blocked' ? 3 : 0)
   }
@@ -35,6 +37,7 @@ it('shows each number, and leads to the list behind it', async () => {
 
   const blocked = await tile(/^Blocked\s*3/)
   expect(await tile(/^Denied\s*0/)).toBeInTheDocument()
+  expect(await tile(/^Refused tool calls\s*7/)).toHaveAttribute('href', '/security')
   expect(await tile(/^Ending soon\s*1/)).toHaveAttribute('href', '/agents?show=ending')
   expect(await tile(/^Users\s*1,204/)).toHaveAttribute('href', '/users')
   // Suspended agents cannot act, and an agent's own client is not an app.
@@ -80,6 +83,6 @@ it('asks only for what a developer may see', async () => {
   renderApp('/')
 
   expect(await tile(/^Agents\s*2/)).toBeInTheDocument()
-  expect(screen.queryByRole('link', { name: /^(Blocked|Denied|Users\s*1|Apps)/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: /^(Refused|Blocked|Denied|Users\s*1|Apps)/ })).not.toBeInTheDocument()
   expect(calls.map((call) => call.path)).toEqual(['/admin/api/agents'])
 })

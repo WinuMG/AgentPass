@@ -18,7 +18,7 @@ import { UserPicker } from '../components/UserPicker.tsx'
 import { useListParams } from '../lib/useListParams.ts'
 
 const REFRESH_MS = 5000
-const FILTER_PARAMS = ['type', 'userId', 'user', 'agentId', 'from', 'to', 'result'] as const
+const FILTER_PARAMS = ['id', 'type', 'userId', 'user', 'agentId', 'from', 'to', 'result'] as const
 const LOCAL_MINUTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/
 const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' })
@@ -37,6 +37,8 @@ interface Loaded {
 export default function Audit() {
   const ids = useId()
   const { params, page, update, goToPage, clear } = useListParams()
+  // A link to one event: it opens at once, and no other filter counts.
+  const id = params.get('id') ?? ''
   const type = params.get('type') ?? ''
   const userId = params.get('userId') ?? ''
   const userEmail = params.get('user') ?? ''
@@ -66,14 +68,8 @@ export default function Audit() {
       : fromIso && toIso && fromIso > toIso
         ? '“To” is before “From”.'
         : null
-  const filter: AuditFilter = {
-    type,
-    userId,
-    agentId,
-    from: fromIso ?? undefined,
-    to: toIso ?? undefined,
-    result,
-  }
+  const filter: AuditFilter =
+    id !== '' ? { id } : { type, userId, agentId, from: fromIso ?? undefined, to: toIso ?? undefined, result }
   const filterKey = JSON.stringify([filter, page])
   const requestKey = JSON.stringify([filterKey, tick])
   const loading = rangeError === null && loaded?.key !== requestKey
@@ -105,6 +101,9 @@ export default function Audit() {
       .then((found) => {
         if (!controller.signal.aborted) {
           setLoaded({ key: requestKey, filterKey, result: found, at: new Date() })
+          if (wanted.id !== undefined) {
+            setSelected(found.items[0] ?? null)
+          }
           setLoadError(null)
         }
       })
@@ -193,7 +192,23 @@ export default function Audit() {
 
       {setupError && <Alert tone="error">{setupError}</Alert>}
 
-      <search className="toolbar audit-filters" aria-label="Filter the audit log">
+      {id !== '' && (
+        <div className="toolbar">
+          <span>Only one event is shown.</span>
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              setSelected(null)
+              clear()
+            }}
+          >
+            Show all events
+          </button>
+        </div>
+      )}
+
+      <search className="toolbar audit-filters" aria-label="Filter the audit log" hidden={id !== ''}>
         <label className="search">
           <span>Event</span>
           <select value={type} onChange={(event) => update({ type: event.target.value })}>

@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Optional;
 import lk.agentpass.authn.User;
 import lk.agentpass.authn.UserRepository;
@@ -64,7 +65,12 @@ public class AgentAccess {
 
     /** The agent is usable now and its owner's account is active. */
     public boolean mayAct(Agent agent) {
-        return agent.isUsable(clock.instant()) && users.existsByIdAndDisabledFalse(agent.getOwnerUserId());
+        return mayActAt(agent, clock.instant());
+    }
+
+    /** The same for another moment: a suspended agent stays suspended, but one that ends before then may not act. */
+    public boolean mayActAt(Agent agent, Instant at) {
+        return agent.isUsable(at) && users.existsByIdAndDisabledFalse(agent.getOwnerUserId());
     }
 
     /** Who answers for the agent, as the consent page shows it ({@code null} if the account is gone). */

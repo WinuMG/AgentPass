@@ -6,8 +6,10 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -39,10 +41,13 @@ public class AuditQueries {
     /**
      * Filters that are {@code null} are not applied.
      *
+     * @param id    one row
+     * @param types any of these events; empty for all
      * @param from the earliest time, inclusive
      * @param to   the latest time, inclusive
      */
-    public record Filter(AuditEventType type, UUID userId, UUID agentId, Instant from, Instant to, AuditResult result) {
+    public record Filter(Long id, Set<AuditEventType> types, UUID userId, UUID agentId, Instant from, Instant to,
+            AuditResult result) {
     }
 
     @Transactional(readOnly = true)
@@ -51,9 +56,13 @@ public class AuditQueries {
         int pageNumber = Math.max(page, 0);
         StringBuilder where = new StringBuilder(" where true");
         List<Object> params = new ArrayList<>();
-        if (filter.type() != null) {
-            where.append(" and e.event_type = ?");
-            params.add(filter.type().eventType());
+        if (filter.id() != null) {
+            where.append(" and e.id = ?");
+            params.add(filter.id());
+        }
+        if (!filter.types().isEmpty()) {
+            where.append(" and e.event_type = any (?)");
+            params.add(names(filter.types()));
         }
         if (filter.userId() != null) {
             where.append(" and e.user_id = ?");
@@ -91,6 +100,35 @@ public class AuditQueries {
         return new Page(rows, pageNumber, pageSize, total == null ? 0 : total);
     }
 
+    /** How many rows there are of each of these events in a period, both ends inclusive; 0 when there is none. */
+    @Transactional(readOnly = true)
+    public Map<AuditEventType, Long> count(Set<AuditEventType> types, Instant from, Instant to) {
+        Map<AuditEventType, Long> counts = new EnumMap<>(AuditEventType.class);
+        types.forEach(type -> counts.put(type, 0L));
+        jdbc.query("""
+                select event_type, count(*) from audit_events
+                where event_type = any (?) and time >= ? and time <= ? group by event_type""",
+                rs -> {
+                    counts.put(AuditEventType.of(rs.getString(1)).orElseThrow(), rs.getLong(2));
+                }, names(types), Timestamp.from(from), Timestamp.from(to));
+        return counts;
+    }
+
+    /** The agents with the most rows of this event in a period, most first. */
+    @Transactional(readOnly = true)
+    public List<AgentCount> countByAgent(AuditEventType type, Instant from, Instant to, int limit) {
+        return jdbc.query("""
+                select e.agent_id, a.name, count(*) from audit_events e left join agents a on a.id = e.agent_id
+                where e.event_type = ? and e.time >= ? and e.time <= ? and e.agent_id is not null
+                group by e.agent_id, a.name order by count(*) desc, e.agent_id limit ?""",
+                (rs, row) -> new AgentCount(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3)),
+                type.eventType(), Timestamp.from(from), Timestamp.from(to), limit);
+    }
+
+    private static String[] names(Set<AuditEventType> types) {
+        return types.stream().map(AuditEventType::eventType).toArray(String[]::new);
+    }
+
     private Row row(ResultSet rs) throws SQLException {
         Array scopes = rs.getArray("scopes");
         String details = rs.getString("details");
@@ -112,6 +150,10 @@ public class AuditQueries {
     public record Row(long id, Instant time, String type, UUID userId, String userEmail, UUID agentId,
             String agentName, String clientId, List<String> scopes, String ip, String result,
             Map<String, Object> details, UUID correlationId) {
+    }
+
+    /** @param agentName {@code null} when the agent was deleted */
+    public record AgentCount(UUID agentId, String agentName, long count) {
     }
 
     /** A page of events, newest first. */
