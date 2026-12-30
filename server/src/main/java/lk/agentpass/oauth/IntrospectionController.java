@@ -4,9 +4,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
-import lk.agentpass.agents.AgentAccess;
-import lk.agentpass.authn.AccountStatus;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.oauth.AccessTokenVerification.Verified;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
@@ -37,20 +34,15 @@ public class IntrospectionController {
     static final Map<String, Object> INACTIVE = Map.of("active", false);
 
     private final ClientAuthenticator clientAuthenticator;
-    private final AccessTokenVerifier verifier;
+    private final LiveAccessTokens liveTokens;
     private final TrustedApis trustedApis;
     private final String issuer;
-    private final AccountStatus accounts;
-    private final AgentAccess agents;
     private final UsedTokens usedTokens;
 
-    public IntrospectionController(ClientAuthenticator clientAuthenticator, AccessTokenVerifier verifier,
-            TrustedApis trustedApis, AgentPassProperties properties, AccountStatus accounts, AgentAccess agents,
-            UsedTokens usedTokens) {
+    public IntrospectionController(ClientAuthenticator clientAuthenticator, LiveAccessTokens liveTokens,
+            TrustedApis trustedApis, AgentPassProperties properties, UsedTokens usedTokens) {
         this.clientAuthenticator = clientAuthenticator;
-        this.verifier = verifier;
-        this.accounts = accounts;
-        this.agents = agents;
+        this.liveTokens = liveTokens;
         this.usedTokens = usedTokens;
         this.trustedApis = trustedApis;
         this.issuer = properties.issuer();
@@ -80,8 +72,7 @@ public class IntrospectionController {
         if (token == null || token.isEmpty()) {
             return OAuthResponses.error(HttpStatus.BAD_REQUEST, "invalid_request", "token is required");
         }
-        if (!(verifier.verify(token) instanceof Verified verified) || !ownerIsActive(verified.token())
-                || agents.isBlocked(verified.token().clientId())) {
+        if (!(liveTokens.check(token) instanceof Verified verified)) {
             return OAuthResponses.ok(INACTIVE);
         }
         VerifiedAccessToken accessToken = verified.token();
@@ -115,21 +106,5 @@ public class IntrospectionController {
             answer.put(TokenService.AUTHORIZATION_DETAILS, accessToken.authorizationDetails());
         }
         return OAuthResponses.ok(answer);
-    }
-
-    /**
-     * A token of a suspended, revoked or expired agent is never active (checked above). A user's token stops being
-     * active when the account is disabled or deleted. A machine token (client
-     * credentials: {@code sub} is the client itself) has no user to look up.
-     */
-    private boolean ownerIsActive(VerifiedAccessToken token) {
-        if (token.subject().equals(token.clientId())) {
-            return true;
-        }
-        try {
-            return accounts.isActive(UUID.fromString(token.subject()));
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
     }
 }
