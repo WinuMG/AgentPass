@@ -1,9 +1,9 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { ClientView } from '../api/clients.ts'
 import type { Call } from '../test/helpers.tsx'
 import { app, OPTIONS } from '../test/apps.ts'
-import { fakeServer, giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
+import { answerDialog, fakeServer, giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
 
 const NEW_SECRET = 'new-secret-only-shown-once-0123456789abcdefgh'
 
@@ -92,12 +92,11 @@ describe('Edit app', () => {
         ? jsonResponse(200, { client: app(), clientSecret: NEW_SECRET })
         : jsonResponse(500),
     )
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { user } = await openEdit()
 
     await user.click(screen.getByRole('button', { name: 'Rotate secret' }))
+    await answerDialog(user, 'Make a new secret', 'The old secret stops working at once')
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('The old secret stops working at once'))
     expect(await screen.findByLabelText('Secret')).toHaveValue(NEW_SECRET)
     expect(screen.queryByLabelText('Name')).not.toBeInTheDocument()
     expect(calls.filter((call) => call.path.endsWith('/secret'))).toHaveLength(1)
@@ -112,10 +111,10 @@ describe('Edit app', () => {
 
   it('does not rotate when "Are you sure?" is cancelled', async () => {
     const calls = server(app())
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     const { user } = await openEdit()
 
     await user.click(screen.getByRole('button', { name: 'Rotate secret' }))
+    await answerDialog(user, 'Cancel')
 
     expect(calls.filter((call) => call.path.endsWith('/secret'))).toHaveLength(0)
   })

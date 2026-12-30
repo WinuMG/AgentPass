@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Approval } from '../api/approvals.ts'
 import { giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
@@ -47,9 +47,7 @@ describe('ApproveDetailPage', () => {
     renderApp('/approve/req-1')
 
     expect(await screen.findByText('Pay LKR 2,500 to City Pharmacy')).toBeInTheDocument()
-    expect(screen.getByText('MediBot', { selector: 'strong' }).parentElement).toHaveTextContent(
-      'MediBot (acting for you) asks:',
-    )
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('MediBot asks for your approval')
     expect(screen.getByText('payments:write')).toBeInTheDocument()
     expect(screen.getByText(/Make payments for you/)).toBeInTheDocument()
     expect(screen.getByText('needs your OK')).toBeInTheDocument()
@@ -66,9 +64,58 @@ describe('ApproveDetailPage', () => {
     )
     renderApp('/approve/req-1')
 
-    const payment = await screen.findByText(/LKR 2,500 to City Pharmacy, order/)
-    expect(payment).toHaveTextContent('LKR 2,500 to City Pharmacy, order ord-7f3a')
-    expect(screen.getByText('Payment')).toBeInTheDocument()
+    expect(await screen.findByText('LKR 2,500')).toHaveClass('amount')
+    expect(screen.getByText('City Pharmacy').parentElement).toHaveTextContent(/^to City Pharmacy$/)
+    expect(screen.getByText('Order number').parentElement).toHaveTextContent('ord-7f3a')
+    // The agent's own sentence stays readable too.
+    expect(screen.getByText('In its own words').parentElement).toHaveTextContent('Pay LKR 2,500 to City Pharmacy')
+  })
+
+  it('never rounds an amount or shortens a payee', async () => {
+    const payee = 'The Very Long Name Of A Pharmacy And Medical Supply Company In Colombo Seven'
+    server(() =>
+      jsonResponse(200, { ...PAYMENT, payment: { orderId: 'ord-1', amount: 1234567, currency: 'LKR', payee } }),
+    )
+    renderApp('/approve/req-1')
+
+    expect(await screen.findByText('LKR 1,234,567')).toBeInTheDocument()
+    expect(screen.getByText(payee)).toBeInTheDocument()
+  })
+
+  it('says once a minute, half a minute and ten seconds are left, and not every second', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      server(() => jsonResponse(200, { ...PAYMENT, secondsLeft: 62 }))
+      renderApp('/approve/req-1')
+      const spoken = await screen.findByRole('status')
+      expect(spoken).toBeEmptyDOMElement()
+
+      await act(() => vi.advanceTimersByTimeAsync(3000))
+      expect(spoken).toHaveTextContent('Less than 1 minute left')
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(spoken).toHaveTextContent('Less than 1 minute left')
+      await act(() => vi.advanceTimersByTimeAsync(20_000))
+      expect(spoken).toHaveTextContent('Less than 30 seconds left')
+      await act(() => vi.advanceTimersByTimeAsync(20_000))
+      expect(spoken).toHaveTextContent('Less than 10 seconds left')
+      await act(() => vi.advanceTimersByTimeAsync(12_000))
+      expect(within(screen.getByRole('alert')).getByRole('heading', { name: 'Too late' })).toBeInTheDocument()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('offers another try when the request could not be loaded', async () => {
+    let broken = true
+    server(() => (broken ? jsonResponse(500, { status: 500, detail: 'Something went wrong' }) : jsonResponse(200, PAYMENT)))
+    const { user } = renderApp('/approve/req-1')
+
+    await screen.findByRole('alert')
+    broken = false
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+
+    expect(await screen.findByRole('button', { name: 'Deny' })).toBeInTheDocument()
   })
 
   it('shows no payment row when the agent named none', async () => {
@@ -76,7 +123,8 @@ describe('ApproveDetailPage', () => {
     renderApp('/approve/req-1')
 
     await screen.findByText('Pay LKR 2,500 to City Pharmacy')
-    expect(screen.queryByText('Payment')).not.toBeInTheDocument()
+    expect(screen.queryByText('Order number')).not.toBeInTheDocument()
+    expect(document.querySelector('.amount')).toBeNull()
   })
 
   it('shows the agent\'s words as plain text, never as HTML', async () => {

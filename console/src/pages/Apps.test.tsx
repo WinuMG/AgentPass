@@ -28,7 +28,7 @@ describe('Apps page', () => {
     expect(within(row).getByText('openid email')).toBeInTheDocument()
     expect(within(row).getByText('authorization_code, refresh_token')).toBeInTheDocument()
     expect(within(row).getAllByRole('link').map((link) => link.textContent)).toEqual(['Edit'])
-    expect(document.querySelectorAll('a[href^="http"]')).toHaveLength(0)
+    expect(screen.getByRole('main').querySelectorAll('a[href^="http"]')).toHaveLength(0)
     expect(within(rowOf('Browser app')).getByText('public')).toBeInTheDocument()
   })
 

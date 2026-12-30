@@ -8,6 +8,7 @@ import { Alert } from '../components/Alert.tsx'
 import { AuthLayout } from '../components/AuthLayout.tsx'
 import { CodeField } from '../components/CodeField.tsx'
 import { TextField } from '../components/TextField.tsx'
+import { useConfirm } from '../lib/useConfirm.tsx'
 import { PasskeyError, createPasskey, isPasskeySupported } from '../lib/passkey.ts'
 import { ROUTES } from '../routes.ts'
 
@@ -25,6 +26,7 @@ export default function AccountPage() {
   const [passkeyName, setPasskeyName] = useState('')
   const [adding, setAdding] = useState(false)
   const [notice, setNotice] = useState<Notice>()
+  const { ask, dialog } = useConfirm()
 
   const loadPasskeys = useCallback(async () => {
     setPasskeys(await listPasskeys())
@@ -94,7 +96,14 @@ export default function AccountPage() {
   }
 
   async function handleDelete(passkey: PasskeyInfo) {
-    if (!window.confirm(`Remove the passkey "${passkey.name}"? You can no longer log in with it.`)) {
+    const sure = await ask({
+      title: `Remove the passkey "${passkey.name}"?`,
+      text: 'You can no longer log in or approve with it.',
+      yes: 'Remove',
+      no: 'Keep it',
+      danger: true,
+    })
+    if (!sure) {
       return
     }
     setNotice(undefined)
@@ -109,6 +118,7 @@ export default function AccountPage() {
 
   return (
     <AuthLayout title="Your account">
+      {dialog}
       {state.kind === 'loading' && (
         <p className="muted" aria-live="polite">
           Loading…

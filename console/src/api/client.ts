@@ -94,7 +94,7 @@ async function hasProblemCode(response: Response): Promise<boolean> {
 
 async function change<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, payload?: unknown): Promise<T> {
   const attempt = async (token: string) =>
-    send(`/admin/api${path}`, {
+    send(path, {
       method,
       headers: { 'Content-Type': 'application/json', [CSRF_HEADER]: token },
       body: payload === undefined ? undefined : JSON.stringify(payload),
@@ -112,15 +112,20 @@ export async function adminGet<T>(path: string, signal?: AbortSignal): Promise<T
 }
 
 export function adminPost<T = void>(path: string, payload?: unknown): Promise<T> {
-  return change<T>('POST', path, payload)
+  return change<T>('POST', `/admin/api${path}`, payload)
 }
 
 export function adminPut<T = void>(path: string, payload: unknown): Promise<T> {
-  return change<T>('PUT', path, payload)
+  return change<T>('PUT', `/admin/api${path}`, payload)
 }
 
 export function adminDelete<T = void>(path: string): Promise<T> {
-  return change<T>('DELETE', path)
+  return change<T>('DELETE', `/admin/api${path}`)
+}
+
+/** A change outside the Admin API; `path` is the whole path. */
+export function post<T = void>(path: string): Promise<T> {
+  return change<T>('POST', path)
 }
 
 /** A message that is always safe to show. */

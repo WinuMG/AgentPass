@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Page, UserView } from '../api/users.ts'
-import { account, giveCsrfCookie, goBack, jsonResponse, renderApp } from '../test/helpers.tsx'
+import { account, answerDialog, giveCsrfCookie, goBack, jsonResponse, renderApp } from '../test/helpers.tsx'
 
 const ME = account()
 const KASUN = account({
@@ -78,12 +78,11 @@ describe('Users page', () => {
       }
       return jsonResponse(200, page([{ ...KASUN, disabled }]))
     })
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { user } = renderApp('/users')
 
     await user.click(await screen.findByRole('button', { name: `Disable ${KASUN.email}` }))
+    await answerDialog(user, 'Disable', KASUN.email)
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(KASUN.email))
     expect(await screen.findByRole('status')).toHaveTextContent(`${KASUN.email} is disabled.`)
     expect(await screen.findByRole('button', { name: `Enable ${KASUN.email}` })).toBeInTheDocument()
     const post = userCalls(fetchMock).find(({ init }) => init?.method === 'POST')!
@@ -92,10 +91,10 @@ describe('Users page', () => {
 
   it('does nothing when "Are you sure?" is cancelled', async () => {
     const fetchMock = fakeServer(() => jsonResponse(200, page([KASUN])))
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     const { user } = renderApp('/users')
 
     await user.click(await screen.findByRole('button', { name: `Reset 2-step for ${KASUN.email}` }))
+    await answerDialog(user, 'Cancel')
 
     expect(userCalls(fetchMock).every(({ init }) => init?.method === 'GET')).toBe(true)
   })
@@ -151,10 +150,10 @@ describe('Users page', () => {
         ? jsonResponse(404, { status: 404, code: 'not_found', detail: 'No such account' })
         : jsonResponse(200, page([KASUN])),
     )
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { user } = renderApp('/users')
 
     await user.click(await screen.findByRole('button', { name: `Reset 2-step for ${KASUN.email}` }))
+    await answerDialog(user, 'Turn off 2-step')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('No such account')
   })

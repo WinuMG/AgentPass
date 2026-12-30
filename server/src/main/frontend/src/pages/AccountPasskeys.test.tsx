@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
-import { giveCsrfCookie, jsonResponse, mockFetch, renderApp } from '../test/helpers.tsx'
+import { describe, expect, it } from 'vitest'
+import { answerDialog, giveCsrfCookie, jsonResponse, mockFetch, renderApp } from '../test/helpers.tsx'
 import { domError, installWebAuthn } from '../test/webauthn.ts'
 
 const ACCOUNT = { email: 'kasun@example.com', authTime: '2026-11-23T10:00:00Z', loginMethod: 'password' }
@@ -77,7 +77,6 @@ describe('AccountPage passkeys', () => {
   it('removes a passkey after confirmation', async () => {
     giveCsrfCookie()
     installWebAuthn()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const fetchMock = mockFetch(
       jsonResponse(200, ACCOUNT),
       jsonResponse(200, [LAPTOP, PHONE]),
@@ -88,6 +87,7 @@ describe('AccountPage passkeys', () => {
     const laptop = (await screen.findByText('Laptop')).closest('li')!
 
     await user.click(within(laptop).getByRole('button', { name: 'Remove Laptop' }))
+    await answerDialog(user, 'Remove')
 
     expect(await screen.findByRole('status')).toHaveTextContent('Passkey "Laptop" removed')
     expect(screen.queryByText('Laptop')).not.toBeInTheDocument()
@@ -98,7 +98,6 @@ describe('AccountPage passkeys', () => {
   it('shows why the last passkey cannot be removed', async () => {
     giveCsrfCookie()
     installWebAuthn()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     mockFetch(
       jsonResponse(200, ACCOUNT),
       jsonResponse(200, [LAPTOP]),
@@ -107,6 +106,7 @@ describe('AccountPage passkeys', () => {
     const { user } = renderApp('/account')
 
     await user.click(await screen.findByRole('button', { name: 'Remove Laptop' }))
+    await answerDialog(user, 'Remove')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('This is your only way to log in')
   })

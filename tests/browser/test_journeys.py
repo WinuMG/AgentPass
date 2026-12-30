@@ -19,6 +19,7 @@ import pyotp
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, expect
+from ui_audit import problems_of
 
 from agentpass_demo import (
     ACCESS_TOKEN_TYPE,
@@ -183,7 +184,7 @@ def test_05_the_admin_reaches_the_console_through_the_login_page(
             break
         except Exception:
             time.sleep(30 - time.time() % 30 + 1)
-    expect(page.get_by_role("heading", name="Users")).to_be_visible()
+    expect(page.get_by_role("heading", name="Overview")).to_be_visible()
     # A page address of the console works on its own, and so do back and forward.
     page.goto(f"{console_url}/audit")
     expect(page.get_by_role("heading", name="Audit log")).to_be_visible()
@@ -247,8 +248,11 @@ def test_08_the_admin_registers_an_agent(console_url: str) -> None:
 # Apps and agents
 
 
-def test_09_an_app_logs_the_user_in_and_refresh_tokens_rotate(seed: SeedState, http: httpx.Client) -> None:
+def test_09_an_app_logs_the_user_in_and_refresh_tokens_rotate(
+    seed: SeedState, http: httpx.Client, screenshots: Path
+) -> None:
     page, issuer = story.user_page, seed.issuer
+    look_at_consent(page, issuer, story.app[0], APP_CALLBACK, "openid email", "consent-app", screenshots)
     code, verifier, nonce = login_to(
         page, issuer, story.app[0], APP_CALLBACK, "openid email", f"Allow Clinic portal {RUN}?"
     )
@@ -277,7 +281,11 @@ def test_10_the_user_says_no_to_an_app(seed: SeedState) -> None:
     assert query_of(page.url)["error"] == "access_denied"
 
 
-def test_11_the_user_allows_an_agent_and_it_books_and_orders(seed: SeedState, http: httpx.Client, mcp_url: str) -> None:
+def test_11_the_user_allows_an_agent_and_it_books_and_orders(
+    seed: SeedState, http: httpx.Client, mcp_url: str, screenshots: Path
+) -> None:
+    agent = (story.agent[0], MEDIBOT_REDIRECT, LOGIN_SCOPE)
+    look_at_consent(story.user_page, seed.issuer, *agent, "consent-agent", screenshots)
     title = f"Allow {story.agent_name} to act for you?"
     code, verifier, _ = login_to(story.user_page, seed.issuer, story.agent[0], MEDIBOT_REDIRECT, LOGIN_SCOPE, title)
     story.login = token(
@@ -299,7 +307,9 @@ def test_11_the_user_allows_an_agent_and_it_books_and_orders(seed: SeedState, ht
     assert order["status"] == "awaiting_payment"
 
 
-def test_12_a_payment_waits_for_the_passkey_and_pays_once(seed: SeedState, http: httpx.Client, mcp_url: str) -> None:
+def test_12_a_payment_waits_for_the_passkey_and_pays_once(
+    seed: SeedState, http: httpx.Client, mcp_url: str, screenshots: Path
+) -> None:
     order = order_medicine(http, seed, mcp_url)
     ticket = ask_to_pay(http, seed, order)
     assert poll(http, seed, ticket).json()["error"] == "authorization_pending"
@@ -307,8 +317,18 @@ def test_12_a_payment_waits_for_the_passkey_and_pays_once(seed: SeedState, http:
     page = story.user_page
     page.set_viewport_size({"width": 375, "height": 812})
     page.goto(f"{seed.issuer}/approve")
-    page.get_by_role("link", name=re.compile(re.escape(message_for(order)))).first.click()
-    expect(page.get_by_text(f"LKR {order['total_lkr']:,} to {order['payee']}, order {order['id']}")).to_be_visible()
+    request = page.get_by_role("link", name=re.compile(re.escape(message_for(order)))).first
+    expect(request).to_be_visible()
+    problems = problems_of(page, "approve-list", screenshots)
+    request.click()
+    # The exact amount, payee and order number, each in its own place.
+    expect(page.get_by_text(f"LKR {order['total_lkr']:,}", exact=True)).to_be_visible()
+    expect(page.locator(".payee")).to_have_text(f"to {order['payee']}")
+    expect(page.get_by_text(order["id"], exact=True)).to_be_visible()
+    for name in ("Approve with passkey", "Deny"):
+        expect(page.get_by_role("button", name=name)).to_be_in_viewport(ratio=1)
+    problems += problems_of(page, "approve-detail", screenshots)
+    assert not problems, "\n".join(problems)
     page.get_by_role("button", name="Approve with passkey").click()
     assert "access_token" not in poll(http, seed, ticket).json(), "approved before the finger touched the sensor"
     page.reload()  # Chrome's virtual sensor ignores a finger that comes after the question
@@ -407,7 +427,7 @@ def test_17_every_page_fits_a_phone_a_tablet_and_a_desktop(
     new_person: Callable[[], Page], seed: SeedState, console_url: str, screenshots: Path
 ) -> None:
     users = [f"{seed.issuer}{path}" for path in ("/account", "/account/agents", "/account/totp", "/approve")]
-    admins = [f"{console_url}/{path}" for path in ("users", "apps", "apps/new", "agents", "agents/new")]
+    admins = [f"{console_url}/{path}" for path in ("", "users", "apps", "apps/new", "agents", "agents/new")]
     admins += [f"{console_url}/{path}" for path in ("consents", "audit", f"apps/clinic-{RUN}/edit")]
     guests = [f"{seed.issuer}{path}" for path in ("/login", "/signup", "/oauth/error?error=x", "/no-such-page")]
     problems = []
@@ -426,6 +446,7 @@ def test_17_every_page_fits_a_phone_a_tablet_and_a_desktop(
                 hidden = page.evaluate(BUTTONS_OUT_OF_VIEW) if size == "desktop" else 0
                 if hidden:
                     problems.append(f"{name} on a {size}: {hidden} buttons only after scrolling sideways")
+            problems += problems_of(page, name, screenshots)
         page.set_viewport_size({"width": 1280, "height": 900})
     assert not problems, "\n".join(problems)
 
@@ -440,8 +461,8 @@ def test_18_the_admin_disables_and_deletes_accounts(
     page = story.admin_page
     page.goto(f"{console_url}/users")
     page.get_by_placeholder("name@example.com").fill(email)
-    page.on("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name=f"Disable {email}").click()
+    say_yes(page, "Disable")
     expect(page.get_by_role("button", name=f"Enable {email}")).to_be_visible()
     assert person.request.get(f"{seed.issuer}/api/account").status == 401
     page.get_by_role("button", name=f"Delete {email}").click()
@@ -483,8 +504,8 @@ def test_19_a_key_change_keeps_old_tokens_good(seed: SeedState, http: httpx.Clie
 def test_20_the_user_removes_a_passkey_and_turns_two_step_off(seed: SeedState) -> None:
     page = story.user_page
     page.goto(f"{seed.issuer}/account")
-    page.on("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Remove Test phone").click()
+    say_yes(page, "Remove")
     expect(page.get_by_text('Passkey "Test phone" removed')).to_be_visible()
     expect(page.get_by_text("No passkeys yet.")).to_be_visible()
 
@@ -514,13 +535,16 @@ def test_21_the_admin_enables_an_account_and_resets_its_two_step_login(
     person.get_by_role("button", name="Turn on").click()
     expect(person.get_by_text("2-step verification is on")).to_be_visible()
 
-    page = story.admin_page  # says yes to every "Are you sure?" since test 18
+    page = story.admin_page
     page.goto(f"{console_url}/users")
     page.get_by_placeholder("name@example.com").fill(email)
     page.get_by_role("button", name=f"Disable {email}").click()
+    say_yes(page, "Disable")
     page.get_by_role("button", name=f"Enable {email}").click()
+    say_yes(page, "Enable")
     expect(page.get_by_role("button", name=f"Disable {email}")).to_be_visible()
     page.get_by_role("button", name=f"Reset 2-step for {email}").click()
+    say_yes(page, "Turn off 2-step")
     expect(page.get_by_role("button", name=f"Reset 2-step for {email}")).to_have_count(0)
 
     person.goto(f"{seed.issuer}/login")
@@ -539,13 +563,16 @@ def test_22_the_admin_stops_an_agent_in_every_way(seed: SeedState, http: httpx.C
 
     page.goto(f"{console_url}/agents")
     page.get_by_role("button", name=f"Suspend {name}").click()
+    say_yes(page, "Suspend")
     expect(page.get_by_text(f"{name} is suspended.")).to_be_visible()
     assert http.post(f"{seed.issuer}/token", data=own, auth=story.agent).status_code == 401
     page.get_by_role("button", name=f"Activate {name}").click()
+    say_yes(page, "Activate")
     expect(page.get_by_text(f"{name} is active again.")).to_be_visible()
 
     old_secret = story.agent
     page.get_by_role("button", name=f"Rotate secret of {name}").click()
+    say_yes(page, "Make a new secret")
     story.agent = (story.agent[0], secret_shown_once(page))
     page.get_by_role("button", name="I have saved it").click()
     assert http.post(f"{seed.issuer}/token", data=own, auth=old_secret).status_code == 401
@@ -553,6 +580,7 @@ def test_22_the_admin_stops_an_agent_in_every_way(seed: SeedState, http: httpx.C
 
     page.goto(f"{console_url}/consents")
     page.get_by_role("button", name=f"Revoke {name} for {story.user}").click()
+    say_yes(page, "Revoke")
     expect(page.get_by_text(f"{name} can no longer act for {story.user}.")).to_be_visible()
     with pytest.raises(DemoError):
         delegated(http, seed, "doctors:read")
@@ -572,6 +600,7 @@ def test_23_the_admin_changes_an_apps_secret_and_deletes_the_app(
     page.goto(f"{console_url}/apps")
     page.get_by_role("link", name=f"Edit {name}").click()
     page.get_by_role("button", name="Rotate secret").click()
+    say_yes(page, "Make a new secret")
     new = (story.app[0], secret_shown_once(page))
     page.get_by_role("button", name="I have saved it").click()
 
@@ -628,6 +657,11 @@ def test_24_an_app_registers_itself_and_gives_its_token_back(
 
 
 # Helpers
+
+
+def say_yes(page: Page, button: str) -> None:
+    """Answers "Are you sure?" with the button that names what happens."""
+    page.get_by_role("dialog").get_by_role("button", name=button, exact=True).click()
 
 
 def sign_up(page: Page, issuer: str, email: str) -> None:
@@ -711,6 +745,16 @@ def login_to(
     answer = query_of(back.value.url)
     assert answer["state"] == asked["state"] and answer["iss"] == issuer
     return answer["code"], verifier, asked["nonce"]
+
+
+def look_at_consent(
+    page: Page, issuer: str, client_id: str, callback: str, scope: str, name: str, screenshots: Path
+) -> None:
+    """The question an app or agent brings, looked at but not answered."""
+    page.goto(authorize_url(issuer, client_id, callback, scope)[0])
+    expect(page.get_by_role("button", name="Allow", exact=True)).to_be_visible()
+    problems = problems_of(page, name, screenshots)
+    assert not problems, "\n".join(problems)
 
 
 def refresh(tokens: dict[str, Any]) -> dict[str, str]:

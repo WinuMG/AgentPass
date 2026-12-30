@@ -5,6 +5,7 @@ import { getClient, rotateSecret, updateClient, type ClientView } from '../api/c
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { AppForm } from '../components/AppForm.tsx'
 import { SecretOnce } from '../components/SecretOnce.tsx'
+import { useConfirm } from '../lib/useConfirm.tsx'
 import { useOptions } from './useOptions.ts'
 
 type Loaded = { kind: 'loading' } | { kind: 'ready'; app: ClientView } | { kind: 'failed'; text: string }
@@ -18,6 +19,7 @@ export default function AppEdit() {
   // The new secret lives only here, in memory, until "I have saved it" (or leaving the page) drops it.
   const [secret, setSecret] = useState<string | null>(null)
   const [rotating, setRotating] = useState(false)
+  const { ask, dialog } = useConfirm()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -37,10 +39,13 @@ export default function AppEdit() {
   }, [id])
 
   async function rotate(app: ClientView) {
-    const question =
-      `Make a new secret for ${app.name}? The old secret stops working at once: ` +
-      'every server that uses it must get the new one.'
-    if (rotating || !window.confirm(question)) {
+    const question = {
+      title: `Make a new secret for ${app.name}?`,
+      text: 'The old secret stops working at once: every server that uses it must get the new one.',
+      yes: 'Make a new secret',
+      danger: true,
+    }
+    if (rotating || !(await ask(question))) {
       return
     }
     setRotating(true)
@@ -73,6 +78,7 @@ export default function AppEdit() {
         )}
       </header>
 
+      {dialog}
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
 
       {loaded.kind === 'failed' && <Alert tone="error">{loaded.text}</Alert>}

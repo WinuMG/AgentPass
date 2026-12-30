@@ -13,21 +13,44 @@ import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
 import { EmailSearch } from '../components/EmailSearch.tsx'
 import { Pager } from '../components/Pager.tsx'
+import { useConfirm } from '../lib/useConfirm.tsx'
 import { useLatest } from '../lib/useLatest.ts'
 import { useListParams } from '../lib/useListParams.ts'
 
 type Action = 'disable' | 'enable' | 'reset'
 
-const ACTIONS: Record<Action, { run: (id: string) => Promise<void>; question: string; done: string }> = {
+interface ActionText {
+  run: (id: string) => Promise<void>
+  title: string
+  text: string
+  yes: string
+  danger: boolean
+  done: string
+}
+
+const ACTIONS: Record<Action, ActionText> = {
   disable: {
     run: disableUser,
-    question: 'Disable {email}? They are logged out of every app and cannot log in until enabled again.',
+    title: 'Disable {email}?',
+    text: 'They are logged out of every app and cannot log in until you enable the account again.',
+    yes: 'Disable',
+    danger: true,
     done: '{email} is disabled.',
   },
-  enable: { run: enableUser, question: 'Enable {email}? They can log in again.', done: '{email} is enabled.' },
+  enable: {
+    run: enableUser,
+    title: 'Enable {email}?',
+    text: 'They can log in again.',
+    yes: 'Enable',
+    danger: false,
+    done: '{email} is enabled.',
+  },
   reset: {
     run: resetTotp,
-    question: 'Turn off 2-step verification for {email}? Only do this after checking who is asking (lost phone).',
+    title: 'Turn off 2-step verification for {email}?',
+    text: 'Only do this after checking who is asking, for example someone who lost their phone.',
+    yes: 'Turn off 2-step',
+    danger: true,
     done: '2-step verification is off for {email}. They can turn it on again from their account page.',
   },
 }
@@ -41,6 +64,7 @@ export default function Users({ me }: { me: UserView }) {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<UserView | null>(null)
   const [reloads, setReloads] = useState(0)
+  const { ask, dialog } = useConfirm()
   const { result, loading } = useLatest(
     JSON.stringify([search, page, reloads]),
     (signal) => searchUsers(search, page, signal),
@@ -48,8 +72,8 @@ export default function Users({ me }: { me: UserView }) {
   )
 
   async function act(user: UserView, action: Action) {
-    const { run, question, done } = ACTIONS[action]
-    if (!window.confirm(question.replace('{email}', user.email))) {
+    const { run, title, text, yes, danger, done } = ACTIONS[action]
+    if (!(await ask({ title: title.replace('{email}', user.email), text, yes, danger }))) {
       return
     }
     setBusyId(user.id)
@@ -135,6 +159,7 @@ export default function Users({ me }: { me: UserView }) {
 
       {result && <Pager page={page} pageSize={PAGE_SIZE} total={result.total} onPage={goToPage} />}
 
+      {dialog}
       {deleting && (
         <ConfirmDeleteDialog
           title={`Delete ${deleting.email}?`}

@@ -20,6 +20,10 @@ export default defineConfig(({ command }) => ({
       process.env.VITE_AGENTPASS_LOGIN_URL ?? `${agentpass}/login`,
     ),
   },
+  build: {
+    // Never turn a small picture into a data: address: the Content-Security-Policy (default-src 'self') blocks those.
+    assetsInlineLimit: 0,
+  },
   server: {
     port: 5173,
     proxy: {

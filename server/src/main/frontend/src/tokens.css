@@ -1,0 +1,136 @@
+/* The look of AgentPass: colours, type, spacing, corners and motion, the same for the user pages and the admin
+   console. The two apps are built apart (each in its own Docker context), so each keeps a copy of this file:
+   server/src/main/frontend/src/tokens.css and console/src/tokens.css. A test in the console fails when they differ.
+
+   Text on its background has a contrast of at least 4.5, the edge of a field at least 3, in light and dark. White
+   text only ever sits on --brand, --brand-hover, --brand-active or --danger. */
+
+:root {
+  /* Surfaces */
+  --bg: #f6f8fb;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --field-line: #7a879b;
+
+  /* Text */
+  --text: #0f172a;
+  --muted: #475569;
+  --subtle: #566377;
+  --link: #1d4ed8;
+
+  /* The one main colour */
+  --brand: #2563eb;
+  --brand-hover: #1d4ed8;
+  --brand-active: #1e40af;
+  --brand-soft: #eff6ff;
+  --brand-line: #bfdbfe;
+  --focus: #2563eb;
+  --ring: rgb(37 99 235 / 0.3);
+
+  /* Meaning; always with words or an icon as well */
+  --danger: #b91c1c;
+  --danger-hover: #991b1b;
+  --error: #b91c1c;
+  --error-bg: #fef2f2;
+  --error-line: #fecaca;
+  --warn: #92400e;
+  --warn-bg: #fffbeb;
+  --warn-line: #fcd34d;
+  --ok: #15803d;
+  --ok-bg: #f0fdf4;
+  --ok-line: #bbf7d0;
+
+  /* Depth and shape */
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
+  --shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px -6px rgb(15 23 42 / 0.1);
+  --shadow-lg: 0 4px 12px rgb(15 23 42 / 0.08), 0 24px 48px -12px rgb(15 23 42 / 0.22);
+  --backdrop: rgb(15 23 42 / 0.45);
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-lg: 16px;
+  --round: 999px;
+
+  /* Spacing, in steps of 4px */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --s10: 40px;
+  --s12: 48px;
+
+  /* Type: 16px for text, never below 13px */
+  --font:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+  --t-xs: 0.8125rem;
+  --t-sm: 0.875rem;
+  --t-md: 1rem;
+  --t-lg: 1.125rem;
+  --t-xl: 1.375rem;
+  --t-2xl: 1.75rem;
+  --t-3xl: 2.25rem;
+
+  /* Something to tap is at least this high */
+  --tap: 44px;
+
+  /* Motion explains a change; it is off for people who ask for less */
+  --fast: 150ms;
+  --slow: 240ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-2: #1b2536;
+    --line: #263245;
+    --line-strong: #3a475c;
+    --field-line: #6b7a92;
+
+    --text: #e5e7eb;
+    --muted: #a8b1c0;
+    --subtle: #98a2b3;
+    --link: #8ab8fc;
+
+    --brand: #2563eb;
+    --brand-hover: #1d4ed8;
+    --brand-active: #1e40af;
+    --brand-soft: #152449;
+    --brand-line: #2b4a8f;
+    --focus: #8ab8fc;
+    --ring: rgb(96 165 250 / 0.4);
+
+    --danger: #b91c1c;
+    --danger-hover: #991b1b;
+    --error: #fca5a5;
+    --error-bg: #2a1215;
+    --error-line: #6b2228;
+    --warn: #fcd34d;
+    --warn-bg: #2a1f0a;
+    --warn-line: #6b4e12;
+    --ok: #86efac;
+    --ok-bg: #0d2818;
+    --ok-line: #1a5c33;
+
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.55);
+    --shadow-lg: 0 4px 12px rgb(0 0 0 / 0.4), 0 24px 48px -12px rgb(0 0 0 / 0.7);
+    --backdrop: rgb(0 0 0 / 0.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fast: 1ms;
+    --slow: 1ms;
+  }
+}
