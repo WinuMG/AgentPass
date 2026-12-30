@@ -3,15 +3,18 @@ package lk.agentpass.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.lettuce.core.RedisCommandExecutionException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -28,7 +31,8 @@ class OutageAnswersTest {
             new RedisConnectionFailureException("Unable to connect to Redis"),
             new QueryTimeoutException("Redis command timed out"),
             new CannotGetJdbcConnectionException("Failed to obtain JDBC Connection"),
-            new CannotCreateTransactionException("Could not open JPA EntityManager for transaction")
+            new CannotCreateTransactionException("Could not open JPA EntityManager for transaction"),
+            redisRefusal("OOM command not allowed when used memory > 'maxmemory'.")
         };
     }
 
@@ -66,6 +70,28 @@ class OutageAnswersTest {
         DataIntegrityViolationException bug = new DataIntegrityViolationException("duplicate key");
 
         assertThatThrownBy(() -> send("/token", bug)).isSameAs(bug);
+    }
+
+    /** Redis answered, so it is not an outage: our own command was wrong, and that must be seen. */
+    @ParameterizedTest
+    @ValueSource(strings = {"WRONGTYPE Operation against a key holding the wrong kind of value",
+        "ERR value is not an integer or out of range", "NOPERM this user has no permissions to run the 'set' command",
+        "ERR the text OOM command not allowed somewhere else in the message"})
+    void anyOtherRefusalOfRedisStaysAnError(String message) {
+        RuntimeException refusal = redisRefusal(message);
+
+        assertThatThrownBy(() -> send("/token", refusal)).isSameAs(refusal);
+    }
+
+    @Test
+    void theSameWordsFromElsewhereAreNotRedis() {
+        IllegalStateException bug = new IllegalStateException("OOM command not allowed");
+
+        assertThatThrownBy(() -> send("/token", bug)).isSameAs(bug);
+    }
+
+    private static RuntimeException redisRefusal(String message) {
+        return new RedisSystemException("Error in execution", new RedisCommandExecutionException(message));
     }
 
     private MockHttpServletResponse send(String path, Exception failure) throws Exception {

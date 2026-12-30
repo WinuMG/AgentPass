@@ -1,5 +1,6 @@
 package lk.agentpass.web;
 
+import io.lettuce.core.RedisCommandExecutionException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,9 +20,9 @@ import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * When PostgreSQL or Redis cannot be reached, answers {@code 503 temporarily_unavailable} with {@code Retry-After}
- * instead of a bare 500, so apps and people know that trying again later helps. Nothing is allowed meanwhile: the
- * request has already failed.
+ * When PostgreSQL or Redis cannot be reached, or Redis has no memory left, answers {@code 503 temporarily_unavailable}
+ * with {@code Retry-After} instead of a bare 500, so apps and people know that trying again later helps. Nothing is
+ * allowed meanwhile: the request has already failed.
  *
  * <p>A filter and not an exception handler, because the login session is read from Redis before any controller runs.
  * It comes before the session filter, and after {@link CorrelationId} and Spring's metrics filter, so the log line has
@@ -41,6 +42,8 @@ public class OutageAnswers extends OncePerRequestFilter {
 
     private static final Logger LOG = LoggerFactory.getLogger(OutageAnswers.class);
     private static final int MAX_CAUSES = 20;
+    /** How Redis itself refuses a write when it is full. Its other refusals are our own mistakes and stay a 500. */
+    private static final String REDIS_FULL = "OOM command not allowed";
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -77,10 +80,15 @@ public class OutageAnswers extends OncePerRequestFilter {
         Throwable cause = thrown;
         for (int depth = 0; cause != null && depth < MAX_CAUSES; depth++, cause = cause.getCause()) {
             if (cause instanceof DataAccessResourceFailureException || cause instanceof QueryTimeoutException
-                    || cause instanceof CannotCreateTransactionException) {
+                    || cause instanceof CannotCreateTransactionException || isRedisFull(cause)) {
                 return cause;
             }
         }
         return null;
+    }
+
+    private static boolean isRedisFull(Throwable cause) {
+        return cause instanceof RedisCommandExecutionException && cause.getMessage() != null
+                && cause.getMessage().startsWith(REDIS_FULL);
     }
 }

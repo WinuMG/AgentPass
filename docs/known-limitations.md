@@ -17,6 +17,9 @@ harm are in the [threat model](threat-model.md#accepted-risks-and-gaps).
 | **Social login** (FR-18, optional) is not built | People use a password or a passkey | FR-18 |
 | **Logout ends the AgentPass session only** | Apps the person logged in to keep their own session | OpenID logout |
 | **`id_token_hint`, request objects, `claims`** are not supported | Refused or ignored as the standard says; discovery says so | |
-| **An app without PKCE must send a `nonce`** | One of the 35 OpenID conformance modules fails, so AgentPass cannot be certified as it is | A decision to loosen the rule ([FA-40](final-audit/11-fixes-and-changelog.md#fa-40)) |
+| **An app without PKCE must send a `nonce`** | One of the 35 OpenID conformance modules fails, so AgentPass cannot be certified as it is. **Decided for 1.0:** the safe rule stays | An exception for chosen apps, off by default ([FA-40](final-audit/11-fixes-and-changelog.md#fa-40)) |
 | **MediBot is a demo** | Its chats, bookings and orders are in memory and end with a restart; doctors, medicines, patients and payments are made up | A real system behind the tools |
-| **The Compose set-up is for one computer** | Plain http, a public database password, no phone passkeys | The Helm chart, behind https |
+| **The demo agent uses `orjson` 3.13.0, which has four known holes** | **Accepted for 1.0:** it is only in the MediBot agent, which never calls it. On 30 December 2026 no fixed version existed. AgentPass itself does not contain it | A fixed version ([FA-29](final-audit/11-fixes-and-changelog.md#fa-29)) |
+| **The first speed target for `/token` is missed** at about 3,000 requests a second on one laptop | **Accepted for 1.0:** a laptop that also runs the load tool and the database is the wrong place to measure. From now on the target is 99 of 100 requests within 100 ms at 500 a second, on the production servers | A measurement on real servers ([FA-31](final-audit/11-fixes-and-changelog.md#fa-31)) |
+| **Version 1.0 is delivered with Docker Compose only** | The Helm chart is in the repository and CI checks its files, but it was never tried on a real cluster | A trial on a cluster |
+| **The Compose set-up is for one computer** | Plain http, a public database password, no phone passkeys | https in front of it, and own passwords |

@@ -50,7 +50,7 @@ Everything in Redis goes away by itself. Names that could tell something (emails
 | Every key has a lifetime | VERIFIED PASS | All 116 keys of the running system listed after the browser tests: none without one |
 | Two features never use the same name | VERIFIED PASS | Each has its own prefix |
 | Redis stopped while in use | FIXED AND VERIFIED | `503` within 4 seconds, nothing allowed; works again about 2 seconds after Redis is back ([FA-11](11-fixes-and-changelog.md#fa-11)) |
-| Redis full | CONFIRMED ISSUE | Nothing is allowed, and it works again by itself, but the answer is `500` instead of `503` ([FA-38](11-fixes-and-changelog.md#fa-38)) |
+| Redis full | FIXED AND VERIFIED after the audit | Nothing is allowed, and it works again by itself. The answer was `500`, now it is `503` ([FA-38](11-fixes-and-changelog.md#fa-38)) |
 | Redis empty after a restart | VERIFIED PASS | People log in again. Revoked consents stay revoked, because PostgreSQL knows them. An access token revoked in the last minutes would work until it expires |
 | Password and encryption | FIXED AND VERIFIED | [FA-12](11-fixes-and-changelog.md#fa-12) |
 | Several copies of the server | VERIFIED PASS | Nothing depends on one copy's memory: all tests of the next section ran against two copies |

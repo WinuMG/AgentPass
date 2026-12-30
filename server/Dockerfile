@@ -14,6 +14,9 @@ RUN --mount=type=cache,target=/root/.m2 \
 FROM eclipse-temurin:21-jre
 # Base images are rebuilt only now and then. This adds the security updates that exist on the day of the build.
 RUN apt-get update -qq && apt-get upgrade -y -qq && rm -rf /var/lib/apt/lists/*
+# Ubuntu's image also holds "pebble", a service manager. It is not an apt package, so the line above never updates it, and
+# its known holes stay. AgentPass does not use it.
+RUN rm -rf /usr/bin/pebble /var/lib/pebble
 WORKDIR /app
 COPY --from=build /src/target/*.jar app.jar
 # Numeric UID so Kubernetes runAsNonRoot can verify it

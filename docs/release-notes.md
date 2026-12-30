@@ -13,7 +13,7 @@ The first complete version: a login server for people, apps and AI agents, with 
   human approval of each risky action with a passkey (CIBA) and single-use payment tokens.
 - An admin console for users, apps, agents, consents and the audit log.
 - An append-only audit log, automatic signing key rotation, metrics, traces, alarms.
-- Docker Compose for one computer, a Helm chart for Kubernetes.
+- Docker Compose for one computer. The Helm chart for Kubernetes is included but not part of 1.0: it was never tried on a real cluster.
 
 **Changed in the final sprint** (all in the [fix log](final-audit/11-fixes-and-changelog.md)): allowed tool calls are audited
 too; a security change is undone when its audit row cannot be saved; Redis password and TLS; `503` instead of an error 500
