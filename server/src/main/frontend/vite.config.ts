@@ -16,6 +16,8 @@ export default defineConfig({
     },
   },
   build: {
+    // Never turn a small picture into a data: address: the Content-Security-Policy (default-src 'self') blocks those.
+    assetsInlineLimit: 0,
     outDir: 'dist',
     emptyOutDir: true,
   },
