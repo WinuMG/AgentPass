@@ -87,14 +87,17 @@ acting, after all your own checks: a yes uses the person's one-time approval up.
 | `200`, `decision: "allowed"`, and `jti` is the token's own | Act, once |
 | `200`, `decision: "denied"` | Do nothing. `reasonCode` says why |
 | `200`, `decision: "approval_required"` | Do nothing. Tell the agent what to ask the person for |
-| Anything else (`400`, `401`, `403`, `429`, `503`) or no answer | Do nothing. Do not ask again by yourself |
+| `429` with `Retry-After` | Do nothing. The agent is over its limit; tell it how many seconds to wait. An approval it holds is still good |
+| Anything else (`400`, `401`, `403`, `503`) or no answer | Do nothing. Do not ask again by yourself |
 
 | `reasonCode` | Meaning |
 |---|---|
 | `allowed`, `approved` | Yes; `approved` when a person's approval was used up |
 | `token_inactive` | Not made by AgentPass, expired, cancelled, or the consent, person or agent is stopped. The audit log says which |
 | `wrong_audience`, `unknown_action`, `insufficient_scope` | The token is for another API, the tool is not listed, or the token lacks the tool's scope |
-| `risky_scope` | A person must approve this first |
+| `risky_scope`, `policy_action_approval` | A person must approve this first, because of the permission or because of a policy |
+| `policy_scope_restriction`, `policy_time_window` | A policy forbids the permission, or the action at this time. An approval does not help |
+| `policy_unreadable` | Somebody broke a policy in the database. Until it is repaired, its agents may do nothing |
 | `approval_mismatch`, `approval_without_details`, `approval_used` | The approval is for something else, names nothing, or was used before |
 
 AgentPass has written the audit row before it answers, so do not report the same decision to `/audit/events`.
@@ -102,27 +105,45 @@ AgentPass has written the audit row before it answers, so do not report the same
 
 ## Admin API
 
-JSON under `/admin/api`, for a logged-in admin with a passkey or a 2-step login (otherwise `401`, `403 forbidden` or
-`403 strong_login_required`). Changes need the `XSRF-TOKEN` cookie sent back in the `X-XSRF-TOKEN` header; the cookie comes
+JSON under `/admin/api`, for a logged-in person with a role and a passkey or a 2-step login (otherwise `401`,
+`403 forbidden` or `403 strong_login_required`). Each path needs a permission, and `403 not_allowed` means that the person's
+roles do not have it. **Administrators** may do everything. **Auditors** may read everything (`GET`, and the playground).
+**Developers** may use `/me` and `/agents`: they see and register only agents of their own, and another one is `404`. Changes need the `XSRF-TOKEN` cookie sent back in the `X-XSRF-TOKEN` header; the cookie comes
 from `GET /api/auth/csrf`. There is no CORS: call it from AgentPass's own address.
 
 | Path | Methods |
 |---|---|
-| `/me` | `GET` who is logged in |
+| `/me` | `GET` who is logged in, with roles and permissions |
+| `/roles` | `GET` every role and what it may do |
 | `/users?search&page&size` | `GET` |
 | `/users/{id}` | `DELETE` (409 `user_in_use` while the person owns agents, 409 `last_admin`) |
+| `/users/{id}/roles` | `PUT` `{"roles": ["DEVELOPER"]}`: exactly these from now on (409 `last_admin`; nobody changes their own) |
 | `/users/{id}/disable`, `/users/{id}/enable` | `POST` |
 | `/users/{id}/totp` | `DELETE` resets 2-step login |
 | `/clients`, `/clients/{id}` | `GET`, `POST`, `PUT`, `DELETE` |
 | `/clients/{id}/secret` | `POST` makes a new secret, shown once |
-| `/clients/options`, `/agents/options`, `/audit/options` | `GET` the choices for the forms |
+| `/clients/options`, `/agents/options`, `/policies/options`, `/audit/options` | `GET` the choices for the forms |
 | `/agents`, `/agents/{id}` | `GET`, `POST`; `DELETE` one |
 | `/agents/{id}/suspend` | `POST` `{"reason": "..."}` (1 to 200 characters, kept in the audit log). Everything the agent holds stops for good |
 | `/agents/{id}/activate`, `/secret` | `POST` |
+| `/agents/{id}/limit` | `PUT` `{"enabled": true, "perMinute": 60, "version": 0}` (409 `limit_changed`). `GET /agents/{id}` shows the limit, how much of this minute is used, and the policies for the agent |
+| `/policies`, `/policies/{id}` | `GET`, `POST`; `PUT` with the `version` you read (409 `policy_changed`); `DELETE` ends it for good |
+| `/policies/simulate` | `POST` `{"agentId": "...", "action": "pay", "at": "2027-01-04T10:00:00Z"}`: what AgentPass would decide, and which policy decides it. Nothing happens |
 | `/consents?search&status&page` | `GET` |
 | `/consents/{id}/revoke` | `POST` |
-| `/audit?type&userId&agentId&from&to&result&page&size` | `GET`, newest first, at most 100 a page |
+| `/security/summary?from&to` | `GET` how many tool calls were refused, limits reached and agents suspended; at most 30 days |
+| `/security/events?from&to&type&page&size` | `GET` those events |
+| `/audit?id&type&userId&agentId&from&to&result&page&size` | `GET`, newest first, at most 100 a page |
 | `/keys`, `/keys/rotate`, `/keys/promote?force`, `/keys/{kid}` | `GET`, `POST`, `POST`, `DELETE` (see the README, "Signing key rotation") |
+
+**A policy** has a `name`, a `type`, `config`, `appliesToAll` or `agentIds`, and `enabled`. A change counts for the next tool
+call. The three types and their settings:
+
+| `type` | `config` | What it does |
+|---|---|---|
+| `SCOPE_RESTRICTION` | `{"scopes": ["medicine:order"]}` | These permissions are refused |
+| `TIME_WINDOW` | `{"actions": ["book_appointment"], "start": "08:00", "end": "18:00", "timeZone": "Asia/Colombo"}` | These actions work only in this time of the day. `start` is included, `end` is not, and it may pass midnight. It is about when the agent acts, not about the time of the appointment |
+| `ACTION_APPROVAL` | `{"actions": ["book_appointment"]}` | A person approves each one. Only for bookings: payments need an approval anyway |
 
 ## Page API
 

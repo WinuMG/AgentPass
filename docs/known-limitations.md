@@ -10,6 +10,10 @@ harm are in the [threat model](threat-model.md#accepted-risks-and-gaps).
 | **The audit log is never cleaned up** | The table grows with use. Nothing can be deleted from it, by design | A retention rule: how long, and where old rows go. The client's decision |
 | **A revoked token can live on for minutes** in an API that only checks the signature | At most 5 minutes for agents, 15 for people. AgentPass itself and the MediBot tools refuse it at once | Such an API asks AgentPass before it acts ([ADR 0007](adr/0007-check-every-tool-call.md)) |
 | **When AgentPass is down, no MediBot tool works** | Not even searching for a doctor. This is on purpose: a tool never guesses | Two or more copies of AgentPass |
+| **A yes cannot be taken back** | A tool that got its "allowed" just before *Suspend* finishes that one action. From the next question on it is refused | The tool would have to be able to undo it |
+| **An agent's limit counts whole minutes** | Around the change of a minute an agent can make up to twice its limit. The limit is for the agent, not for each of its users | Another way of counting |
+| **A policy knows the tool and the time, not the content** | "No bookings after 18:00" is possible; "no payments over 5,000" is not | More policy types |
+| **An approval by policy exists for bookings only** | Payments need one anyway. Another action can be forbidden or limited to hours, not made to ask | A description of that action that a person can read and AgentPass can compare |
 | **ID tokens are signed with ES256 only** | An old client library that knows only RS256 cannot check them | A second key type |
 | **Permissions (scopes) are fixed in the code** | A new permission needs a new release (`ScopeDescriptions`, `agentpass.resources`) | A page to manage them |
 | **Signing keys have no console page** | The rotation is automatic; by hand it is the admin API | A page |

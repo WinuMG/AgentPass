@@ -8,7 +8,7 @@ Test names: Class.method is a JUnit test in `server/src/test`; file.py::test_nam
 `medibot/` or `tests/`. Every name in this file exists: `python tests/security/check_threat_model.py` checks it, and
 fails if a test is renamed or removed.
 
-Last reviewed: 2026-12-24.
+Last reviewed: 2026-12-31.
 
 ## Scope and what we protect
 
@@ -53,12 +53,15 @@ and request headers such as `X-Forwarded-For` (trusted only from `AGENTPASS_TRUS
 
 | Attack | Where | Defence | Test |
 |---|---|---|---|
+| Get a yes for one booking and make another (another doctor or time) | `/bc-authorize`, tools | AgentPass writes what the person reads from the fields themselves, and compares the approval with what the tool is about to do, from the tool's own data | `PolicyCheckTest.aBookingWaitsForAnApprovalOfExactlyThatDoctorAndTime`, `AppointmentDetailsTest` |
+| Use one approval many times at the same moment | Every tool | Using it up is one atomic step | `ToolAuthorizationTest.twentyUsesOfOneApprovalAtTheSameMomentAllowOnePayment` |
+| Save a policy or a limit over a newer one of somebody else | Console | Each change names the version it is based on; an old one is refused | `PolicyApiTest`, `AgentLimitApiTest.aChangeBasedOnAnOldVersionIsRefused` |
 | Edit a token's payload (add `payments:write`) | Every token check | ES256 signature checked over header and payload | `AccessTokenVerifierTest.aChangedPayloadIsRefused`, `SecurityChecklistTest.anAlgNoneTokenOrAChangedPayloadIsRefused` |
 | `alg: none`, or HS256 with the public key as the secret | Every token check | Only ES256 accepted; key chosen by `kid` from AgentPass's own keys | `AccessTokenVerifierTest.algNoneIsRefused`, `AccessTokenVerifierTest.hs256SignedWithThePublicKeyIsRefused`, `AccessTokenVerifierTest.aMissingKidIsRefused` |
 | Token from another issuer, another key, expired or "from the future" | Every token check | `iss`, `exp`, `iat` and required claims checked | `AccessTokenVerifierTest.aWrongIssuerIsRefused`, `AccessTokenVerifierTest.aTokenFromAnotherKeyIsRefused`, `AccessTokenVerifierTest.anExpiredTokenIsRefused`, `AccessTokenVerifierTest.aTokenIssuedInTheFutureIsRefused` |
 | Tamper with stored encrypted secrets (signing key, TOTP) | Database | AES-GCM with a per-row context: any changed byte, or another row's context, is refused | `SecretBoxTest.changingAnyOneByteIsDetected`, `SecretBoxTest.wrongContextIsRefused`, `TotpFlowTest.anEncryptedSecretOpensOnlyForItsOwnUser` |
 | Make the user approve one payment and pay another | CIBA, MediBot `pay` | The approval names one order, amount and payee (RFC 9396); the token carries them; `pay` refuses anything else | `CibaFlowTest.aNamedPaymentIsWhatKasunSeesWhatTheTokenSaysAndWhatTheApiIsTold`, `medibot/mcp-server/tests/test_orders_and_payments.py::test_an_approval_for_one_order_cannot_pay_another` |
-| Cross-site request (CSRF) from another site's page | Page API (`/api/*`, `/admin/api/*`) | Readable `XSRF-TOKEN` cookie must be echoed in `X-XSRF-TOKEN`; JSON only | `CsrfCookieTest.postWithoutTheHeaderIsRefusedEvenWithTheCookie`, `AdminApiTest.everyChangeNeedsTheCsrfToken`, `SecurityChecklistTest.aLoginWithoutTheXsrfHeaderIs403`, `SecurityChecklistTest.aPlainHtmlFormPostToTheApiIs415` |
+| Cross-site request (CSRF) from another site's page | Page API (`/api/*`, `/admin/api/*`) | Readable `XSRF-TOKEN` cookie must be echoed in `X-XSRF-TOKEN`; JSON only | `CsrfCookieTest.postWithoutTheHeaderIsRefusedEvenWithTheCookie`, `AdminApiTest.everyChangeNeedsTheCsrfToken`, `RolePermissionTest.everyChangeInTheConsoleNeedsTheCsrfToken`, `SecurityChecklistTest.aLoginWithoutTheXsrfHeaderIs403`, `SecurityChecklistTest.aPlainHtmlFormPostToTheApiIs415` |
 | Inject HTML or hidden characters into an approval message | `/bc-authorize` `binding_message` | Plain-text rules; anything else refused, never shown | `BindingMessagesTest`, `CibaFlowTest.eachBadRequestSaysWhatIsWrong` |
 | Script injection (XSS) or framing (clickjacking) of the pages | All pages | CSP `default-src 'self'`, `frame-ancestors 'none'`, no inline scripts; React escapes output | `SecurityChecklistTest.pagesAndApiAnswersCarryTheSecurityHeaders` |
 
@@ -71,7 +74,8 @@ and request headers such as `X-Forwarded-For` (trusted only from `AGENTPASS_TRUS
 | Hide a refused attempt by rolling the work back | Audit service | Refusals are written in their own transaction | `AuditTrailTest.aRefusalSurvivesWhenTheWorkAroundItRollsBack` |
 | An admin denies an action | Admin API | Every admin change names the admin | `AuditTrailTest.adminActionsNameTheAdmin` |
 | A blocked tool call leaves no trace | MediBot tools | The tool server reports it to `POST /audit/events` (trusted APIs only, always "denied") | `AuditEventsControllerTest`, `medibot/mcp-server/tests/test_attacks.py::test_kasuns_token_asking_for_nimals_record_is_403_and_reported` |
-| An allowed tool call leaves no trace | MediBot tools | Booking, ordering, paying and opening a record wait until AgentPass confirms the audit row; no row, no action | `AuditEventsControllerTest.anAllowedCallIsASuccessRowWithTheUserAgentAndTool`, `medibot/mcp-server/tests/test_allowed_calls.py::test_nothing_is_done_for_a_person_when_it_cannot_be_recorded` |
+| Change a policy or a limit without a trace | Console | The change and its audit row, with the values before and after, are saved together or not at all | `PolicyApiTest.withoutItsAuditRowNoPolicyChanges`, `AgentLimitApiTest.withoutItsAuditRowTheLimitStays` |
+| An allowed tool call leaves no trace | MediBot tools | Every tool waits until AgentPass has written the audit row and said yes; no answer, no action | `AuditEventsControllerTest.anAllowedCallIsASuccessRowWithTheUserAgentAndTool`, `medibot/mcp-server/tests/test_freshness.py::test_without_an_answer_no_tool_does_anything` |
 | A security change survives although its audit row could not be written | Sign-up, keys, passkeys, 2-step login | Both are one transaction: the change is undone | `ChangesNeedTheirAuditRowTest` |
 | An audit row cannot be tied to the server's log lines | Every request | A request id made by AgentPass in the answer, the row and each log line; one sent by the caller is ignored | `CorrelationIdTest.theAuditRowHasTheIdOfTheAnswerAndTheConsoleShowsIt`, `CorrelationIdTest.anIdSentByTheCallerIsIgnoredAndEveryRequestGetsItsOwn` |
 | Key changes without a trace | Key rotation | `key.created`, `key.promoted`, `key.deleted` with admin or scheduler | `AdminKeyApiTest.anAdminRotatesPromotesAndDeletesAKey`, `KeyRotationTest.cleanupDeletesARetiredKeyOnlyAfterItsTokensHaveExpired` |
@@ -98,6 +102,8 @@ and request headers such as `X-Forwarded-For` (trusted only from `AGENTPASS_TRUS
 | Two admins lock everyone out by removing each other | Admin API | The last-admin check locks the admin rows | `AdminApiTest.twoAdminsRemovingEachOtherAtOnceLeaveOneAdmin` |
 | Register thousands of apps | `POST /register` | 10 per IP per hour | `RegistrationTest.oneAddressMayAskTenTimesAnHour` |
 | Flood one user with approval requests | `/bc-authorize` | At most 5 waiting requests per user; `slow_down` for fast polling | `CibaFlowTest.atMostFiveRequestsWaitForOneUser`, `CibaFlowTest.whileKasunThinksTheAgentHearsPendingOrSlowDown` |
+| An agent in a loop does something hundreds of times | Every tool | At most 60 calls a minute for each agent, or what the administrator chose; counted in one atomic step, so parallel calls do not slip through | `AgentLimitTest.elevenCallsAtTheSameMomentWithALimitOfTenGiveTenActions`, `tests/e2e/test_parallel_requests.py` |
+| Fill the audit log, or stop an agent, by repeating an old stolen token | Every tool | Dead tokens never count for the agent's limit, and at most 10 of their refusals a minute are written down | `AgentLimitTest.aStoppedAgentInALoopNeitherFillsTheLogNorUsesUpItsLimit`, `AgentLimitTest.onlyTheFirstCallOverTheLimitIsWrittenDown` |
 | Huge tokens to burn CPU | Every token check | Size checked before parsing | `AccessTokenVerifierTest.anOversizedTokenIsRefusedBeforeParsing` |
 | Made-up `kid`s to hammer the database | Every token check | Unknown kids reload keys at most once per 5 s | `AccessTokenVerifierTest.unknownKidsReloadTheKeysAtMostOncePerInterval` |
 | Use a token or an approval again after the agent was suspended | Every tool, `/introspect`, `/userinfo`, `/token` | The agent's number is in each of them; suspending changes it, and activating does not change it back | `KillSwitchTest` |
@@ -119,6 +125,12 @@ and request headers such as `X-Forwarded-For` (trusted only from `AGENTPASS_TRUS
 | Machine token used as a person | `/userinfo`, tools | Machine tokens have no user scopes and no `sub` user | `ClientCredentialsTest.userScopesAreNeverGivenToAMachine`, `ClientCredentialsTest.aMachineTokenIsNotAPersonForUserinfo` |
 | Self-registered app gets dangerous rights | `POST /register` | No risky scopes, no machine grants, PKCE always | `RegistrationTest.eachBadRegistrationSaysWhatIsWrong` |
 | Normal user, or password-only admin, uses the admin API | `/admin/api/*` | Admin flag plus a strong login (passkey or password + TOTP) | `AdminApiTest.aNormalUserIs403`, `AdminApiTest.anAdminWithOnlyAPasswordLoginIsRefused` |
+| A developer or auditor does more than their role allows | `/admin/api/*` | Every address names one permission; one that names none is refused for everybody | `RolePermissionTest.everyAdminEndpointIsOpenToExactlyTheRolesInTheTable`, `RolePermissionTest.anEndpointThatForgotItsPermissionIsRefusedEvenForAnAdministrator` |
+| A developer looks at or registers agents for somebody else | `/admin/api/agents` | Another person's agent is `404`, like one that does not exist; the owner is always the developer | `RolePermissionTest.aDeveloperSeesOnlyTheirOwnAgentsAndAnotherOneIsLikeNoAgent`, `RolePermissionTest.aDeveloperIsAlwaysTheOwnerAndCannotLearnWhoHasAnAccount` |
+| Go around a policy with an approval | Every tool | A no is decided before the approval is looked at | `PolicyCheckTest.outsideTheHoursABookingIsRefusedAlsoWithAnApproval` |
+| Break a policy so that it no longer stops anything | Database | A policy that cannot be read refuses everything | `PolicyCheckTest.aPolicyNobodyCanReadStopsTheWholeAgent` |
+| Learn from the playground, or use it to act | `/admin/api/policies/simulate` | It makes no token, uses no approval and counts no call; only for people who may read policies | `PolicySimulationTest.itDoesNothing` |
+| Ask for a yes from the internet | `/internal/api/tool-authorizations` | Only trusted APIs, with their own secret; the Helm chart's ingress does not publish `/internal` | `ToolAuthorizationTest.onlyATrustedApiMayAsk` |
 | AI tricked into reading another patient's record | MediBot tools | Tools act on the token's own user only; 403 and an audit row | `medibot/mcp-server/tests/test_attacks.py::test_kasuns_token_asking_for_nimals_record_is_403_and_reported`, `tests/e2e/test_medibot_story.py` |
 
 ## The documentation's security checklist (Section 11.3)
@@ -164,6 +176,9 @@ Known, written down on purpose, each with what limits the harm:
 - **Anyone can register an app** (`POST /register`, rate limited per IP). Its name is unchecked, so the consent page
   warns that it registered itself and shows where the user is sent back. Unused self-registered apps are not cleaned
   up automatically yet.
+- **A yes is good for one action, also when the agent is suspended a moment later.** The tool that already got it finishes.
+  Every question after the suspension is refused.
+- **An administrator can do everything**, also switch off a policy or a limit. Each change is in the audit log with their name.
 - **Prompt injection:** the AI can be talked into something the user did not ask for, within the scopes the user
   allowed (booking a slot, say). Tools are limited to the user's own data, payments need a fresh approval on the
   phone, and the model is told tool results are data, not instructions; this narrows the harm but cannot remove it.

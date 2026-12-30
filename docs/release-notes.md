@@ -1,5 +1,28 @@
 # Release notes
 
+## 1.1.0 (proposed, not tagged yet)
+
+Until now an administrator could decide what an agent may do only when registering it. Version 1.1 adds control while the
+agent is working.
+
+**New**
+
+- **Roles** in the console: administrator, developer (own agents only) and auditor (reads everything).
+- **A check before every tool.** The MediBot tools ask AgentPass right before each action. Without a clear yes nothing happens.
+- **A real kill switch.** *Suspend* ends every token and waiting approval of an agent for good, also after *Activate*.
+- **Policies:** forbid a permission, allow an action only at certain hours, or let a person approve every booking. The approval is
+  for exactly that doctor and time.
+- **A limit** on the calls of each agent: 60 a minute, or what the administrator chooses.
+- **A Security page** with what was refused, and a **Playground** to try a rule without doing anything.
+
+**Updating from 1.0:** read [From 1.0 to 1.1](deployment-guide.md#upgrading-and-going-back) first. In short:
+
+- People log in to each agent once again after the update.
+- Remove `INTROSPECT_TOOLS` and `INTROSPECTION_URL` from the tool server.
+- When AgentPass is down, no MediBot tool works, not even a search. That is on purpose; run two copies.
+- Agents that may pay always need an approval, also those registered without one.
+- An agent that makes more than 60 calls a minute needs a higher limit: set it on its page.
+
 ## 1.0.0 (proposed, not tagged yet)
 
 The first complete version: a login server for people, apps and AI agents, with the MediBot demo.
