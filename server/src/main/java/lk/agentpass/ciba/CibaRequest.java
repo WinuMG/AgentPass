@@ -12,17 +12,17 @@ import java.util.UUID;
  * @param requestId      random id for the user's approval pages
  * @param consentId      the consent in force when the agent asked; the token is bound to it ({@code cid})
  * @param bindingMessage the exact text the user approves (already checked by {@link BindingMessages})
- * @param payment        the one payment approved (RFC 9396), or {@code null} when the agent named none
+ * @param details        the one action approved (RFC 9396), or {@code null} when the agent named none
  */
 public record CibaRequest(String requestId, String clientId, UUID agentId, UUID userId, UUID consentId,
         List<String> scopes, String resource, String bindingMessage, Status status, Instant createdAt,
-        Instant expiresAt, PaymentDetails payment) {
+        Instant expiresAt, ApprovalDetails details) {
 
     public CibaRequest {
         scopes = List.copyOf(scopes);
     }
 
-    /** A request without payment details. */
+    /** A request that does not name its action. */
     public CibaRequest(String requestId, String clientId, UUID agentId, UUID userId, UUID consentId,
             List<String> scopes, String resource, String bindingMessage, Status status, Instant createdAt,
             Instant expiresAt) {

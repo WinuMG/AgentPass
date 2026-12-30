@@ -2,8 +2,8 @@ package lk.agentpass.ciba;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import lk.agentpass.ciba.PaymentDetails.Parsed.Invalid;
-import lk.agentpass.ciba.PaymentDetails.Parsed.Valid;
+import lk.agentpass.ciba.ApprovalDetails.Parsed.Invalid;
+import lk.agentpass.ciba.ApprovalDetails.Parsed.Valid;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -16,7 +16,7 @@ class PaymentDetailsTest {
 
     @Test
     void aPaymentIsReadAndBecomesTheWordsTheUserApproves() {
-        PaymentDetails.Parsed parsed = PaymentDetails.parse("""
+        ApprovalDetails.Parsed parsed = ApprovalDetails.parse("""
                 [{"type": "payment", "order_id": "ord-7f3a", "amount": 2500, "currency": "LKR",
                   "payee": "City Pharmacy"}]""");
 
@@ -67,12 +67,12 @@ class PaymentDetailsTest {
         "[{\"type\":\"payment\",\"order_id\":\"a\",\"amount\":1,\"currency\":\"LKR\",\"payee\":\"A\\nB\"}]"
     })
     void anythingElseIsRefusedNeverCleanedUp(String raw) {
-        assertThat(PaymentDetails.parse(raw)).isInstanceOf(Invalid.class);
+        assertThat(ApprovalDetails.parse(raw)).isInstanceOf(Invalid.class);
     }
 
     @Test
     void theProblemNeverRepeatsTheInput() {
-        PaymentDetails.Parsed parsed = PaymentDetails.parse(
+        ApprovalDetails.Parsed parsed = ApprovalDetails.parse(
                 "[{\"type\":\"payment\",\"order_id\":\"a\",\"amount\":1,\"currency\":\"LKR\",\"payee\":\"<script>\"}]");
 
         assertThat(parsed).isInstanceOfSatisfying(Invalid.class,
