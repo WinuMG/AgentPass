@@ -24,7 +24,9 @@ use.
     Redis until they expire (ADR 0004);
   - a revoked consent stops every agent token that names it (`cid`);
   - a deleted app's tokens stop at once;
-  - a single-use payment token is active for its first introspection only (the MediBot `pay` tool always asks).
+  - a single-use payment token is active for its first introspection only.
+- **Since version 1.1 the MediBot tools ask AgentPass before every action** ([ADR 0007](0007-check-every-tool-call.md)),
+  because a suspended agent must stop at once. The signature check stays, as the first check.
 - Every token names its key (`kid`). Key rotation keeps old keys published until their tokens expire: a key goes
   `next` (published, not signing) → `active` → `retired` (published, not signing) → deleted, by a daily job or by
   hand (`/admin/api/keys`, README "Signing key rotation").

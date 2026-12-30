@@ -34,7 +34,7 @@ class AuthorizeRequestValidatorTest {
     private final AgentAccess agents = mock(AgentAccess.class);
     private final AuthorizeRequestValidator validator = new AuthorizeRequestValidator(clients, agents,
             new ResourceServers(List.of(new ResourceServers.Api("https://mcp.medibot.local", "MediBot tools",
-                    List.of("doctors:read", "appointments:book"), null))));
+                    List.of("doctors:read", "appointments:book"), null, List.of()))));
 
     @BeforeEach
     void registerTestApp() {

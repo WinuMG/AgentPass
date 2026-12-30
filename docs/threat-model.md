@@ -27,7 +27,7 @@ Last reviewed: 2026-12-24.
 ```
  Browser (user, admin) ──HTTPS──► AgentPass :8080 ──► PostgreSQL, Redis   (private network)
  Apps and AI agents   ──HTTPS──► AgentPass :8080
- APIs (MediBot tools) ──HTTPS──► AgentPass /introspect, /jwks.json, /audit/events
+ APIs (MediBot tools) ──HTTPS──► AgentPass /internal/api/tool-authorizations, /jwks.json, /audit/events
  Prometheus           ────────► AgentPass :9091 /actuator   (inside the cluster only)
 ```
 
@@ -147,9 +147,8 @@ present (`SecurityChecklistTest.pagesAndApiAnswersCarryTheSecurityHeaders`) and 
 Known, written down on purpose, each with what limits the harm:
 
 - **APIs that check JWTs only by signature** accept a revoked token until it expires (15 minutes; agent tokens 5).
-  AgentPass's own endpoints and `/introspect` refuse it at once; sensitive tools must ask `/introspect` (MediBot's
-  `pay` always does; others when listed in `INTROSPECT_TOOLS`:
-  `medibot/mcp-server/tests/test_freshness.py::test_a_revoked_consent_stops_a_listed_tool_at_once`).
+  AgentPass's own endpoints and `/introspect` refuse it at once, and so do the MediBot tools, which ask AgentPass before
+  every action (`medibot/mcp-server/tests/test_freshness.py::test_a_dead_token_stops_every_tool_at_once`).
 - **`/token` limits wrong app secrets, not traffic.** Wrong secrets are limited per IP address (table above); a flood
   of valid requests costs CPU, not guesses, so put a request-rate limit at the ingress in production. Load numbers:
   `docs/review/system-hardening/03-performance-optimization.md`.

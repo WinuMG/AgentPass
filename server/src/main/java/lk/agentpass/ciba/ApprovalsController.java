@@ -167,7 +167,7 @@ public class ApprovalsController {
                         ticket.resource(), ticket.status().value(),
                         ticket.expiresAt(),
                         Math.max(0, Duration.between(clock.instant(), ticket.expiresAt()).toSeconds()),
-                        PaymentView.of(ticket.payment())));
+                        PaymentView.of(ticket.details())));
     }
 
     private static ScopeView scopeView(Agent agent, String scope) {
@@ -202,9 +202,9 @@ public class ApprovalsController {
     /** The one payment the request is for (RFC 9396), or {@code null} when the agent named none. */
     record PaymentView(String orderId, long amount, String currency, String payee) {
 
-        static PaymentView of(PaymentDetails payment) {
-            return payment == null ? null
-                    : new PaymentView(payment.orderId(), payment.amount(), payment.currency(), payment.payee());
+        static PaymentView of(ApprovalDetails details) {
+            return details instanceof PaymentDetails payment
+                    ? new PaymentView(payment.orderId(), payment.amount(), payment.currency(), payment.payee()) : null;
         }
     }
 

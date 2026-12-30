@@ -1,15 +1,17 @@
 """The calls this server makes to AgentPass, as its own client (CLIENT_ID / CLIENT_SECRET, HTTP Basic):
 
-- introspect(token): "is this token still good right now?" (POST /introspect, RFC 7662). Used by pay: a CIBA
-  payment token is single-use, so AgentPass answers "active" for it once only.
-- report_denied(...): "I blocked this" (POST /audit/events), so the attempt shows in the console's Audit page.
-- record_allowed(...): "I am about to do this" (POST /audit/events), written BEFORE the tool acts.
+- authorize_tool(...): "may this tool act now?" (POST /internal/api/tool-authorizations), asked right before
+  every tool acts. AgentPass checks the token, the agent, the consent and the approval as they are at this
+  moment, uses a one-time approval up, and writes the audit row before it answers.
+- report_denied(...): "I blocked this" (POST /audit/events), for a refusal this server decided itself, so the
+  attempt shows in the console's Audit page.
 
-All fail safe. A failed introspection returns None, and pay then refuses. record_allowed answers False when
-the row was not saved, and a tool that changes or reads a person's data then does nothing: no action without
-a record of it. A failed report_denied is logged and dropped: it never changes the answer the caller already
-got. At most MAX_REPORTS_IN_FLIGHT of those run at once, so a flood of refused calls cannot become a flood
-of calls to AgentPass. Tokens are never logged.
+Both fail safe. Anything but a clear decision about this very token is no decision (None), and the tool then
+does nothing. There are no retries: a lost answer may have used an approval up. A failed report_denied is
+logged and dropped: it never changes the answer the caller already got. At most MAX_REPORTS_IN_FLIGHT of those
+run at once, so a flood of refused calls cannot become a flood of calls to AgentPass. Tokens are never logged.
+
+One HTTP client is shared by all calls, so a tool call does not open a new connection each time.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import base64
 import logging
 import threading
 import uuid
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
@@ -29,9 +32,30 @@ from settings import Settings
 
 LOG = logging.getLogger("medibot.agentpass")
 
-INTROSPECT_TIMEOUT = httpx.Timeout(5.0)
+AUTHORIZE_TIMEOUT = httpx.Timeout(5.0)
 REPORT_TIMEOUT = httpx.Timeout(3.0)
 MAX_REPORTS_IN_FLIGHT = 8
+
+ALLOWED = "allowed"
+DENIED = "denied"
+APPROVAL_REQUIRED = "approval_required"
+MAX_RETRY_SECONDS = 3600
+
+
+@dataclass(frozen=True)
+class Decision:
+    """AgentPass's decision about one tool call; `reason` is its short fixed word for it."""
+
+    outcome: str
+    reason: str
+
+
+class TooManyCalls(Exception):
+    """AgentPass did not decide, because this agent makes too many calls."""
+
+    def __init__(self, retry_after: int | None) -> None:
+        super().__init__("too many calls")
+        self.retry_after = retry_after
 
 
 class AgentPassApi:
@@ -43,35 +67,44 @@ class AgentPassApi:
         max_reports_in_flight: int = MAX_REPORTS_IN_FLIGHT,
     ) -> None:
         self._settings = settings
-        self._transport = transport
+        self._http = httpx.AsyncClient(transport=transport, timeout=AUTHORIZE_TIMEOUT, follow_redirects=False)
         self._max_reports = max_reports_in_flight
         self._reports = 0
         self._lock = threading.Lock()
         self._warned_no_secret = False
 
-    async def introspect(self, token: str) -> dict[str, Any] | None:
-        """AgentPass's answer as a JSON object, or None when there is no trustworthy answer."""
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def authorize_tool(
+        self, token: AccessToken, tool: str, operation: dict[str, Any] | None = None
+    ) -> Decision | None:
+        """AgentPass's decision about this call, or None when there is no trustworthy one: the tool must then
+        do nothing. `operation` says exactly what the tool is about to do, for an action that needs the
+        person's approval. Raises TooManyCalls when the agent is over its limit."""
         if not self._has_secret():
             return None
+        question: dict[str, Any] = {"token": token.token, "action": tool}
+        if operation is not None:
+            question["operation"] = operation
         try:
-            async with self._http(INTROSPECT_TIMEOUT) as http:
-                response = await http.post(
-                    self._settings.introspection_url,
-                    data={"token": token, "token_type_hint": "access_token"},
-                    headers=self._headers(),
-                )
+            response = await self._http.post(
+                self._settings.tool_authorization_url, json=question, headers=self._headers()
+            )
         except httpx.HTTPError as error:
-            LOG.warning("Introspection failed: %s", type(error).__name__)
+            LOG.warning("Tool authorization failed: %s", type(error).__name__)
             return None
+        if response.status_code == 429:
+            raise TooManyCalls(_seconds(response.headers.get("retry-after")))
         if response.status_code != 200:
-            LOG.warning("Introspection refused: HTTP %d", response.status_code)
+            LOG.warning("Tool authorization refused: HTTP %d", response.status_code)
             return None
         try:
             answer = response.json()
         except ValueError:
-            LOG.warning("Introspection answer is not JSON")
+            LOG.warning("Tool authorization answer is not JSON")
             return None
-        return answer if isinstance(answer, dict) else None
+        return _decision(answer, token)
 
     async def report_denied(
         self, token: AccessToken, tool: str, reason: str, scope: str | None = None
@@ -85,12 +118,12 @@ class AgentPassApi:
                 return
             self._reports += 1
         try:
-            async with self._http(REPORT_TIMEOUT) as http:
-                response = await http.post(
-                    self._settings.audit_url,
-                    json=denial_event(token, tool, reason, scope),
-                    headers=self._headers(),
-                )
+            response = await self._http.post(
+                self._settings.audit_url,
+                json=denial_event(token, tool, reason, scope),
+                headers=self._headers(),
+                timeout=REPORT_TIMEOUT,
+            )
             if response.status_code != 204:
                 LOG.warning("Audit report refused: HTTP %d", response.status_code)
         except httpx.HTTPError as error:
@@ -99,36 +132,16 @@ class AgentPassApi:
             with self._lock:
                 self._reports -= 1
 
-    async def record_allowed(self, token: AccessToken, tool: str, scope: str | None = None) -> bool:
-        """Records a call that passed every check as mcp.access_granted. True only when AgentPass saved it."""
-        if not self._has_secret():
-            return False
-        try:
-            async with self._http(REPORT_TIMEOUT) as http:
-                response = await http.post(
-                    self._settings.audit_url, json=granted_event(token, tool, scope), headers=self._headers()
-                )
-        except httpx.HTTPError as error:
-            LOG.warning("Audit record failed: %s", type(error).__name__)
-            return False
-        if response.status_code != 204:
-            LOG.warning("Audit record refused: HTTP %d", response.status_code)
-            return False
-        return True
-
     def _has_secret(self) -> bool:
         if self._settings.client_secret:
             return True
         if not self._warned_no_secret:
             self._warned_no_secret = True
             LOG.warning(
-                "CLIENT_SECRET is not set: nothing can be recorded in AgentPass's audit log, so every tool "
-                "that acts for a person is refused"
+                "CLIENT_SECRET is not set: AgentPass cannot be asked whether a tool may act, so every tool "
+                "refuses every call"
             )
         return False
-
-    def _http(self, timeout: httpx.Timeout) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=self._transport, timeout=timeout, follow_redirects=False)
 
     def _headers(self) -> dict[str, str]:
         # RFC 6749, Section 2.3.1: id and secret are form-encoded before Base64 (AgentPass decodes them so).
@@ -148,21 +161,11 @@ async def report_quietly(api: Any, token: AccessToken, tool: str, reason: str, s
 
 
 def denial_event(token: AccessToken, tool: str, reason: str, scope: str | None) -> dict[str, str]:
-    """The body of POST /audit/events: who was refused, through which agent, at which tool, and why."""
-    return _event("mcp.access_denied", token, tool, scope, reason=reason)
-
-
-def granted_event(token: AccessToken, tool: str, scope: str | None) -> dict[str, str]:
-    """The body of POST /audit/events for a call that may go ahead: never its arguments or its result."""
-    return _event("mcp.access_granted", token, tool, scope)
-
-
-def _event(
-    event_type: str, token: AccessToken, tool: str, scope: str | None, reason: str | None = None
-) -> dict[str, str]:
+    """The body of POST /audit/events: who was refused, through which agent, at which tool, and why. Never the
+    arguments."""
     person, actor = person_and_actor(token)
     event = {
-        "type": event_type,
+        "type": "mcp.access_denied",
         "user": person if _is_uuid(person) else None,
         "agent": actor,
         "client": token.client_id,
@@ -171,6 +174,28 @@ def _event(
         "scope": scope,
     }
     return {name: value for name, value in event.items() if value is not None}
+
+
+def _decision(answer: Any, token: AccessToken) -> Decision | None:
+    """The answer as a Decision; None unless it is one of the three and, for a yes, about this very token."""
+    if not isinstance(answer, dict):
+        LOG.warning("Tool authorization answer is not an object")
+        return None
+    outcome, reason = answer.get("decision"), answer.get("reasonCode")
+    if outcome not in (ALLOWED, DENIED, APPROVAL_REQUIRED) or not isinstance(reason, str):
+        LOG.warning("Tool authorization answer is not a decision")
+        return None
+    jti = (token.claims or {}).get("jti")
+    if outcome != DENIED and (not jti or answer.get("jti") != jti):
+        LOG.warning("Tool authorization answer is about another token")
+        return None
+    return Decision(outcome, reason)
+
+
+def _seconds(value: str | None) -> int | None:
+    if value is None or not value.isascii() or not value.isdigit() or len(value) > 6:
+        return None
+    return min(max(int(value), 1), MAX_RETRY_SECONDS)
 
 
 def _is_uuid(value: str | None) -> bool:

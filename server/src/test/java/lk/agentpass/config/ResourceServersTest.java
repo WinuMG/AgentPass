@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import lk.agentpass.config.ResourceServers.Action;
 import lk.agentpass.config.ResourceServers.Api;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -60,8 +61,8 @@ class ResourceServersTest {
     @Test
     void onlyTheOwnerMayUseUpATokenAndWithoutAnOwnerAnyApiMay() {
         ResourceServers apis = new ResourceServers(List.of(
-                new Api("https://pay.example", "Pay", SCOPES, "pay-api"),
-                new Api("https://open.example", "Open", SCOPES, " ")));
+                new Api("https://pay.example", "Pay", SCOPES, "pay-api", List.of()),
+                new Api("https://open.example", "Open", SCOPES, " ", List.of())));
 
         assertThat(apis.mayUseUp("pay-api", List.of("https://pay.example"))).isTrue();
         assertThat(apis.mayUseUp("other-api", List.of("https://pay.example"))).isFalse();
@@ -69,7 +70,29 @@ class ResourceServersTest {
         assertThat(apis.mayUseUp("other-api", List.of("https://open.example", "https://pay.example"))).isFalse();
     }
 
+    @Test
+    void anActionNeedsOnlyItsOwnScopeAndAnUnknownOneHasNone() {
+        Api tools = new Api("https://a.example", "A", List.of("doctors:read", "payments:write"), null,
+                List.of(new Action("search_doctors", "doctors:read"), new Action("pay", "payments:write")));
+
+        assertThat(tools.scopeOf("pay")).contains("payments:write");
+        assertThat(tools.scopeOf("PAY")).isEmpty();
+        assertThat(tools.scopeOf("delete_all")).isEmpty();
+    }
+
+    @Test
+    void aWrongActionStopsTheStart() {
+        for (List<Action> wrong : List.of(List.of(new Action("pay", "payments:write")),
+                List.of(new Action("look", "doctors:read"), new Action("look", "doctors:read")))) {
+            assertThatThrownBy(() -> new Api("https://a.example", "A", SCOPES, null, wrong))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        for (String name : new String[] {null, "", "Pay", "pay now", "1pay"}) {
+            assertThatThrownBy(() -> new Action(name, "doctors:read")).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
     private static Api api(String uri, String name, List<String> scopes) {
-        return new Api(uri, name, scopes, null);
+        return new Api(uri, name, scopes, null, List.of());
     }
 }

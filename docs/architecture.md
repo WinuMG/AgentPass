@@ -16,13 +16,14 @@ flowchart LR
   apps["Your apps"] -->|OpenID Connect| ap
   medibot["MediBot agent<br/>Python, LangGraph"] -->|token exchange, CIBA| ap
   medibot -->|tool call + one small token| mcp["MCP tool server<br/>Python"]
-  mcp -->|/jwks.json, /introspect, /audit/events| ap
+  mcp -->|may this tool act now?| ap
   ap --> pg[(PostgreSQL)]
   ap --> redis[(Redis)]
 ```
 
 MediBot and its tool server are the demo of an AI agent and an API that trust AgentPass. The AI never decides what is
-allowed: AgentPass decides which token it gets, and the tool server checks that token before every tool.
+allowed: AgentPass decides which token it gets, and is asked once more right before every tool acts
+([ADR 0007](adr/0007-check-every-tool-call.md)).
 
 ## Server packages (one per feature)
 
@@ -35,6 +36,7 @@ allowed: AgentPass decides which token it gets, and the tool server checks that 
 | `agents` | AI agents: owner, allowed and risky scopes, end date, suspend |
 | `consents` | What a user allowed an agent, for how long, and taking it back |
 | `delegation` | Token exchange (RFC 8693): which scopes an agent really gets |
+| `admission` | "May this tool act now?": asked by the tool server before every action |
 | `ciba` | Human approval: `/bc-authorize`, the approval pages' API, polling, single-use payment tokens |
 | `audit` | The append-only audit log and its search |
 | `admin` | The API behind the console (`/admin/api`), only for admins with a passkey or 2-step login |
@@ -57,14 +59,14 @@ The token names both: `sub` is the user, `act.sub` is the agent.
 
 **An agent asks before something risky** (CIBA). MediBot sends the exact order, amount and payee to `/bc-authorize`. The user
 reads them on their phone and confirms with a passkey. MediBot then gets a token for exactly that payment, which the tool
-server uses up at `/introspect` before it pays.
+server uses up with its question to AgentPass, right before it pays.
 
 ## How it is kept safe
 
 - **Single use** (codes, approvals, payment tokens, 2-step codes) is one atomic step in Redis or PostgreSQL, so two copies
   can never both accept the same thing.
-- **Accountability.** A security change and its audit row are saved together or not at all. The tool server refuses to book,
-  order, pay or read a record when it cannot be recorded.
+- **Accountability.** A security change and its audit row are saved together or not at all. AgentPass answers a tool only
+  after the row is saved, and without an answer the tool does nothing.
 - **When PostgreSQL or Redis is down** the answer is `503`, never "allowed".
 - **Caches.** Each copy remembers apps (30 seconds) and public keys (60 seconds); a change is announced to every copy through
   Redis pub/sub as soon as it is saved. That a consent is still open is remembered in Redis itself and dropped when it is

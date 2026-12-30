@@ -144,6 +144,14 @@ agentpass:
       # Optional: the client this API logs in with. Then only it can use up a payment token; another trusted API gets
       # "inactive" and the token stays unused. Set it as soon as introspection-clients lists more than one API.
       client-id: ${AGENTPASS_MCP_CLIENT_ID:}
+      # Its tools and the scope each needs. The tool server asks AgentPass before every one of them
+      # (POST /internal/api/tool-authorizations); a tool that is not listed here is refused.
+      actions:
+        - {name: search_doctors, scope: "doctors:read"}
+        - {name: book_appointment, scope: "appointments:book"}
+        - {name: order_medicine, scope: "medicine:order"}
+        - {name: pay, scope: "payments:write"}
+        - {name: get_patient_record, scope: "records:read"}
   ciba:
     # Optional phone push for new approval requests (ntfy). Empty = off. The topic is a secret: anyone who knows it
     # can read the pushes, which therefore never carry the request's details.

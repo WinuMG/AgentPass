@@ -37,7 +37,7 @@ public class SecurityConfig {
      * never with our cookies, so they need no CSRF token and never get the {@code XSRF-TOKEN} cookie.
      */
     static final Set<String> TOKEN_APIS = Set.of("/token", "/userinfo", "/revoke", "/introspect", "/bc-authorize",
-            "/register", "/audit/events", "/jwks.json");
+            "/register", "/audit/events", "/internal/api/tool-authorizations", "/jwks.json");
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, CsrfTokenRepository csrfTokenRepository,
@@ -75,6 +75,8 @@ public class SecurityConfig {
                         .permitAll()
                         // Trusted APIs report tool calls; oauth.AuditEventsController checks their credentials.
                         .requestMatchers(HttpMethod.POST, "/audit/events").permitAll()
+                        // They also ask before every tool: admission.ToolAuthorizationController checks the same.
+                        .requestMatchers(HttpMethod.POST, "/internal/api/tool-authorizations").permitAll()
                         // Locked down until each feature adds its own rules.
                         .anyRequest().denyAll();
                 })

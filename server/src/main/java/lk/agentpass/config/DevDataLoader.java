@@ -20,7 +20,7 @@ import org.springframework.stereotype.Component;
  *   <li>{@code test-app}: the demo website (authorization code + PKCE, refresh, and client credentials for the
  *       documentation's curl example);</li>
  *   <li>{@code bench}: a machine client for the week 8 load test (client credentials only);</li>
- *   <li>{@code medibot-mcp}: the MediBot MCP server, an API that checks payment tokens with {@code /introspect} and
+ *   <li>{@code medibot-mcp}: the MediBot MCP server, an API that asks before every tool whether it may act, and
  *       reports tool calls to {@code /audit/events}.</li>
  * </ul>
  * A client that already exists is brought up to date, so an older dev database gets new grant types and scopes.

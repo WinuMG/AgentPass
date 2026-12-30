@@ -139,10 +139,9 @@ class Store:
                 free.append(slot)
         return free
 
-    def book(
-        self, doctor_id: str, starts_at: datetime, patient: str, booked_by: str | None, now: datetime
-    ) -> dict:
-        """Books one slot; refuses anything that is not a free, real slot within the next 90 days."""
+    def check_booking(self, doctor_id: str, starts_at: datetime, now: datetime) -> tuple[dict, datetime]:
+        """The doctor and the slot in clinic time, when it is a free, real slot within the next 90 days;
+        BookingError otherwise. Books nothing."""
         doctor = self.doctor(doctor_id)
         if doctor is None:
             raise BookingError(f"No doctor with id {doctor_id!r}")
@@ -150,13 +149,20 @@ class Store:
             raise BookingError("That time has already passed")
         if starts_at > now + timedelta(days=90):
             raise BookingError("Appointments can be booked at most 90 days ahead")
-        local = starts_at.astimezone(CLINIC_TIME)
+        local = starts_at.astimezone(CLINIC_TIME).replace(second=0, microsecond=0)
         slot = local.strftime("%H:%M")
-        if slot not in doctor["slots"].get(WEEKDAYS[local.weekday()], []):
+        if local != starts_at or slot not in doctor["slots"].get(WEEKDAYS[local.weekday()], []):
             raise BookingError(f"{doctor['name']} has no slot at {slot} on {WEEKDAYS[local.weekday()]}s")
+        if slot not in self.free_slots(doctor, local):
+            raise BookingError("That slot is already taken")
+        return doctor, local
+
+    def book(
+        self, doctor_id: str, starts_at: datetime, patient: str, booked_by: str | None, now: datetime
+    ) -> dict:
+        """Books one slot. Checked again under the lock, so two calls can never both get it."""
         with self._lock:
-            if slot not in self.free_slots(doctor, local):
-                raise BookingError("That slot is already taken")
+            doctor, local = self.check_booking(doctor_id, starts_at, now)
             appointment = {
                 "id": "apt-" + uuid.uuid4().hex[:12],
                 "doctor_id": doctor_id,
@@ -171,17 +177,9 @@ class Store:
             self.appointments.append(appointment)
             return dict(appointment)
 
-    def order(
-        self,
-        items: list[tuple[str, int]],
-        patient: str,
-        ordered_by: str | None,
-        now: datetime,
-        repeat_key: str | None = None,
-    ) -> dict:
-        """Saves an order awaiting payment. Names are matched without case; the same medicine twice is one
-        line. The same `repeat_key` from the same person gives the order it placed the first time, never a
-        second one."""
+    def price(self, items: list[tuple[str, int]]) -> list[dict]:
+        """The lines of an order with this server's prices; OrderError when it cannot be ordered. Names are
+        matched without case; the same medicine twice is one line."""
         if not 1 <= len(items) <= MAX_ORDER_LINES:
             raise OrderError(f"Order between 1 and {MAX_ORDER_LINES} medicines")
         lines: dict[str, int] = {}
@@ -192,10 +190,22 @@ class Store:
             lines[key] = lines.get(key, 0) + quantity
             if quantity < 1 or lines[key] > MAX_QUANTITY:
                 raise OrderError(f"Order between 1 and {MAX_QUANTITY} of each medicine")
-        order_lines = [
+        return [
             {"name": key, "quantity": quantity, "unit_price_lkr": self.medicine_prices[key]}
             for key, quantity in lines.items()
         ]
+
+    def order(
+        self,
+        items: list[tuple[str, int]],
+        patient: str,
+        ordered_by: str | None,
+        now: datetime,
+        repeat_key: str | None = None,
+    ) -> dict:
+        """Saves an order awaiting payment. The same `repeat_key` from the same person gives the order it
+        placed the first time, never a second one."""
+        order_lines = self.price(items)
         with self._lock:
             placed = self._order_keys.get((patient, repeat_key)) if repeat_key is not None else None
             if placed is not None:

@@ -8,16 +8,21 @@ the token, only their own record). Each tool checks the policy again, and uses t
 and "act.sub" (the AI agent acting for them). Clients without a token get a 401 that points to
 GET /.well-known/oauth-protected-resource, which says where to get one (RFC 9728).
 
-Every tool call is logged (tool, sub, act, outcome; never the token or the arguments). AgentPass's audit log
-gets every refusal, and every allowed call before the tool acts: a tool that acts for a person does nothing
-when that row cannot be saved.
+Right before it acts, every tool asks AgentPass whether it may (agentpass_api.authorize_tool). The token's
+signature cannot say that the consent was ended, the agent suspended or the approval already used. Only a
+clear yes lets the tool act; without an answer nothing is done. The checks this server can do itself come
+before that question, because a yes uses the person's one-time approval up.
+
+Every tool call is logged (tool, sub, act, outcome; never the token or the arguments). AgentPass writes its
+own decisions into its audit log before it answers; this server reports only the calls it blocked itself.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -28,17 +33,30 @@ from mcp.server.auth.provider import AccessToken
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import CallToolResult, TextContent
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from agentpass_api import AgentPassApi, report_quietly
+from agentpass_api import (
+    ALLOWED,
+    APPROVAL_REQUIRED,
+    AgentPassApi,
+    TooManyCalls,
+    report_quietly,
+)
 from auth import AgentPassTokenVerifier, person_and_actor
 from data import CLINIC_TIME, MAX_ORDER_LINES, MAX_QUANTITY, BookingError, OrderError, Store
 from gate import McpGate, idempotency_key
-from policy import Denied, approval_problem, approved_payment_problem, check_call
-from scopes import TOOL_SCOPES, protected_resource_metadata
+from policy import (
+    Denied,
+    DeniedByAgentPass,
+    approved_payment_problem,
+    check_call,
+    decided_by_agentpass,
+)
+from scopes import protected_resource_metadata
 from settings import Settings, authorization_server_problem
 
 CALLS = logging.getLogger("medibot.calls")
@@ -55,6 +73,25 @@ class OrderLine(BaseModel):
     quantity: Annotated[int, Field(strict=True, ge=1, le=MAX_QUANTITY)]
 
 
+class ApprovalRequired(Exception):
+    """AgentPass says a person must approve this call first. `operation` is exactly what to ask approval for,
+    in this server's words: never what the AI made of it."""
+
+    def __init__(self, reason: str, operation: dict[str, Any] | None, nothing: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.operation = operation
+        self.message = f"The user must approve this on their phone first; {nothing}"
+
+    def result(self) -> CallToolResult:
+        data = {"error": APPROVAL_REQUIRED, "reason": self.reason, "message": self.message}
+        if self.operation is not None:
+            data["operation"] = self.operation
+        return CallToolResult(
+            content=[TextContent(type="text", text=self.message)], structured_content=data, is_error=True
+        )
+
+
 def build_server(settings: Settings, store: Store, api: Any, now: Any = None) -> MCPServer:
     """The MCP server with its tools. `api` talks to AgentPass (agentpass_api.AgentPassApi or a test double);
     `now` lets tests fix the clock."""
@@ -67,10 +104,23 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
         ),
     )
 
+    def tool(run: Callable[..., Any]) -> Callable[..., Any]:
+        """Adds a tool. When it needs the person's approval, the caller gets that as data it can act on."""
+
+        @functools.wraps(run)
+        async def answered(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await run(*args, **kwargs)
+            except ApprovalRequired as needed:
+                return needed.result()
+
+        return mcp.tool()(answered)
+
     @asynccontextmanager
     async def guarded(tool: str, arguments: dict[str, Any]) -> AsyncIterator[AccessToken]:
         """Runs one tool call: checks the policy, yields the token, reports a refusal to AgentPass, and logs
-        the call. A Denied raised by the tool itself (pay's own rules) is handled the same way."""
+        the call. A Denied raised by the tool itself (pay's own rules) is handled the same way; one that
+        AgentPass decided is not reported, because AgentPass has already written it down."""
         token = get_access_token()
         if token is None:
             raise ToolError("Not authenticated")
@@ -78,13 +128,15 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
         outcome = "ok"
         try:
             check_call(tool, arguments, token)
-            if tool in settings.introspect_tools:
-                await still_valid(token)
             yield token
         except Denied as denied:
             outcome = "denied reason=" + denied.reason
-            await report_quietly(api, token, tool, denied.reason, denied.scope)
+            if not isinstance(denied, DeniedByAgentPass):
+                await report_quietly(api, token, tool, denied.reason, denied.scope)
             raise ToolError(denied.message) from None
+        except ApprovalRequired:
+            outcome = "approval_required"
+            raise
         except ToolError:
             outcome = "refused"
             raise
@@ -102,25 +154,22 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                 (time.perf_counter() - started) * 1000,
             )
 
-    async def recorded(tool: str, token: AccessToken, nothing: str) -> None:
-        """Call after every check, right before acting. Nothing happens for a person without an audit row."""
-        if not await api.record_allowed(token, tool, TOOL_SCOPES[tool]):
-            raise ToolError(f"This could not be recorded in AgentPass's audit log, so {nothing}")
-
-    async def still_valid(token: AccessToken) -> None:
-        """For INTROSPECT_TOOLS: asks AgentPass whether this very token is still good, so a revoked consent or
-        a disabled account stops the tool at once instead of when the token expires."""
-        answer = await api.introspect(token.token)
-        if answer is None:
-            raise ToolError("Could not confirm this token with AgentPass; nothing was done")
-        if (
-            answer.get("active") is not True
-            or answer.get("sub") != token.subject
-            or answer.get("jti") != (token.claims or {}).get("jti")
-        ):
-            raise Denied(
-                "token_inactive", "This token is no longer valid: the permission was revoked or ended"
-            )
+    async def authorized(
+        tool: str, token: AccessToken, nothing: str, operation: dict[str, Any] | None = None
+    ) -> None:
+        """Call after every other check, right before acting: returns only when AgentPass says yes. `nothing`
+        completes every other answer ("nothing was booked"); `operation` is what the tool is about to do."""
+        try:
+            decision = await api.authorize_tool(token, tool, operation)
+        except TooManyCalls as limited:
+            wait = f"in {limited.retry_after} seconds" if limited.retry_after else "later"
+            raise ToolError(f"Too many calls: try again {wait}; {nothing}") from None
+        if decision is None:
+            raise ToolError(f"Could not confirm this call with AgentPass; {nothing}")
+        if decision.outcome == APPROVAL_REQUIRED:
+            raise ApprovalRequired(decision.reason, operation, nothing)
+        if decision.outcome != ALLOWED:
+            raise decided_by_agentpass(decision.reason, nothing)
 
     @mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
     async def metadata(_: Request) -> JSONResponse:
@@ -132,7 +181,7 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
             },
         )
 
-    @mcp.tool()
+    @tool
     async def search_doctors(specialty: str | None = None, date: str | None = None) -> list[dict]:
         """Doctors, optionally of one specialty ("cardiology"); with a date (YYYY-MM-DD), their free times."""
         async with guarded("search_doctors", {"specialty": specialty, "date": date}) as token:
@@ -144,8 +193,7 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                     day = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=CLINIC_TIME)
                 except ValueError as error:
                     raise ToolError("date must look like 2026-12-20") from error
-            # Public information, nobody's data: a search still works when the audit log cannot be reached.
-            await api.record_allowed(token, "search_doctors", TOOL_SCOPES["search_doctors"])
+            await authorized("search_doctors", token, "nothing was searched")
             wanted = specialty.strip().lower() if specialty else None
             found = []
             for doctor in store.doctors:
@@ -158,7 +206,7 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                 found.append(entry)
             return found
 
-    @mcp.tool()
+    @tool
     async def book_appointment(doctor_id: str, date_time: str) -> dict:
         """Books one of a doctor's free slots for the person this token belongs to. date_time is ISO 8601,
         e.g. 2026-12-21T09:00 (Sri Lanka time unless an offset is given)."""
@@ -172,13 +220,14 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                 raise ToolError("date_time must look like 2026-12-21T09:00") from error
             if starts.tzinfo is None:
                 starts = starts.replace(tzinfo=CLINIC_TIME)
-            await recorded("book_appointment", token, "nothing was booked")
             try:
+                store.check_booking(doctor_id, starts, clock())
+                await authorized("book_appointment", token, "nothing was booked")
                 return store.book(doctor_id, starts, patient=patient, booked_by=actor, now=clock())
             except BookingError as error:
                 raise ToolError(str(error)) from error
 
-    @mcp.tool()
+    @tool
     async def order_medicine(
         items: Annotated[list[OrderLine], Field(min_length=1, max_length=MAX_ORDER_LINES)],
     ) -> dict:
@@ -186,10 +235,12 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
         "quantity": 2}]. The server prices it; pay the returned total_lkr to the returned payee with pay."""
         async with guarded("order_medicine", {}) as token:
             patient, actor = person_and_actor(token)
-            await recorded("order_medicine", token, "nothing was ordered")
+            wanted = [(line.name, line.quantity) for line in items]
             try:
+                store.price(wanted)
+                await authorized("order_medicine", token, "nothing was ordered")
                 return store.order(
-                    [(line.name, line.quantity) for line in items],
+                    wanted,
                     patient=patient,
                     ordered_by=actor,
                     now=clock(),
@@ -198,7 +249,7 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
             except OrderError as error:
                 raise ToolError(str(error)) from error
 
-    @mcp.tool()
+    @tool
     async def pay(
         order_id: Annotated[str, Field(max_length=MAX_TEXT)],
         amount: Annotated[int, Field(strict=True, ge=1)],
@@ -208,8 +259,8 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
         token the person approved on their phone; it works for one payment only."""
         async with guarded("pay", {}) as token:
             patient, actor = person_and_actor(token)
-            # Every check that needs no AgentPass comes first: asking AgentPass uses up the one-time approval,
-            # so a typo by the AI must not cost the person their approval.
+            # Every check that needs no AgentPass comes first: its yes uses the one-time approval up, so a
+            # typo by the AI must not cost the person their approval.
             order = store.find_order(order_id)
             if order is None:
                 raise ToolError("No such order")
@@ -224,22 +275,26 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                 )
             if payee != order["payee"]:
                 raise Denied("payee_mismatch", f"The payee must be the order's payee, {order['payee']}")
-            if (token.claims or {}).get("single_use") is not True:
+            claims = token.claims or {}
+            if claims.get("single_use") is not True:
                 raise Denied(
                     "not_single_use", "A payment needs the user's one-time approval on their phone (CIBA)"
                 )
             # The approval must be for this very order: checked here first, so a mismatch never spends it.
-            mismatch = approved_payment_problem((token.claims or {}).get("authorization_details"), order)
+            mismatch = approved_payment_problem(claims.get("authorization_details"), order)
             if mismatch is not None:
                 raise mismatch
 
-            answer = await api.introspect(token.token)
-            if answer is None:
-                raise ToolError("Could not confirm the payment approval with AgentPass; nothing was paid")
-            problem = approval_problem(answer, token, settings.resource, settings.authorization_server, order)
-            if problem is not None:
-                raise problem
-            await recorded("pay", token, "nothing was paid; ask the user to approve the payment again")
+            # What is about to be paid, from this server's own order: AgentPass compares it with what the
+            # person approved.
+            payment = {
+                "type": "payment",
+                "order_id": order["id"],
+                "amount": order["total_lkr"],
+                "currency": "LKR",
+                "payee": order["payee"],
+            }
+            await authorized("pay", token, "nothing was paid", payment)
             try:
                 return store.mark_paid(
                     order_id,
@@ -247,19 +302,19 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
                     amount,
                     payee,
                     paid_by=actor,
-                    approval=answer["jti"],
+                    approval=claims["jti"],
                     now=clock(),
                 )
             except OrderError as error:
                 raise ToolError(str(error)) from error
 
-    @mcp.tool()
+    @tool
     async def get_patient_record(patient_id: Annotated[str, Field(max_length=MAX_TEXT)]) -> dict:
         """The medical record of the person this token belongs to. patient_id must be their own id (the
         token's "sub"); any other id is refused."""
         async with guarded("get_patient_record", {"patient_id": patient_id}) as token:
             patient, _ = person_and_actor(token)
-            await recorded("get_patient_record", token, "the record was not opened")
+            await authorized("get_patient_record", token, "the record was not opened")
             record = store.record_of(patient)
             if record is None:
                 raise ToolError("No record on file for you yet")
@@ -277,9 +332,6 @@ def create_app(
 ):
     """The whole ASGI app: bearer authentication, the gate, then the MCP SDK's Streamable HTTP endpoint."""
     settings = settings or Settings.from_env()
-    unknown = sorted(settings.introspect_tools - set(TOOL_SCOPES))
-    if unknown:
-        raise ValueError(f"INTROSPECT_TOOLS names tools this server does not have: {unknown}")
     store = store or Store(patient_links=dict(settings.patient_links))
     api = api or AgentPassApi(settings)
     mcp = build_server(settings, store, api, now)
@@ -298,7 +350,21 @@ def create_app(
     backend = BearerAuthBackend(
         verifier or AgentPassTokenVerifier(settings), resource_server_url=AnyHttpUrl(settings.resource)
     )
-    return AuthenticationMiddleware(with_context, backend=backend)
+    return closing(AuthenticationMiddleware(with_context, backend=backend), api.aclose)
+
+
+def closing(app: Any, close: Callable[[], Any]):
+    """The same app, which closes its connections to AgentPass when the server stops."""
+
+    async def with_close(scope: Any, receive: Any, send: Any) -> None:
+        async def closing_send(message: Any) -> None:
+            if message["type"] == "lifespan.shutdown.complete":
+                await close()
+            await send(message)
+
+        await app(scope, receive, closing_send if scope["type"] == "lifespan" else send)
+
+    return with_close
 
 
 def main() -> None:

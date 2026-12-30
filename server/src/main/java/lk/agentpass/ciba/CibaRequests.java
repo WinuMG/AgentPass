@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The open CIBA approval requests, in Redis (FR-13).
@@ -43,6 +44,7 @@ public class CibaRequests {
     static final int MAX_INTERVAL_SECONDS = 60;
 
     private static final int REQUEST_ID_BYTES = 16;
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private static final RedisScript<Long> CREATE = RedisScript.of("""
             redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', ARGV[2])
@@ -120,9 +122,9 @@ public class CibaRequests {
 
     /** What the agent asks for, after every check. */
     public record NewRequest(String clientId, UUID agentId, UUID userId, UUID consentId, List<String> scopes,
-            String resource, String bindingMessage, PaymentDetails payment) {
+            String resource, String bindingMessage, ApprovalDetails details) {
 
-        /** A request without payment details. */
+        /** A request that does not name its action. */
         public NewRequest(String clientId, UUID agentId, UUID userId, UUID consentId, List<String> scopes,
                 String resource, String bindingMessage) {
             this(clientId, agentId, userId, consentId, scopes, resource, bindingMessage, null);
@@ -164,11 +166,8 @@ public class CibaRequests {
                 Map.entry("expiresAt", String.valueOf(expiresAt.toEpochMilli())),
                 Map.entry("lastPollAt", String.valueOf(now.toEpochMilli())),
                 Map.entry("interval", String.valueOf(interval.toSeconds())),
-                // The approved payment (RFC 9396); empty strings when the agent named none.
-                Map.entry("paymentOrderId", ask.payment() == null ? "" : ask.payment().orderId()),
-                Map.entry("paymentAmount", ask.payment() == null ? "" : String.valueOf(ask.payment().amount())),
-                Map.entry("paymentCurrency", ask.payment() == null ? "" : ask.payment().currency()),
-                Map.entry("paymentPayee", ask.payment() == null ? "" : ask.payment().payee()));
+                // What exactly is approved (RFC 9396), as JSON; empty when the agent did not name it.
+                Map.entry("details", ask.details() == null ? "" : JSON.writeValueAsString(ask.details().asClaim())));
         fields.forEach((name, value) -> {
             args.add(name);
             args.add(value);
@@ -181,7 +180,7 @@ public class CibaRequests {
         }
         CibaRequest request = new CibaRequest(requestId, ask.clientId(), ask.agentId(), ask.userId(),
                 ask.consentId(), ask.scopes(), ask.resource(), ask.bindingMessage(), Status.PENDING, now, expiresAt,
-                ask.payment());
+                ask.details());
         return Optional.of(new Created(authReqId, request, ttl.toSeconds(), interval.toSeconds()));
     }
 
@@ -297,16 +296,19 @@ public class CibaRequests {
                 Status.of((String) fields.get("status")),
                 Instant.ofEpochMilli(Long.parseLong((String) fields.get("createdAt"))),
                 Instant.ofEpochMilli(Long.parseLong((String) fields.get("expiresAt"))),
-                payment(fields)));
+                details(fields)));
     }
 
-    /** The payment of a ticket, or {@code null}: tickets made before this field have none. */
-    private static PaymentDetails payment(Map<Object, Object> fields) {
-        Object orderId = fields.get("paymentOrderId");
-        if (!(orderId instanceof String id) || id.isEmpty()) {
+    /** What the ticket is for, or {@code null}. Unreadable details are an error, never "nothing was named". */
+    private static ApprovalDetails details(Map<Object, Object> fields) {
+        Object raw = fields.get("details");
+        if (!(raw instanceof String text) || text.isEmpty()) {
             return null;
         }
-        return new PaymentDetails(id, Long.parseLong((String) fields.get("paymentAmount")),
-                (String) fields.get("paymentCurrency"), (String) fields.get("paymentPayee"));
+        return switch (ApprovalDetails.parse(text)) {
+            case ApprovalDetails.Parsed.Valid valid -> valid.details();
+            case ApprovalDetails.Parsed.Invalid invalid -> throw new IllegalStateException(
+                    "An approval request cannot be read: " + invalid.problem());
+        };
     }
 }

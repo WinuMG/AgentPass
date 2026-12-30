@@ -1,5 +1,5 @@
 """order_medicine and pay (Day 41): the server prices every order, and a payment needs a live, one-time CIBA
-approval for exactly that order's amount and payee. AgentPass's /introspect is faked
+approval for exactly that order's amount and payee. AgentPass's tool check is faked
 (conftest.FakeAgentPassApi) with its real single-use rule."""
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import jwt
 import pytest
 from conftest import AGENT, KASUN, NIMAL, NOW, call, result_of
 
+from agentpass_api import Decision
 from data import MAX_UNPAID_ORDERS, PAYEE, OrderError
 
 PARACETAMOL = "paracetamol 500mg (10)"
@@ -37,6 +38,11 @@ def payment_token(make_token, order: dict | None = None, **changes) -> str:
         claims["authorization_details"] = approved(order)
     claims.update(changes)
     return make_token(**claims)
+
+
+def payments_asked(api) -> int:
+    """How often AgentPass was asked about a payment."""
+    return [tool for tool, _ in api.asked].count("pay")
 
 
 def pay(client, token, order_id, amount, payee=PAYEE, request_id=1) -> dict:
@@ -138,7 +144,7 @@ def test_an_approved_payment_pays_the_order_once(client, make_token, store, api,
     assert paid["paid_by"] == AGENT
     assert paid["paid_at"] == NOW.isoformat()
     assert store.orders[0]["status"] == "paid"
-    assert len(api.introspected) == 1
+    assert payments_asked(api) == 1
     assert api.reports == []
 
 
@@ -152,7 +158,7 @@ def test_an_approval_for_one_order_cannot_pay_another(client, make_token, store,
 
     assert "different payment" in refused["error"]
     assert store.payments == []
-    assert api.introspected == []  # refused before AgentPass was asked: the approval is not spent
+    assert payments_asked(api) == 0  # refused before AgentPass was asked: the approval is not spent
     assert api.reports[-1]["reason"] == "approval_mismatch"
     # It still pays the order it was approved for.
     assert pay(client, token, kasuns_order["id"], 1450, request_id=2)["amount_lkr"] == 1450
@@ -162,17 +168,16 @@ def test_a_used_approval_is_refused_even_for_a_matching_order(client, make_token
     token = payment_token(make_token, kasuns_order)
     pay(client, token, kasuns_order["id"], 1450)
     second = order(client, make_token, [{"name": INHALER, "quantity": 1}])
-    # The same approval (same jti), now naming the second order: AgentPass has seen it used once already.
+    # The same approval (same jti), now naming the second order: AgentPass has used it up already.
     jti = jwt.decode(token, options={"verify_signature": False})["jti"]
     replayed = payment_token(make_token, second, jti=jti)
 
     again = pay(client, replayed, second["id"], 1450, request_id=2)
 
-    assert "no longer valid" in again["error"]
+    assert "already used" in again["error"]
     assert store.orders[1]["status"] == "awaiting_payment"
     assert len(store.payments) == 1
-    assert api.reports[-1]["reason"] == "token_inactive"
-    assert api.reports[-1]["tool"] == "pay"
+    assert api.reports == []  # AgentPass wrote the row about it
 
 
 @pytest.mark.parametrize(
@@ -197,21 +202,26 @@ def test_the_approval_must_name_exactly_this_payment(client, make_token, store, 
 
     assert "error" in refused
     assert store.payments == []
-    assert api.introspected == []
+    assert payments_asked(api) == 0
     assert api.reports[-1]["reason"] in ("approval_mismatch", "approval_without_details")
 
 
-def test_agentpass_naming_another_payment_than_the_token_pays_nothing(
+def test_agentpass_saying_the_approval_is_for_something_else_pays_nothing(
     client, make_token, store, api, kasuns_order
 ):
-    # AgentPass is the truth: if its answer disagrees with the token's claim, nothing is paid.
-    api.answer = _changed(authorization_details=approved(kasuns_order, amount=99))
+    # AgentPass is the truth: if it disagrees with what this server read in the token, nothing is paid.
+    api.answer = Decision("denied", "approval_mismatch")
 
     refused = pay(client, payment_token(make_token, kasuns_order), kasuns_order["id"], 1450)
 
-    assert "different payment" in refused["error"]
+    assert "was for something else; nothing was paid" in refused["error"]
     assert store.payments == []
-    assert api.reports[-1]["reason"] == "approval_mismatch"
+
+
+def test_agentpass_is_told_exactly_what_will_be_paid(client, make_token, api, kasuns_order):
+    pay(client, payment_token(make_token, kasuns_order), kasuns_order["id"], 1450)
+
+    assert api.asked[-1] == ("pay", approved(kasuns_order)[0])
 
 
 @pytest.mark.parametrize(
@@ -230,7 +240,7 @@ def test_a_wrong_amount_or_payee_is_refused_without_using_up_the_approval(
     refused = pay(client, token, kasuns_order["id"], amount, payee)
 
     assert "must be the order's" in refused["error"]
-    assert api.introspected == []  # the approval was not spent
+    assert payments_asked(api) == 0  # the approval was not spent
     assert api.reports[0]["reason"] == reason
     # The same approval still pays the right amount to the right payee.
     assert pay(client, token, kasuns_order["id"], 1450, request_id=2)["amount_lkr"] == 1450
@@ -253,7 +263,7 @@ def test_someone_elses_order_looks_like_no_order(client, make_token, store, api)
     assert "No such order" in refused["error"]
     assert "No such order" in missing["error"]
     assert store.payments == []
-    assert api.introspected == []
+    assert payments_asked(api) == 0
     assert [report["reason"] for report in api.reports] == ["not_own_order"]
 
 
@@ -263,7 +273,7 @@ def test_an_order_cannot_be_paid_twice(client, make_token, store, api, kasuns_or
     again = pay(client, payment_token(make_token, kasuns_order), kasuns_order["id"], 1450, request_id=2)
 
     assert "already paid" in again["error"]
-    assert len(api.introspected) == 1
+    assert payments_asked(api) == 1
     assert len(store.payments) == 1
 
 
@@ -271,7 +281,7 @@ def test_a_token_that_is_not_single_use_cannot_pay(client, make_token, store, ap
     refused = pay(client, make_token(scope="payments:write"), kasuns_order["id"], 1450)
 
     assert "one-time approval" in refused["error"]
-    assert api.introspected == []
+    assert payments_asked(api) == 0
     assert store.payments == []
 
 
@@ -284,46 +294,26 @@ def test_without_an_answer_from_agentpass_nothing_is_paid(client, make_token, st
     assert store.orders[0]["status"] == "awaiting_payment"
 
 
-def _changed(**changes):
-    """An introspection answer that is genuine except for the given fields (None removes one)."""
-
-    def answer(claims: dict) -> dict:
-        result = {"active": True, "token_type": "Bearer", **claims}
-        for name, value in changes.items():
-            if value is None:
-                result.pop(name, None)
-            else:
-                result[name] = value
-        return result
-
-    return answer
-
-
 @pytest.mark.parametrize(
-    "answer, reason",
+    ("outcome", "reason"),
     [
-        (_changed(active=False), "token_inactive"),
-        (_changed(active="true"), "token_inactive"),
-        (_changed(single_use=None), "not_single_use"),
-        (_changed(sub=NIMAL), "introspection_mismatch"),
-        (_changed(jti="another-token"), "introspection_mismatch"),
-        (_changed(client_id="another-agent"), "introspection_mismatch"),
-        (_changed(iss="https://evil.example"), "introspection_mismatch"),
-        (_changed(aud="https://records.example.test"), "introspection_mismatch"),
-        (_changed(scope="medicine:order"), "introspection_mismatch"),
-        (_changed(act={"sub": "another-agent"}), "introspection_mismatch"),
+        ("denied", "token_inactive"),
+        ("denied", "approval_used"),
+        ("denied", "approval_without_details"),
+        ("denied", "wrong_audience"),
+        ("denied", "insufficient_scope"),
+        ("denied", "unknown_action"),
+        ("approval_required", "risky_scope"),
     ],
 )
-def test_an_answer_that_is_not_exactly_about_this_token_pays_nothing(
-    client, make_token, store, api, kasuns_order, answer, reason
-):
-    api.answer = answer
+def test_any_answer_but_yes_pays_nothing(client, make_token, store, api, kasuns_order, outcome, reason):
+    api.answer = Decision(outcome, reason)
 
     refused = pay(client, payment_token(make_token, kasuns_order), kasuns_order["id"], 1450)
 
-    assert "error" in refused
+    assert "nothing was paid" in refused["error"]
     assert store.payments == []
-    assert api.reports[-1]["reason"] == reason
+    assert store.orders[0]["status"] == "awaiting_payment"
 
 
 def test_two_payments_of_one_order_at_the_same_moment_pay_once(store):

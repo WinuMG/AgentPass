@@ -84,7 +84,7 @@ class AccessTokenVerifierTest {
         String token = token(claims -> { });
         when(revoked.isRevoked("jti-1")).thenReturn(true);
 
-        assertThat(verifier.verify(token)).isEqualTo(new Rejected("revoked"));
+        assertRejectedAsGenuine(token, "token_revoked");
     }
 
     @Test
@@ -92,7 +92,7 @@ class AccessTokenVerifierTest {
         // The app no longer exists, or a new app took the same id after this token was issued.
         when(clients.existedWhenIssued(eq("test-app"), any())).thenReturn(false);
 
-        assertThat(verifier.verify(token(claims -> { }))).isEqualTo(new Rejected("app deleted or replaced"));
+        assertRejectedAsGenuine(token(claims -> { }), "app_deleted");
     }
 
     @Test
@@ -331,8 +331,18 @@ class AccessTokenVerifierTest {
                 properties());
     }
 
+    /** Refused, but the log can say whose token it was. */
+    private void assertRejectedAsGenuine(String token, String reason) {
+        assertThat(verifier.verify(token)).isInstanceOfSatisfying(Rejected.class, rejected -> {
+            assertThat(rejected.reason()).isEqualTo(reason);
+            assertThat(rejected.token().clientId()).isEqualTo("test-app");
+        });
+    }
+
     private void assertRejected(String token) {
-        assertThat(verifier.verify(token)).isInstanceOf(Rejected.class);
+        assertThat(verifier.verify(token)).isInstanceOfSatisfying(Rejected.class,
+                // Nothing in a token that AgentPass did not make may ever be believed.
+                rejected -> assertThat(rejected.token()).isNull());
     }
 
     private String token(Consumer<JWTClaimsSet.Builder> change) throws Exception {

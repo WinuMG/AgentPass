@@ -1,4 +1,4 @@
-"""Test helpers: a stand-in for AgentPass (an ES256 key and its JWKS, its /introspect and /audit/events) and
+"""Test helpers: a stand-in for AgentPass (an ES256 key and its JWKS, its tool check, its /audit/events) and
 tokens signed with it, so no AgentPass needs to run."""
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from starlette.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import auth  # noqa: E402
-from agentpass_api import denial_event, granted_event  # noqa: E402
+from agentpass_api import ALLOWED, APPROVAL_REQUIRED, DENIED, Decision, denial_event  # noqa: E402
 from auth import AgentPassTokenVerifier, KeySet  # noqa: E402
 from data import CLINIC_TIME, Store  # noqa: E402
 from server import create_app  # noqa: E402
@@ -112,47 +112,49 @@ def verifier(agentpass: FakeAgentPass, settings: Settings) -> AgentPassTokenVeri
 
 
 class FakeAgentPassApi:
-    """Stands in for AgentPassApi. introspect() answers like AgentPass, including the single-use rule (a
-    single_use token is active for its first introspection only); `answer` replaces the answer, `down` makes
-    AgentPass unreachable. Refusals are kept in `reports` and allowed calls in `allowed`, shaped as the real
-    one sends them; `audit_down` makes AgentPass fail to save an allowed call."""
+    """Stands in for AgentPassApi. authorize_tool() decides like AgentPass: a payment needs a one-time
+    approval for exactly this operation, and an approval is used up by the first yes. `answer` replaces the
+    decision, `error` is raised instead, `down` makes AgentPass unreachable. Questions are kept in `asked`,
+    yeses in `allowed`, and what this server reported itself in `reports`."""
 
     def __init__(self) -> None:
         self.reports: list[dict] = []
-        self.allowed: list[dict] = []
-        self.audit_down = False
-        self.introspected: list[str] = []
+        self.asked: list[tuple[str, dict | None]] = []
+        self.allowed: list[str] = []
         self.used: set[str] = set()
-        self.answer = None
+        self.answer: Decision | None = None
+        self.error: Exception | None = None
         self.down = False
+        self.closed = False
 
-    async def introspect(self, token: str) -> dict | None:
-        claims = jwt.decode(token, options={"verify_signature": False})
-        self.introspected.append(claims["jti"])
+    async def aclose(self) -> None:
+        self.closed = True
+
+    async def authorize_tool(self, token, tool: str, operation: dict | None = None) -> Decision | None:
+        self.asked.append((tool, operation))
         if self.down:
             return None
-        if self.answer is not None:
-            return self.answer(claims)
-        if claims.get("single_use"):
-            if claims["jti"] in self.used:
-                return {"active": False}
-            self.used.add(claims["jti"])
-        answer = {"active": True, "token_type": "Bearer"}
-        for name in ("scope", "client_id", "sub", "aud", "iss", "exp", "jti"):
-            answer[name] = claims[name]
-        for name in ("act", "single_use", "authorization_details"):
-            if name in claims:
-                answer[name] = claims[name]
-        return answer
+        if self.error is not None:
+            raise self.error
+        decision = self.answer or self._decide(token.claims, tool, operation)
+        if decision.outcome == ALLOWED:
+            self.allowed.append(tool)
+        return decision
+
+    def _decide(self, claims: dict, tool: str, operation: dict | None) -> Decision:
+        if not claims.get("single_use"):
+            return (
+                Decision(APPROVAL_REQUIRED, "risky_scope") if tool == "pay" else Decision(ALLOWED, "allowed")
+            )
+        if claims.get("authorization_details") != ([operation] if operation else None):
+            return Decision(DENIED, "approval_mismatch")
+        if claims["jti"] in self.used:
+            return Decision(DENIED, "approval_used")
+        self.used.add(claims["jti"])
+        return Decision(ALLOWED, "approved")
 
     async def report_denied(self, token, tool: str, reason: str, scope: str | None = None) -> None:
         self.reports.append(denial_event(token, tool, reason, scope))
-
-    async def record_allowed(self, token, tool: str, scope: str | None = None) -> bool:
-        if self.audit_down:
-            return False
-        self.allowed.append(granted_event(token, tool, scope))
-        return True
 
 
 def call(client, token: str | None, tool: str, arguments: dict | None = None, request_id: int = 1):

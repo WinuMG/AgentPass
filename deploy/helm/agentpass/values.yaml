@@ -31,7 +31,8 @@ config:
   trustedProxies: ""
   # The client id of the only API that may use up a payment token (e.g. medibot-mcp). Empty: any trusted API may.
   mcpClientId: ""
-  # Client ids of the trusted APIs (comma-separated) that may call /introspect and /audit/events.
+  # Client ids of the trusted APIs (comma-separated) that may call /introspect,
+  # /internal/api/tool-authorizations and /audit/events.
   introspectionClients: medibot-mcp
   # New accounts one address may try to create per hour.
   signupsPerIpPerHour: "20"

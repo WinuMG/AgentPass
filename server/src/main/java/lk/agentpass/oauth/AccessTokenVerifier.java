@@ -102,18 +102,7 @@ public class AccessTokenVerifier {
             UUID consentId = consentOf(claims);
             boolean singleUse = singleUseOf(claims);
             List<Map<String, Object>> authorizationDetails = authorizationDetailsOf(claims);
-            // Last, after the signature: only a genuine token can cost a Redis round trip.
-            if (revoked.isRevoked(claims.getJWTID())) {
-                return new Rejected("revoked");
-            }
-            if (consentId != null && !consents.isOpen(consentId)) {
-                return new Rejected("consent revoked or ended");
-            }
-            // A deleted app's tokens stop at once, and never work for a new app that got the same id later.
-            if (!clients.existedWhenIssued(claims.getStringClaim("client_id"), claims.getIssueTime().toInstant())) {
-                return new Rejected("app deleted or replaced");
-            }
-            return new Verified(new VerifiedAccessToken(
+            VerifiedAccessToken accessToken = new VerifiedAccessToken(
                     claims.getSubject(),
                     claims.getStringClaim("client_id"),
                     scopes,
@@ -124,7 +113,19 @@ public class AccessTokenVerifier {
                     actor,
                     consentId,
                     singleUse,
-                    authorizationDetails));
+                    authorizationDetails);
+            // Last, after the signature: only a genuine token can cost a Redis round trip.
+            if (revoked.isRevoked(accessToken.jti())) {
+                return new Rejected("token_revoked", accessToken);
+            }
+            if (consentId != null && !consents.isOpen(consentId)) {
+                return new Rejected("consent_ended", accessToken);
+            }
+            // A deleted app's tokens stop at once, and never work for a new app that got the same id later.
+            if (!clients.existedWhenIssued(accessToken.clientId(), accessToken.issuedAt())) {
+                return new Rejected("app_deleted", accessToken);
+            }
+            return new Verified(accessToken);
         } catch (ParseException | BadJOSEException | JOSEException | IllegalArgumentException e) {
             return new Rejected(e.getClass().getSimpleName() + ": " + e.getMessage());
         }

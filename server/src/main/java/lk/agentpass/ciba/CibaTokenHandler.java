@@ -105,7 +105,7 @@ public class CibaTokenHandler {
         }
         AccessToken token = tokens.issueSingleUseToken(request.userId(), request.clientId(), request.resource(),
                 request.scopes(), request.consentId(), notAfter, tokenTtl,
-                request.payment() == null ? null : request.payment().asClaim());
+                request.details() == null ? null : request.details().asClaim());
         audit.record(AuditEvent.of(AuditEventType.TOKEN_ISSUED)
                 .withUser(request.userId())
                 .withAgent(request.agentId(), request.clientId())

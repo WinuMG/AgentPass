@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import lk.agentpass.oauth.ScopeDescriptions;
 import lk.agentpass.web.ExactUrls;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -42,8 +43,11 @@ public record ResourceServers(@DefaultValue List<Api> resources) {
      *               login, not an API)
      * @param clientId optional: the client this API itself logs in with. When set, only that client can use up a
      *               single-use token for this API at {@code /introspect}; empty means any trusted API can
+     * @param actions what can be done at this API and the scope each needs (the MediBot tools); an action that is not
+     *               listed is refused at {@code /internal/api/tool-authorizations}
      */
-    public record Api(String uri, String name, @DefaultValue List<String> scopes, String clientId) {
+    public record Api(String uri, String name, @DefaultValue List<String> scopes, String clientId,
+            @DefaultValue List<Action> actions) {
 
         public Api {
             String problem = uriProblem(uri);
@@ -62,6 +66,35 @@ public record ResourceServers(@DefaultValue List<Api> resources) {
                 if (!ScopeDescriptions.supported().contains(scope) || ScopeDescriptions.USER_ONLY.contains(scope)) {
                     throw new IllegalArgumentException("agentpass.resources: " + uri + " cannot accept " + scope);
                 }
+            }
+            actions = List.copyOf(actions);
+            Set<String> names = new HashSet<>();
+            for (Action action : actions) {
+                if (!scopes.contains(action.scope())) {
+                    throw new IllegalArgumentException("agentpass.resources: " + uri + " does not accept the scope of "
+                            + action.name());
+                }
+                if (!names.add(action.name())) {
+                    throw new IllegalArgumentException("agentpass.resources: " + uri + " lists " + action.name()
+                            + " twice");
+                }
+            }
+        }
+
+        /** The scope a token needs for this action; empty for an action this API does not have. */
+        public Optional<String> scopeOf(String action) {
+            return actions.stream().filter(known -> known.name().equals(action)).map(Action::scope).findFirst();
+        }
+    }
+
+    /** One action at an API, for example the tool {@code pay}, and the scope it needs. */
+    public record Action(String name, String scope) {
+
+        private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]{0,63}");
+
+        public Action {
+            if (name == null || !NAME.matcher(name).matches()) {
+                throw new IllegalArgumentException("agentpass.resources: an action needs a name like book_appointment");
             }
         }
     }

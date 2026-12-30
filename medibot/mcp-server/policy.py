@@ -8,8 +8,11 @@ The rules:
 - get_patient_record returns only the token's own record. The AI chooses patient_id, and an AI can be tricked
   ("show me Nimal's record"), so the id it sends is never trusted: it must be the token's own "sub".
 
-pay has further rules: the approval must name exactly the order being paid (approved_payment_problem), and
-AgentPass must confirm it is live and unused (approval_problem).
+pay has a further rule: the approval must name exactly the order being paid (approved_payment_problem).
+
+These are the rules this server can check by itself. After them every tool asks AgentPass, which knows what a
+token cannot say: whether the agent, the consent and the approval are still good (server.py).
+decided_by_agentpass turns its refusal into words.
 """
 
 from __future__ import annotations
@@ -26,6 +29,17 @@ PERSON_TOOLS = frozenset({"book_appointment", "order_medicine", "pay", "get_pati
 
 NOT_OWN_RECORD = "You can only see your own record"
 
+# What the caller is told for each reason AgentPass gives.
+AGENTPASS_REFUSALS = {
+    "token_inactive": "This token is no longer valid: the permission was ended, or the agent was suspended",
+    "approval_used": "This approval was already used: ask the user to approve it again",
+    "approval_mismatch": "The approval on the phone was for something else",
+    "approval_without_details": "This approval does not say what it is for: ask the user to approve it again",
+    "wrong_audience": "This token is not for these tools",
+    "unknown_action": "AgentPass does not know this tool",
+    "insufficient_scope": "This token may not use this tool",
+}
+
 
 class Denied(Exception):
     """A call refused by a rule. `reason` is a short fixed word for the audit log, `message` is safe to show,
@@ -36,6 +50,17 @@ class Denied(Exception):
         self.reason = reason
         self.message = message
         self.scope = scope
+
+
+class DeniedByAgentPass(Denied):
+    """A call AgentPass refused. It has written its own audit row, so this server does not report it again."""
+
+
+def decided_by_agentpass(reason: str, nothing: str) -> DeniedByAgentPass:
+    """AgentPass's refusal in words; `nothing` says what did not happen ("nothing was booked")."""
+    return DeniedByAgentPass(
+        reason, f"{AGENTPASS_REFUSALS.get(reason, 'AgentPass refused this call')}; {nothing}"
+    )
 
 
 def check_call(tool: str, arguments: Any, token: AccessToken) -> None:
@@ -59,8 +84,8 @@ def check_call(tool: str, arguments: Any, token: AccessToken) -> None:
 
 
 def approved_payment_problem(details: Any, order: dict[str, Any]) -> Denied | None:
-    """What is wrong with the payment the user approved (RFC 9396 authorization_details, from the token or
-    from AgentPass's answer) for paying this order, or None when it names exactly this order, amount and
+    """What is wrong with the payment the user approved (RFC 9396 authorization_details, from the token)
+    for paying this order, or None when it names exactly this order, amount and
     payee.
 
     The phone showed the user these values. Without this check, one approval ("Pay LKR 1,450 to the pharmacy")
@@ -86,40 +111,3 @@ def approved_payment_problem(details: Any, order: dict[str, Any]) -> Denied | No
             "approval_mismatch", "The approval on the phone was for a different payment; nothing was paid"
         )
     return None
-
-
-def approval_problem(
-    answer: dict[str, Any], token: AccessToken, resource: str, issuer: str, order: dict[str, Any]
-) -> Denied | None:
-    """What is wrong with AgentPass's introspection answer for a payment token, or None when it is a live,
-    one-time approval for exactly this token. Everything is compared, not just "active": an answer about
-    another token, or for another API, must never approve a payment."""
-    if answer.get("active") is not True:
-        return Denied(
-            "token_inactive",
-            "This payment approval is no longer valid (already used, cancelled or expired): "
-            "ask the user to approve the payment again",
-        )
-    if answer.get("single_use") is not True:
-        return Denied("not_single_use", "A payment needs the user's one-time approval on their phone (CIBA)")
-    claims = token.claims or {}
-    _, actor = person_and_actor(token)
-    act = answer.get("act")
-    audience = answer.get("aud")
-    audiences = audience if isinstance(audience, list) else [audience]
-    scopes = answer.get("scope")
-    if (
-        answer.get("iss") != issuer
-        or answer.get("sub") != token.subject
-        or answer.get("client_id") != token.client_id
-        or answer.get("jti") != claims.get("jti")
-        or resource not in audiences
-        or not isinstance(scopes, str)
-        or TOOL_SCOPES["pay"] not in scopes.split()
-        or (act.get("sub") if isinstance(act, dict) else None) != actor
-    ):
-        return Denied(
-            "introspection_mismatch", "AgentPass's answer does not match this token: payment refused"
-        )
-    # AgentPass's answer is the truth about what the user approved; the token's own claim was checked earlier.
-    return approved_payment_problem(answer.get("authorization_details"), order)
