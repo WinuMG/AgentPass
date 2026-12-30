@@ -2,9 +2,11 @@ package lk.agentpass.admission;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Duration;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import lk.agentpass.admission.ToolAnswer.TooManyCalls;
 import lk.agentpass.ciba.ApprovalDetails;
 import lk.agentpass.oauth.Client;
 import lk.agentpass.oauth.ClientAuthentication.Authenticated;
@@ -38,7 +40,8 @@ import tools.jackson.databind.json.JsonMapper;
  * {"decision": "allowed", "reasonCode": "approved", "jti": "&lt;the token's id&gt;", "correlationId": "..."}
  * </pre>
  * 200 is a decision: {@code allowed}, {@code denied} or {@code approval_required}. Everything else (400, 401, 403, 503,
- * no answer) means that nothing was decided, and the API must not act.
+ * no answer) means that nothing was decided, and the API must not act. 429 with {@code Retry-After}: the agent is over
+ * its limit (ADR 0009); an approval it holds is not used up.
  *
  * <p>Only {@link TrustedApis} may ask, with HTTP Basic, and the caller is checked before the question is looked at. The
  * address is for servers: it uses no cookie, and the ingress of the Helm chart does not publish it.
@@ -113,14 +116,25 @@ public class ToolAuthorizationController {
                 case ApprovalDetails.Parsed.Valid valid -> operation = valid.details();
             }
         }
-        ToolDecision decision = service.authorize(client, new ToolCall(token, action, operation));
-        return OAuthResponses.ok(new Answer(decision.outcome().value(), decision.reasonCode(), decision.jti(),
-                CorrelationId.current()));
+        return switch (service.authorize(client, new ToolCall(token, action, operation))) {
+            case ToolDecision decision -> OAuthResponses.ok(new Answer(decision.outcome().value(),
+                    decision.reasonCode(), decision.jti(), CorrelationId.current()));
+            case TooManyCalls stopped -> tooMany(stopped.retryAfter());
+        };
     }
 
     private static String text(JsonNode object, String field) {
         JsonNode value = object.get(field);
         return value != null && value.isString() ? value.asString() : null;
+    }
+
+    /** Whole seconds, rounded up: after that wait the agent's next minute has started. */
+    private static ResponseEntity<?> tooMany(Duration retryAfter) {
+        ResponseEntity<?> error = OAuthResponses.error(HttpStatus.TOO_MANY_REQUESTS, "rate_limited",
+                "This agent is over its limit of calls a minute");
+        return ResponseEntity.status(error.getStatusCode()).headers(error.getHeaders())
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1, retryAfter.plusMillis(999).toSeconds())))
+                .body(error.getBody());
     }
 
     private static ResponseEntity<?> invalid(String description) {

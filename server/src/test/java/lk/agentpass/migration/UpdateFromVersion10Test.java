@@ -1,6 +1,7 @@
 package lk.agentpass.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.UUID;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -94,6 +96,21 @@ class UpdateFromVersion10Test {
         jdbc.update("delete from users where id = ?", owner);
         assertThat(jdbc.queryForObject("select count(*) from agent_policies", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("select applies_to_all from policies", Boolean.class)).isFalse();
+    }
+
+    @Test
+    void noAgentHasALimitOfItsOwnAtFirstAndADeletedAgentTakesItAway() {
+        UUID owner = user("owner@example.com", false);
+        agent("medibot", owner, "{doctors:read}", "{}");
+
+        update();
+
+        assertThat(jdbc.queryForObject("select count(*) from agent_quotas", Integer.class)).isZero();
+        jdbc.update("insert into agent_quotas (agent_id, per_minute_limit) select id, 10 from agents");
+        assertThatThrownBy(() -> jdbc.update("update agent_quotas set per_minute_limit = 0"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.update("delete from clients where id = 'medibot'");
+        assertThat(jdbc.queryForObject("select count(*) from agent_quotas", Integer.class)).isZero();
     }
 
     private void agent(String clientId, UUID owner, String allowed, String risky) {

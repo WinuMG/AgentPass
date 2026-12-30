@@ -3,11 +3,16 @@ package lk.agentpass.admin;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.admission.AgentCallCounter;
+import lk.agentpass.agents.AgentQuota;
+import lk.agentpass.agents.AgentQuotas;
 import lk.agentpass.agents.AgentRules;
 import lk.agentpass.agents.AgentRules.Registration;
 import lk.agentpass.agents.AgentService.AgentView;
@@ -19,6 +24,7 @@ import lk.agentpass.oauth.ScopeDescriptions;
 import lk.agentpass.policy.PolicyService;
 import lk.agentpass.roles.Permission;
 import lk.agentpass.web.ApiProblems;
+import lk.agentpass.web.FixedWindowCounter.Window;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -26,6 +32,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
@@ -37,12 +44,14 @@ import tools.jackson.databind.JsonNode;
  *   <li>{@code GET /admin/api/agents/options}: the scopes an agent can have, and which of them can be risky.</li>
  *   <li>{@code GET /admin/api/agents}: every agent with its owner and status; a developer gets only the agents they
  *       own. Never a secret or its hash.</li>
- *   <li>{@code GET /admin/api/agents/{id}}: one agent, and the policies for it. Somebody else's agent is
+ *   <li>{@code GET /admin/api/agents/{id}}: one agent, the policies for it and its limit. Somebody else's agent is
  *       404 to a developer, exactly like one that does not exist.</li>
  *   <li>{@code POST /admin/api/agents}: 201 {@code {agent, clientSecret}}; the secret is shown only here.</li>
  *   <li>{@code POST /admin/api/agents/{id}/suspend} with {@code {reason}}, {@code .../activate}: 204; 409
  *       {@code agent_expired}, {@code agent_revoked}. Everything the agent held before a suspension stays dead.</li>
  *   <li>{@code POST /admin/api/agents/{id}/secret}: a new secret, shown once; the old one stops working.</li>
+ *   <li>{@code PUT /admin/api/agents/{id}/limit} with {@code {enabled, perMinute, version}}: 200 and the new limit; 409
+ *       {@code limit_changed} when somebody else saved another one. It counts for the next call.</li>
  *   <li>{@code DELETE /admin/api/agents/{id}}: the agent, its client and every consent users gave it.</li>
  * </ul>
  * Answers that carry a secret are {@code Cache-Control: no-store}.
@@ -54,9 +63,16 @@ public class AdminAgentController {
 
     private final ResourceServers resources;
     private final PolicyService policies;
+    private final AgentQuotas quotas;
+    private final AgentCallCounter calls;
+    private final Clock clock;
 
-    public AdminAgentController(AgentService service, ResourceServers resources, PolicyService policies) {
+    public AdminAgentController(AgentService service, ResourceServers resources, PolicyService policies,
+            AgentQuotas quotas, AgentCallCounter calls, Clock clock) {
         this.policies = policies;
+        this.quotas = quotas;
+        this.calls = calls;
+        this.clock = clock;
         this.service = service;
         this.resources = resources;
     }
@@ -93,7 +109,39 @@ public class AdminAgentController {
         return new AgentDetail(agent, policies.forAgent(agent.id()).stream()
                 .map(policy -> new AgentPolicy(policy.id(), policy.name(), policy.type().name(), policy.config(),
                         policy.appliesToAll(), policy.enabled(), policy.readable()))
-                .toList());
+                .toList(), limit(agent.id()));
+    }
+
+    private AgentLimit limit(UUID agentId) {
+        AgentQuota quota = quotas.of(agentId);
+        Window minute = calls.current(agentId);
+        return new AgentLimit(quota.enabled(), quota.perMinute(), quota.version(), minute.count(),
+                minute.timeLeft().isZero() ? null : clock.instant().plus(minute.timeLeft()));
+    }
+
+    @PutMapping("/admin/api/agents/{id}/limit")
+    @RequiresPermission(Permission.POLICIES_MANAGE)
+    ResponseEntity<?> changeLimit(@PathVariable UUID id, @RequestBody LimitChange body, HttpServletRequest request) {
+        Map<String, String> problems = new LinkedHashMap<>();
+        if (body.enabled() == null) {
+            problems.put("enabled", "Say whether there is a limit");
+        }
+        if (body.perMinute() == null || !AgentQuota.isValid(body.perMinute())) {
+            problems.put("perMinute", "Give a whole number from " + AgentQuota.MIN + " to " + AgentQuota.MAX);
+        }
+        if (body.version() == null) {
+            problems.put("version", "Say which version this change is based on");
+        }
+        if (!problems.isEmpty()) {
+            return ApiProblems.validation(problems);
+        }
+        return switch (quotas.change(AdminGuard.currentAdmin(request), id, body.enabled(), body.perMinute(),
+                body.version(), request.getRemoteAddr())) {
+            case DONE -> ResponseEntity.ok(limit(id));
+            case NOT_FOUND -> answer(Outcome.NOT_FOUND);
+            case OUTDATED -> ApiProblems.problem(HttpStatus.CONFLICT, "limit_changed",
+                    "Somebody else changed this limit. Look at the newest one first");
+        };
     }
 
     @PostMapping("/admin/api/agents")
@@ -160,7 +208,19 @@ public class AdminAgentController {
     }
 
     /** An agent, all its fields, with what else its page shows. */
-    record AgentDetail(@JsonUnwrapped AgentView agent, List<AgentPolicy> policies) {
+    record AgentDetail(@JsonUnwrapped AgentView agent, List<AgentPolicy> policies, AgentLimit limit) {
+    }
+
+    /**
+     * @param enabled  false when this agent has no limit
+     * @param used     the calls it tried in the minute that is running, also refused ones
+     * @param resetsAt when that minute ends; {@code null} when none is running
+     */
+    record AgentLimit(boolean enabled, int perMinute, long version, long used, Instant resetsAt) {
+    }
+
+    /** @param version the version this change is based on */
+    record LimitChange(Boolean enabled, Integer perMinute, Long version) {
     }
 
     /** A policy as the agent's owner may see it too: not the other agents it is for. */

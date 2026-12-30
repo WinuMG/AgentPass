@@ -13,6 +13,7 @@ data:
   REDIS_SSL: {{ .Values.config.redisSsl | quote }}
   AGENTPASS_MCP_CLIENT_ID: {{ .Values.config.mcpClientId | quote }}
   AGENTPASS_INTROSPECTION_CLIENTS: {{ .Values.config.introspectionClients | quote }}
+  AGENTPASS_AGENT_CALLS_PER_MINUTE: {{ .Values.config.agentCallsPerMinute | quote }}
   AGENTPASS_SIGNUPS_PER_IP_PER_HOUR: {{ .Values.config.signupsPerIpPerHour | quote }}
   JAVA_TOOL_OPTIONS: {{ .Values.javaOptions | quote }}
   COOKIE_SECURE: {{ .Values.config.cookieSecure | quote }}

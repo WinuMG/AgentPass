@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router'
 import { getAgent, type AgentDetail as Detail } from '../api/agents.ts'
 import { AgentStatus, Permissions } from '../components/AgentStatus.tsx'
 import { Alert } from '../components/Alert.tsx'
+import { Badge } from '../components/Badge.tsx'
+import { LimitDialog } from '../components/LimitDialog.tsx'
 import { PageHeader } from '../components/PageHeader.tsx'
 import { PolicyStatus } from '../components/PolicyStatus.tsx'
 import { useMay } from '../lib/me.ts'
@@ -49,6 +51,7 @@ export default function AgentDetail() {
       {agent !== null && !gone && (
         <>
           <Facts agent={agent} />
+          <Limit key={agent.limit.version} agent={agent} onReload={reload} />
           <Rules agent={agent} />
           {may('audit:read') && (
             <p>
@@ -113,6 +116,54 @@ function Uris({ uris, none }: { uris: string[]; none: string }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+/** How often it may call, and how much of this minute is used. */
+function Limit({ agent, onReload }: { agent: Detail; onReload: () => void }) {
+  const may = useMay()
+  const [changing, setChanging] = useState(false)
+  const { enabled, perMinute, used, resetsAt } = agent.limit
+  const calls = (count: number) => `${count} ${count === 1 ? 'call' : 'calls'}`
+  return (
+    <>
+      <h2>Limit</h2>
+      <div className="card">
+        <dl className="facts">
+          <dt>Allowed</dt>
+          <dd>{enabled ? `${calls(perMinute)} a minute` : 'No limit'}</dd>
+          <dt>Used now</dt>
+          <dd>
+            {enabled ? `${Math.min(used, perMinute)} of ${perMinute}` : calls(used)}
+            {enabled && used >= perMinute && (
+              <>
+                {' '}
+                <Badge tone="warn">Limit reached</Badge>
+              </>
+            )}
+          </dd>
+          <dt>Starts again</dt>
+          <dd>
+            {resetsAt === null ? (
+              <span className="muted">with the next call</span>
+            ) : (
+              <time dateTime={resetsAt}>{new Date(resetsAt).toLocaleTimeString()}</time>
+            )}
+          </dd>
+        </dl>
+        <div className="actions">
+          {may('policies:manage') && (
+            <button type="button" className="button" onClick={() => setChanging(true)}>
+              Change limit
+            </button>
+          )}
+          <button type="button" className="button" onClick={onReload}>
+            Refresh
+          </button>
+        </div>
+      </div>
+      {changing && <LimitDialog agent={agent} onClose={() => setChanging(false)} onChanged={onReload} />}
+    </>
   )
 }
 

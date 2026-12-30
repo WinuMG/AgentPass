@@ -157,6 +157,9 @@ agentpass:
     # can read the pushes, which therefore never carry the request's details.
     ntfy-topic: ${AGENTPASS_CIBA_NTFY_TOPIC:}
     ntfy-url: ${AGENTPASS_CIBA_NTFY_URL:https://ntfy.sh}
+  # How many tool calls an agent may try in a minute (1 to 10000), until an administrator gives it another limit on its
+  # page in the console.
+  agent-calls-per-minute: ${AGENTPASS_AGENT_CALLS_PER_MINUTE:60}
   # Base64 of 32 random bytes (openssl rand -base64 32). No default on purpose: never commit a real key.
   master-key: ${AGENTPASS_MASTER_KEY}
   # Client ids of the trusted APIs (comma-separated): they may call /introspect, whose answer says who a token belongs

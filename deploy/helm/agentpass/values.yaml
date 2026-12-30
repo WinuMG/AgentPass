@@ -34,6 +34,8 @@ config:
   # Client ids of the trusted APIs (comma-separated) that may call /introspect,
   # /internal/api/tool-authorizations and /audit/events.
   introspectionClients: medibot-mcp
+  # Tool calls an agent may try in a minute (1 to 10000), until it gets a limit of its own in the console.
+  agentCallsPerMinute: "60"
   # New accounts one address may try to create per hour.
   signupsPerIpPerHour: "20"
   # Passkeys (WebAuthn). The relying party id is the issuer's host name unless set here (a parent domain is

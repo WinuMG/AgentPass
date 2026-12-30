@@ -41,6 +41,10 @@ public enum AuditEventType {
     AGENT_ACTIVATED("agent.activated", Set.of()),
     AGENT_SECRET_ROTATED("agent.secret_rotated", Set.of()),
     AGENT_DELETED("agent.deleted", Set.of("name")),
+    /** before and after: whether it has a limit, and how many calls a minute. */
+    AGENT_LIMIT_CHANGED("agent.limit_changed", Set.of("before", "after")),
+    /** The first call over the agent's limit; the others in the same minute are refused without a row. */
+    AGENT_LIMIT_REACHED("agent.limit_reached", Set.of("tool", "reported_by", "per_minute")),
     CONSENT_GRANTED("consent.granted", Set.of("duration", "expires_at")),
     CONSENT_DENIED("consent.denied", Set.of()),
     CONSENT_REVOKED("consent.revoked", Set.of("consent_id", "revoked_by", "admin_id")),

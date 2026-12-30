@@ -9,7 +9,7 @@ import java.util.Locale;
  * @param jti        the token the answer is about, so the API can see that it is about its own question; {@code null}
  *                   for a token AgentPass did not make
  */
-public record ToolDecision(Outcome outcome, String reasonCode, String jti) {
+public record ToolDecision(Outcome outcome, String reasonCode, String jti) implements ToolAnswer {
 
     /** What the API must do now. */
     public enum Outcome {
