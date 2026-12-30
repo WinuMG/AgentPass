@@ -84,7 +84,7 @@ describe('Security page', () => {
     expect(within(table).getByText('1,200')).toBeInTheDocument()
     expect(within(table).getByText('Deleted agent')).toBeInTheDocument()
     expect(
-      within(table).getByRole('link', { name: 'Refused calls of MediBot in the audit log' }).getAttribute('href'),
+      within(table).getByRole('link', { name: 'Show refused calls of MediBot in the audit log' }).getAttribute('href'),
     ).toContain(`agentId=${MEDIBOT}`)
   })
 

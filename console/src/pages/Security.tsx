@@ -125,7 +125,7 @@ function Report({ days, onRetry }: { days: number; onRetry: () => void }) {
               <Link
                 className="button"
                 to={inLog({ type: 'mcp.access_denied', agentId: agent.agentId })}
-                aria-label={`Refused calls of ${agent.agentName ?? 'the deleted agent'} in the audit log`}
+                aria-label={`Show refused calls of ${agent.agentName ?? 'the deleted agent'} in the audit log`}
               >
                 Show
               </Link>
@@ -203,7 +203,7 @@ function Events({ period }: { period: { from: string; to?: string } }) {
               <Link
                 className="button"
                 to={`/audit?id=${event.id}`}
-                aria-label={`${eventText(event.type)} at ${when.format(new Date(event.time))} in the audit log`}
+                aria-label={`Open ${eventText(event.type)} at ${when.format(new Date(event.time))} in the audit log`}
               >
                 Open
               </Link>

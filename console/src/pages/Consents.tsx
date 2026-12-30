@@ -4,6 +4,7 @@ import { CONSENT_PAGE_SIZE, listConsents, revokeConsent, type ConsentView } from
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { EmailSearch } from '../components/EmailSearch.tsx'
 import { Pager } from '../components/Pager.tsx'
+import { ScrollArea } from '../components/ScrollArea.tsx'
 import { useConfirm } from '../lib/useConfirm.tsx'
 import { useMay } from '../lib/me.ts'
 import { useLatest } from '../lib/useLatest.ts'
@@ -87,7 +88,7 @@ export default function Consents() {
 
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
 
-      <div className="table-wrap" aria-busy={loading} role="region" aria-label="Consents" tabIndex={0}>
+      <ScrollArea label="Consents" busy={loading}>
         <table>
           <thead>
             <tr>
@@ -143,7 +144,7 @@ export default function Consents() {
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
 
       {dialog}
       {result && <Pager page={page} pageSize={CONSENT_PAGE_SIZE} total={result.total} onPage={goToPage} />}

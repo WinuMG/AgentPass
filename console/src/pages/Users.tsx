@@ -14,6 +14,7 @@ import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
 import { EmailSearch } from '../components/EmailSearch.tsx'
 import { Pager } from '../components/Pager.tsx'
 import { RoleDialog, RoleTable } from '../components/Roles.tsx'
+import { ScrollArea } from '../components/ScrollArea.tsx'
 import { useMay, useMe } from '../lib/me.ts'
 import { ROLE_TEXT } from '../lib/roles.ts'
 import { useConfirm } from '../lib/useConfirm.tsx'
@@ -127,7 +128,7 @@ export default function Users() {
 
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
 
-      <div className="table-wrap" aria-busy={loading}>
+      <ScrollArea label="Users" busy={loading}>
         <table>
           <thead>
             <tr>
@@ -170,7 +171,7 @@ export default function Users() {
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
 
       {result && <Pager page={page} pageSize={PAGE_SIZE} total={result.total} onPage={goToPage} />}
 

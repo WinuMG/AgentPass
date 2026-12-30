@@ -5,6 +5,7 @@ import { PERMISSION_TEXT, ROLE_TEXT, ROLES } from '../lib/roles.ts'
 import { useLoad } from '../lib/useLoad.ts'
 import { Alert } from './Alert.tsx'
 import { Dialog } from './Dialog.tsx'
+import { ScrollArea } from './ScrollArea.tsx'
 
 interface RoleDialogProps {
   user: UserView
@@ -96,7 +97,7 @@ function Permissions() {
   }
   const may = (role: RoleView, permission: Permission) => role.permissions.includes(permission)
   return (
-    <section className="table-wrap" aria-label="What each role may do">
+    <ScrollArea label="What each role may do">
       <table>
         <thead>
           <tr>
@@ -119,6 +120,6 @@ function Permissions() {
           ))}
         </tbody>
       </table>
-    </section>
+    </ScrollArea>
   )
 }
