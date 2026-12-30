@@ -144,6 +144,23 @@ class AgentLimitApiTest {
         change("{\"enabled\":true,\"perMinute\":10,\"version\":0}").andExpect(status().isNotFound());
     }
 
+    /** The database refuses the audit row, as it would when the disk is full: then nothing may have changed. */
+    @Test
+    void withoutItsAuditRowTheLimitStays() throws Exception {
+        jdbc.execute("""
+                create function test_no_room() returns trigger language plpgsql as $$
+                begin raise exception 'no room' using errcode = 'disk_full'; end $$""");
+        jdbc.execute("create trigger test_no_room before insert on audit_events for each row"
+                + " when (new.event_type = 'agent.limit_changed') execute function test_no_room()");
+        try {
+            change("{\"enabled\":false,\"perMinute\":10,\"version\":0}").andExpect(status().isServiceUnavailable());
+        } finally {
+            jdbc.execute("drop function test_no_room() cascade");
+        }
+        assertThat(jdbc.queryForObject("select count(*) from agent_quotas where agent_id = ?", Integer.class, id))
+                .isZero();
+    }
+
     private ResultActions change(String body) throws Exception {
         return mvc.perform(put("/admin/api/agents/" + id + "/limit").session(session).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content(body));

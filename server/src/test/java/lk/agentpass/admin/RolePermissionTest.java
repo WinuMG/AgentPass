@@ -10,6 +10,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -39,6 +40,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -260,6 +262,22 @@ class RolePermissionTest {
                 .andExpect(status().isForbidden());
         assertThat(jdbc.queryForObject("select count(*) from user_roles where user_id = ?", Integer.class,
                 user.getId())).isZero();
+    }
+
+    /** Another website can make the browser of an administrator send a request, but it cannot read the token. */
+    @Test
+    void everyChangeInTheConsoleNeedsTheCsrfToken() throws Exception {
+        MockHttpSession session = session(admin);
+        Set<String> changes = WHO_MAY.keySet().stream().filter(name -> !name.startsWith("GET ")).collect(toSet());
+        assertThat(changes).hasSizeGreaterThan(20);
+        for (String change : changes) {
+            String[] parts = change.split(" ");
+            String url = parts[1].replaceAll("\\{[^}]+}", UUID.randomUUID().toString());
+
+            mvc.perform(request(HttpMethod.valueOf(parts[0]), url).session(session)
+                    .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).as(change).isEqualTo(403));
+        }
     }
 
     @Test
