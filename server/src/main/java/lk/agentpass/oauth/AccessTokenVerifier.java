@@ -16,8 +16,12 @@ import java.time.Clock;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import lk.agentpass.agents.Agent;
+import lk.agentpass.agents.AgentAccess;
+import lk.agentpass.agents.AgentStatus;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.consents.ConsentRevocations;
 import lk.agentpass.keys.PublicKeySource;
@@ -38,6 +42,8 @@ import org.springframework.stereotype.Component;
  *   <li>Not on the deny-list of cancelled tokens ({@link RevokedAccessTokens}, filled by {@code /revoke}).</li>
  *   <li>A token that stands on an agent consent ({@code cid}) only while that consent is in force
  *       ({@link ConsentRevocations}): revoking the consent stops it at once.</li>
+ *   <li>An agent's token only with the number the agent has now ({@code gen}, ADR 0008): suspending the agent stops
+ *       every token it has, for good.</li>
  * </ul>
  */
 @Component
@@ -53,14 +59,16 @@ public class AccessTokenVerifier {
     private final RevokedAccessTokens revoked;
     private final ConsentRevocations consents;
     private final ExistingClients clients;
+    private final AgentAccess agents;
     private final Clock clock;
     private final String issuer;
     private final DefaultJWTProcessor<SecurityContext> anyAudience;
 
     public AccessTokenVerifier(PublicKeySource keys, RevokedAccessTokens revoked, ConsentRevocations consents,
-            ExistingClients clients, Clock clock, AgentPassProperties properties) {
+            ExistingClients clients, AgentAccess agents, Clock clock, AgentPassProperties properties) {
         this.keys = keys;
         this.clients = clients;
+        this.agents = agents;
         this.revoked = revoked;
         this.consents = consents;
         this.clock = clock;
@@ -113,7 +121,8 @@ public class AccessTokenVerifier {
                     actor,
                     consentId,
                     singleUse,
-                    authorizationDetails);
+                    authorizationDetails,
+                    claims.getLongClaim(TokenService.AGENT_GENERATION));
             // Last, after the signature: only a genuine token can cost a Redis round trip.
             if (revoked.isRevoked(accessToken.jti())) {
                 return new Rejected("token_revoked", accessToken);
@@ -125,10 +134,20 @@ public class AccessTokenVerifier {
             if (!clients.existedWhenIssued(accessToken.clientId(), accessToken.issuedAt())) {
                 return new Rejected("app_deleted", accessToken);
             }
+            Optional<Agent> agent = agents.agentOf(accessToken.clientId());
+            if (agent.isPresent() && !madeForAgentAsItIsNow(accessToken, agent.get())) {
+                return new Rejected(agent.get().getStatus() == AgentStatus.ACTIVE ? "old_agent_token"
+                        : "agent_not_active", accessToken);
+            }
             return new Verified(accessToken);
         } catch (ParseException | BadJOSEException | JOSEException | IllegalArgumentException e) {
             return new Rejected(e.getClass().getSimpleName() + ": " + e.getMessage());
         }
+    }
+
+    /** False for a token from before the agent's last suspension, and for one from version 1.0, which has no number. */
+    private static boolean madeForAgentAsItIsNow(VerifiedAccessToken token, Agent agent) {
+        return token.agentGeneration() != null && token.agentGeneration() == agent.getAuthGeneration();
     }
 
     /** {@code act.sub} of a delegated token, or {@code null}; an {@code act} without a text {@code sub} is refused. */

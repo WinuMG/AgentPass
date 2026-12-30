@@ -210,7 +210,7 @@ public class TokenExchangeHandler {
         if (!tokens.isStillValid(notAfter)) {
             return refuse(attempt, "invalid_grant", "permission_ended", "The permission has just ended");
         }
-        AccessToken token = tokens.issueDelegatedToken(userId.get(), agent.getClientId(), resource, granted,
+        AccessToken token = tokens.issueDelegatedToken(userId.get(), agent, resource, granted,
                 consent.get().getId(), null, notAfter);
         audit.record(AuditEvent.of(AuditEventType.TOKEN_EXCHANGED)
                 .withUser(userId.get())

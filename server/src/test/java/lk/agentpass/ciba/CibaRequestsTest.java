@@ -172,7 +172,7 @@ class CibaRequestsTest {
     }
 
     private static NewRequest ask(UUID user) {
-        return new NewRequest("agent-medibot-x7k2", UUID.randomUUID(), user, UUID.randomUUID(),
+        return new NewRequest("agent-medibot-x7k2", UUID.randomUUID(), 1, user, UUID.randomUUID(),
                 List.of("payments:write"), "https://mcp.medibot.local", "Pay LKR 2,500 to City Pharmacy");
     }
 }

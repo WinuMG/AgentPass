@@ -192,13 +192,19 @@ public class TokenController {
             return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
         }
 
-        AccessToken token = tokens.issueAccessToken(grant, accessScopes);
+        Optional<Agent> agent = agents.agentOf(client.getId());
+        if (agent.isPresent() && !agents.mayAct(agent.get())) {
+            // Suspended since the client logged in a moment ago.
+            return error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_CODE);
+        }
+
+        AccessToken token = tokens.issueAccessToken(grant, accessScopes, agent.orElse(null));
         String idToken = grant.scopes().contains(ScopeDescriptions.OPENID)
                 ? tokens.issueIdToken(grant, user.get(), token.value())
                 : null;
         String refreshToken = null;
         UUID familyId = null;
-        if (client.getGrantTypes().contains(GrantTypes.REFRESH_TOKEN) && agents.agentOf(client.getId()).isEmpty()) {
+        if (client.getGrantTypes().contains(GrantTypes.REFRESH_TOKEN) && agent.isEmpty()) {
             IssuedRefreshToken issued = refreshTokens.issue(grant.userId(), client.getId(), grant.scopes(),
                     grant.authTime(), grant.resource(), token.jti(), token.expiresAt());
             refreshToken = issued.token();
@@ -268,7 +274,7 @@ public class TokenController {
                     yield error(HttpStatus.BAD_REQUEST, "invalid_grant", INVALID_REFRESH_TOKEN);
                 }
                 AccessToken token = tokens.issueAccessToken(row.getUserId().toString(), client.getId(),
-                        accessScopes, row.getAuthTime(), null, row.getResource(), accessTokenJti);
+                        accessScopes, row.getAuthTime(), row.getResource(), accessTokenJti);
                 // No ID token on refresh (OIDC Core 12.2 says "MAY"); the app got one at login.
                 issued(client, row.getUserId(), accessScopes, GrantTypes.REFRESH_TOKEN);
                 yield ok(token, null, rotated.newToken());
@@ -298,6 +304,10 @@ public class TokenController {
         }
         Set<String> requested = scopes(form);
         Optional<Agent> agent = agents.agentOf(client.getId());
+        if (agent.isPresent() && !agents.mayAct(agent.get())) {
+            // Suspended since the client logged in a moment ago: the same answer as from the next request on.
+            return error(HttpStatus.UNAUTHORIZED, "invalid_client", "Client authentication failed");
+        }
         // RFC 8707: a machine token may be for one API; an agent only for one of its own APIs.
         Optional<Api> api = Optional.empty();
         String askedResource = form.getFirst("resource");
@@ -340,8 +350,8 @@ public class TokenController {
             }
         }
         // sub = the program itself; no auth_time, no refresh token (RFC 6749, Section 4.4.3), no ID token.
-        AccessToken token = tokens.issueAccessToken(client.getId(), client.getId(), granted, null, null,
-                api.map(Api::uri).orElse(null));
+        AccessToken token = tokens.issueMachineToken(client.getId(), granted, api.map(Api::uri).orElse(null),
+                agent.orElse(null));
         issued(client, null, granted, GrantTypes.CLIENT_CREDENTIALS);
         return ok(token, null, null);
     }

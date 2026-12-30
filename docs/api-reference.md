@@ -117,7 +117,8 @@ from `GET /api/auth/csrf`. There is no CORS: call it from AgentPass's own addres
 | `/clients/{id}/secret` | `POST` makes a new secret, shown once |
 | `/clients/options`, `/agents/options`, `/audit/options` | `GET` the choices for the forms |
 | `/agents`, `/agents/{id}` | `GET`, `POST`; `DELETE` one |
-| `/agents/{id}/suspend`, `/activate`, `/secret` | `POST` |
+| `/agents/{id}/suspend` | `POST` `{"reason": "..."}` (1 to 200 characters, kept in the audit log). Everything the agent holds stops for good |
+| `/agents/{id}/activate`, `/secret` | `POST` |
 | `/consents?search&status&page` | `GET` |
 | `/consents/{id}/revoke` | `POST` |
 | `/audit?type&userId&agentId&from&to&result&page&size` | `GET`, newest first, at most 100 a page |

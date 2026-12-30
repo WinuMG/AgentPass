@@ -60,6 +60,32 @@ class UpdateFromVersion10Test {
         assertThat(jdbc.queryForObject("select is_admin from users where id = ?", Boolean.class, admin)).isTrue();
     }
 
+    @Test
+    void everyAgentGetsANumberAndPaymentsAlwaysNeedAnApproval() {
+        UUID owner = user("owner@example.com", false);
+        agent("pays", owner, "{doctors:read,payments:write}", "{}");
+        agent("asks", owner, "{medicine:order,payments:write}", "{medicine:order,payments:write}");
+        agent("reads", owner, "{doctors:read}", "{}");
+
+        update();
+
+        assertThat(jdbc.queryForList("select client_id || ' ' || auth_generation || ' ' || risky_scopes::text"
+                + " from agents order by client_id", String.class))
+                .containsExactly("asks 1 {medicine:order,payments:write}", "pays 1 {payments:write}", "reads 1 {}");
+        // Version 1.0, started again on this database, can still register one: it does not know the column.
+        agent("later", owner, "{doctors:read}", "{}");
+        assertThat(jdbc.queryForObject("select auth_generation from agents where client_id = 'later'", Long.class))
+                .isEqualTo(1);
+    }
+
+    private void agent(String clientId, UUID owner, String allowed, String risky) {
+        jdbc.update("insert into clients (id, name, type, allowed_scopes) values (?, ?, 'public', ?::text[])", clientId,
+                clientId, allowed);
+        jdbc.update("insert into agents (client_id, owner_user_id, name, allowed_scopes, risky_scopes, expires_at)"
+                + " values (?, ?, ?, ?::text[], ?::text[], now() + interval '30 days')", clientId, owner, clientId,
+                allowed, risky);
+    }
+
     private UUID user(String email, boolean admin) {
         return jdbc.queryForObject("insert into users (email, is_admin) values (?, ?) returning id", UUID.class, email,
                 admin);

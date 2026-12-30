@@ -165,9 +165,18 @@ public class AgentService {
                 clients.findById(agent.getClientId())));
     }
 
+    /**
+     * The kill switch (ADR 0008): the agent stops, and no token or approval it has now ever works again. Suspending a
+     * suspended agent changes nothing.
+     *
+     * @param reason why, for the audit log; see {@link AgentRules#reasonProblem}
+     */
     @Transactional
-    public Outcome suspend(User admin, UUID id, String ip) {
-        Optional<Agent> found = agents.findById(id);
+    public Outcome suspend(User admin, UUID id, String reason, String ip) {
+        AgentRules.reasonProblem(reason).ifPresent(problem -> {
+            throw new IllegalArgumentException("Reason: " + problem);
+        });
+        Optional<Agent> found = agents.findByIdForUpdate(id);
         if (found.isEmpty()) {
             return Outcome.NOT_FOUND;
         }
@@ -175,15 +184,19 @@ public class AgentService {
         if (agent.getStatus() == AgentStatus.REVOKED) {
             return Outcome.REVOKED;
         }
-        agent.changeStatus(AgentStatus.SUSPENDED);
-        audit.record(event(AuditEventType.AGENT_SUSPENDED, admin, agent, ip));
+        if (agent.getStatus() == AgentStatus.SUSPENDED) {
+            return Outcome.DONE;
+        }
+        agent.suspend();
+        audit.record(event(AuditEventType.AGENT_SUSPENDED, admin, agent, ip)
+                .withDetails(Map.of("reason", reason.strip())));
         LOG.info("Admin {} suspended agent {}", admin.getId(), id);
         return Outcome.DONE;
     }
 
     @Transactional
     public Outcome activate(User admin, UUID id, String ip) {
-        Optional<Agent> found = agents.findById(id);
+        Optional<Agent> found = agents.findByIdForUpdate(id);
         if (found.isEmpty()) {
             return Outcome.NOT_FOUND;
         }
@@ -195,7 +208,7 @@ public class AgentService {
             // Its permission has ended; register it again with a new end date.
             return Outcome.EXPIRED;
         }
-        agent.changeStatus(AgentStatus.ACTIVE);
+        agent.activate();
         audit.record(event(AuditEventType.AGENT_ACTIVATED, admin, agent, ip));
         LOG.info("Admin {} activated agent {}", admin.getId(), id);
         return Outcome.DONE;

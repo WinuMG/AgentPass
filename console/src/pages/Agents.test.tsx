@@ -46,7 +46,7 @@ describe('Agents page', () => {
     expect(screen.getByRole('link', { name: 'New agent' })).toHaveAttribute('href', '/agents/new')
   })
 
-  it('suspends after "Are you sure?" and loads the list again', async () => {
+  it('suspends with a reason and loads the list again', async () => {
     giveCsrfCookie()
     let suspended = false
     const calls = fakeServer((call) => {
@@ -59,13 +59,19 @@ describe('Agents page', () => {
     const { user } = renderApp('/agents')
 
     await user.click(await screen.findByRole('button', { name: 'Suspend MediBot' }))
+    // Not without a reason: it goes into the audit log.
     await answerDialog(user, 'Suspend', 'stops at once')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Say why')
+    expect(calls.every((call) => call.method === 'GET')).toBe(true)
+    await user.type(screen.getByLabelText('Reason'), '  It books at night ')
+    await answerDialog(user, 'Suspend')
 
     expect(await screen.findByRole('status')).toHaveTextContent('MediBot is suspended.')
     expect(await screen.findByRole('button', { name: 'Activate MediBot' })).toBeInTheDocument()
     expect(calls.find((call) => call.method === 'POST')!.path).toBe(
       '/admin/api/agents/11111111-1111-1111-1111-111111111111/suspend',
     )
+    expect(calls.find((call) => call.method === 'POST')!.body).toEqual({ reason: 'It books at night' })
   })
 
   it('does nothing when "Are you sure?" is cancelled', async () => {

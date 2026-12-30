@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import lk.agentpass.agents.Agent;
+import lk.agentpass.agents.AgentAccess;
 import lk.agentpass.agents.AgentService.Registered;
 import lk.agentpass.authn.User;
 import lk.agentpass.ciba.PaymentDetails;
@@ -29,11 +31,13 @@ final class ToolCheckFixture {
 
     private final MockMvc mvc;
     private final TokenService tokens;
+    private final AgentAccess agents;
     private final JdbcTemplate jdbc;
 
-    ToolCheckFixture(MockMvc mvc, TokenService tokens, JdbcTemplate jdbc) {
+    ToolCheckFixture(MockMvc mvc, TokenService tokens, AgentAccess agents, JdbcTemplate jdbc) {
         this.mvc = mvc;
         this.tokens = tokens;
+        this.agents = agents;
         this.jdbc = jdbc;
     }
 
@@ -66,9 +70,9 @@ final class ToolCheckFixture {
     String approval(User person, Registered agent, String scope, List<Map<String, Object>> details) {
         UUID consent = jdbc.queryForObject("select id from consents where user_id = ? and agent_id = ?"
                 + " and revoked_at is null", UUID.class, person.getId(), agent.agent().id());
-        return tokens.issueSingleUseToken(person.getId(), agent.agent().clientId(), AgentFixture.RESOURCE,
-                List.of(scope), consent, Instant.now().plus(Duration.ofHours(1)), Duration.ofMinutes(5), details)
-                .value();
+        Agent now = agents.agentOf(agent.agent().clientId()).orElseThrow();
+        return tokens.issueSingleUseToken(person.getId(), now, AgentFixture.RESOURCE, List.of(scope), consent,
+                Instant.now().plus(Duration.ofHours(1)), Duration.ofMinutes(5), details).value();
     }
 
     String paymentApproval(User person, Registered agent, String order, long amount, String payee) {

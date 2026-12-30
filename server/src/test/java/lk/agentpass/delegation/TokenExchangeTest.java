@@ -322,7 +322,7 @@ class TokenExchangeTest {
 
     @Test
     void aSuspendedAgentCannotExchange() throws Exception {
-        agentService.suspend(kasun, medibot.agent().id(), "127.0.0.1");
+        agentService.suspend(kasun, medibot.agent().id(), "Test", "127.0.0.1");
 
         fixture.exchange(medibot, fields(subject, actor))
                 .andExpect(status().isUnauthorized())

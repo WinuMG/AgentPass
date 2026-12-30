@@ -37,8 +37,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>{@code GET /admin/api/agents/{id}}: one agent. Somebody else's agent is 404 to a developer, exactly like one
  *       that does not exist.</li>
  *   <li>{@code POST /admin/api/agents}: 201 {@code {agent, clientSecret}}; the secret is shown only here.</li>
- *   <li>{@code POST /admin/api/agents/{id}/suspend}, {@code .../activate}: 204; 409 {@code agent_expired},
- *       {@code agent_revoked}.</li>
+ *   <li>{@code POST /admin/api/agents/{id}/suspend} with {@code {reason}}, {@code .../activate}: 204; 409
+ *       {@code agent_expired}, {@code agent_revoked}. Everything the agent held before a suspension stays dead.</li>
  *   <li>{@code POST /admin/api/agents/{id}/secret}: a new secret, shown once; the old one stops working.</li>
  *   <li>{@code DELETE /admin/api/agents/{id}}: the agent, its client and every consent users gave it.</li>
  * </ul>
@@ -103,8 +103,14 @@ public class AdminAgentController {
 
     @PostMapping("/admin/api/agents/{id}/suspend")
     @RequiresPermission(Permission.AGENTS_MANAGE)
-    ResponseEntity<?> suspend(@PathVariable UUID id, HttpServletRequest request) {
-        return answer(service.suspend(AdminGuard.currentAdmin(request), id, request.getRemoteAddr()));
+    ResponseEntity<?> suspend(@PathVariable UUID id, @RequestBody(required = false) Suspension body,
+            HttpServletRequest request) {
+        String reason = body == null ? null : body.reason();
+        Optional<String> problem = AgentRules.reasonProblem(reason);
+        if (problem.isPresent()) {
+            return ApiProblems.validation(Map.of("reason", problem.get()));
+        }
+        return answer(service.suspend(AdminGuard.currentAdmin(request), id, reason, request.getRemoteAddr()));
     }
 
     @PostMapping("/admin/api/agents/{id}/activate")
@@ -139,6 +145,10 @@ public class AdminAgentController {
             case EXPIRED -> ApiProblems.problem(HttpStatus.CONFLICT, "agent_expired",
                     "This agent's permission has ended; register it again with a new end date");
         };
+    }
+
+    /** @param reason why the agent is stopped; kept in the audit log */
+    record Suspension(String reason) {
     }
 
     /**

@@ -228,7 +228,7 @@ class AgentConsentFlowTest {
         authorize("doctors:read", challenge(verifier()));
         String requestId = JsonPath.read(mvc.perform(get("/api/consent").session(session))
                 .andReturn().getResponse().getContentAsString(), "$.requestId");
-        agentService.suspend(owner, medibot.agent().id(), "127.0.0.1");
+        agentService.suspend(owner, medibot.agent().id(), "Test", "127.0.0.1");
 
         String redirect = JsonPath.read(decide(requestId, "allow", "1h").andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(), "$.redirect");
@@ -269,7 +269,7 @@ class AgentConsentFlowTest {
                 .andReturn().getResponse().getContentAsString(), "$.access_token");
         introspect(accessToken).andExpect(jsonPath("$.active").value(true));
 
-        agentService.suspend(owner, medibot.agent().id(), "127.0.0.1");
+        agentService.suspend(owner, medibot.agent().id(), "Test", "127.0.0.1");
 
         introspect(accessToken).andExpect(jsonPath("$.active").value(false));
         mvc.perform(get("/userinfo").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))

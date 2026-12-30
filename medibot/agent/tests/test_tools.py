@@ -104,6 +104,43 @@ async def test_a_401_exchanges_again_and_retries_once(medibot, session, fake):
     assert fake.exchange_count == 2
 
 
+def refused(error: str) -> CallToolResult:
+    """The tool server's answer when AgentPass did not say yes."""
+    text = [TextContent(type="text", text="This token is no longer valid; nothing was done")]
+    return CallToolResult(content=text, structuredContent={"error": error, "message": "..."}, isError=True)
+
+
+async def test_a_dead_token_is_replaced_and_the_tool_asked_once_more(medibot, session, fake):
+    handler = Handler(refused("token_inactive"), ok())
+    result = await medibot.authorize(call("book_appointment"), handler)
+    assert not result.isError
+    assert handler.requests[0].headers != handler.requests[1].headers
+    assert fake.exchange_count == 2
+
+
+async def test_a_second_dead_token_gives_up_and_says_why(medibot, session):
+    handler = Handler(refused("token_inactive"), refused("token_inactive"))
+    result = await medibot.authorize(call("book_appointment"), handler)
+    assert result.isError and "no longer valid" in result.content[0].text
+    assert len(handler.requests) == 2
+
+
+async def test_after_a_suspension_the_person_has_to_log_in_again(medibot, session, fake):
+    # The agent was suspended and activated: the small token is dead, and so is the login it came from.
+    handler = Handler(ok(), refused("token_inactive"))
+    await medibot.authorize(call("book_appointment"), handler)
+    fake.exchange_errors = ["invalid_grant", "invalid_grant"]
+    with pytest.raises(LoginRequired):
+        await medibot.authorize(call("book_appointment"), handler)
+    assert session.delegated == {}
+
+
+async def test_any_other_refusal_is_told_to_the_ai_and_not_repeated(medibot, session, fake):
+    handler = Handler(refused("insufficient_scope"))
+    assert (await medibot.authorize(call("book_appointment"), handler)).isError
+    assert len(handler.requests) == 1 and fake.exchange_count == 1
+
+
 async def test_a_second_401_gives_up(medibot, session):
     handler = Handler(http_error(401), http_error(401))
     result = await medibot.authorize(call("search_doctors"), handler)

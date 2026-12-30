@@ -23,7 +23,7 @@ signing_keys      audit_events (no links on purpose: history survives deletions)
 | `passkeys` | One passkey: public key, `name`, `sign_count`, sync flags | `credential_id` is unique; removed with the user |
 | `totp_secrets` | 2-step login of one user: encrypted secret, `last_used_step` so a code works once | One per user; removed with the user |
 | `clients` | One app: `type`, `secret_hash`, `redirect_uris`, `allowed_scopes`, `grant_types`, `require_pkce`, `dynamic` (registered itself) | A confidential app has a secret; public and self-registered apps always use PKCE |
-| `agents` | One AI agent, on top of its own `clients` row: owner, `allowed_scopes`, `risky_scopes`, `allowed_resources`, `status`, `expires_at` | Risky scopes are a part of the allowed ones; every agent has an end date; the owner cannot be deleted first |
+| `agents` | One AI agent, on top of its own `clients` row: owner, `allowed_scopes`, `risky_scopes`, `allowed_resources`, `status`, `auth_generation`, `expires_at` | `auth_generation` is in every token of the agent; suspending adds 1, so older tokens never work again. Risky scopes are a part of the allowed ones; every agent has an end date; the owner cannot be deleted first |
 | `consents` | What a user allowed an agent, until when, `revoked_at` | At most one open consent per user and agent; it ends after it starts |
 | `app_consents` | What a user allowed an ordinary app | One per user and app |
 | `refresh_tokens` | One refresh token: hash, `family_id` (one login), `parent_id`, `used_at`, `revoked_at`, `resource`, and the access token given with it | The hash is unique; removed with the user or the app |

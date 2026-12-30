@@ -33,7 +33,7 @@ allowed: AgentPass decides which token it gets, and is asked once more right bef
 | `oidc` | ID tokens, `/userinfo`, the two discovery documents |
 | `keys` | Signing keys (encrypted at rest), `/jwks.json`, the daily rotation |
 | `authn` | Sign-up, passwords (Argon2id), passkeys, 2-step login (TOTP), sessions, login limits, account pages' API |
-| `agents` | AI agents: owner, allowed and risky scopes, end date, suspend |
+| `agents` | AI agents: owner, allowed and risky scopes, end date, suspend (ends every token and approval the agent holds, [ADR 0008](adr/0008-agent-generation.md)) |
 | `consents` | What a user allowed an agent, for how long, and taking it back |
 | `delegation` | Token exchange (RFC 8693): which scopes an agent really gets |
 | `admission` | "May this tool act now?": asked by the tool server before every action |

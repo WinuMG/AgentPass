@@ -29,8 +29,12 @@ import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.function.Consumer;
+import lk.agentpass.agents.Agent;
+import lk.agentpass.agents.AgentAccess;
+import lk.agentpass.agents.AgentStatus;
 import lk.agentpass.config.AgentPassProperties;
 import lk.agentpass.config.MasterKey;
 import lk.agentpass.config.WebAuthnSettings;
@@ -53,6 +57,7 @@ class AccessTokenVerifierTest {
     private final RevokedAccessTokens revoked = mock(RevokedAccessTokens.class);
     private final ConsentRevocations consents = mock(ConsentRevocations.class);
     private final ExistingClients clients = mock(ExistingClients.class);
+    private final AgentAccess agents = mock(AgentAccess.class);
     private ECKey signingKey;
     private KeyService keyService;
     private AccessTokenVerifier verifier;
@@ -173,7 +178,7 @@ class AccessTokenVerifierTest {
     void unknownKidsReloadTheKeysAtMostOncePerInterval() throws Exception {
         MovableClock clock = new MovableClock(NOW);
         AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents,
-                clients, clock, properties());
+                clients, agents, clock, properties());
         String unknown = sign(header(JWSAlgorithm.ES256, "unknown-kid", "at+jwt"), claims(builder -> { }));
 
         for (int i = 0; i < 50; i++) {
@@ -193,7 +198,7 @@ class AccessTokenVerifierTest {
     void aKeyAddedLaterIsFoundAfterTheInterval() throws Exception {
         MovableClock clock = new MovableClock(NOW);
         AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents,
-                clients, clock, properties());
+                clients, agents, clock, properties());
         movable.verify(token(claims -> { }));
         ECKey nextKey = new ECKeyGenerator(Curve.P_256).keyID("kid-2").generate();
         when(keyService.publicJwks()).thenReturn(new JWKSet(List.of(signingKey.toPublicJWK(), nextKey.toPublicJWK())));
@@ -209,7 +214,7 @@ class AccessTokenVerifierTest {
     void aKeyDeletedElsewhereStopsBeingTrustedAfterAMinute() throws Exception {
         MovableClock clock = new MovableClock(NOW);
         AccessTokenVerifier movable = new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents,
-                clients, clock, properties());
+                clients, agents, clock, properties());
         String token = token(claims -> { });
         assertThat(movable.verify(token)).isInstanceOf(Verified.class);
         // Another instance deletes the (retired) key.
@@ -318,6 +323,24 @@ class AccessTokenVerifierTest {
     }
 
     @Test
+    void anAgentsTokenNeedsTheNumberTheAgentHasNow() throws Exception {
+        Agent agent = mock(Agent.class);
+        when(agent.getAuthGeneration()).thenReturn(3L);
+        when(agent.getStatus()).thenReturn(AgentStatus.ACTIVE);
+        when(agents.agentOf("test-app")).thenReturn(Optional.of(agent));
+
+        assertThat(verifier.verify(token(claims -> claims.claim("gen", 3)))).isInstanceOf(Verified.class);
+        assertRejectedAsGenuine(token(claims -> claims.claim("gen", 2)), "old_agent_token");
+        assertRejectedAsGenuine(token(claims -> claims.claim("gen", 4)), "old_agent_token");
+        // From version 1.0: no number at all.
+        assertRejectedAsGenuine(token(claims -> { }), "old_agent_token");
+        assertRejected(token(claims -> claims.claim("gen", "3")));
+
+        when(agent.getStatus()).thenReturn(AgentStatus.SUSPENDED);
+        assertRejectedAsGenuine(token(claims -> claims.claim("gen", 2)), "agent_not_active");
+    }
+
+    @Test
     void anExpectedAudienceIsEnforced() throws Exception {
         String token = token(claims -> { });
 
@@ -327,8 +350,8 @@ class AccessTokenVerifierTest {
 
     private AccessTokenVerifier verifierAt(Instant now) {
         Clock clock = Clock.fixed(now, ZoneOffset.UTC);
-        return new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents, clients, clock,
-                properties());
+        return new AccessTokenVerifier(new PublicKeySource(keyService, clock), revoked, consents, clients, agents,
+                clock, properties());
     }
 
     /** Refused, but the log can say whose token it was. */

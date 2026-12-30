@@ -5,7 +5,8 @@ import lk.agentpass.consents.AgentConsentService;
 import org.springframework.stereotype.Component;
 
 /**
- * "Can this approval request still be approved?": its agent may still act, and the consent it was asked under is
+ * "Can this approval request still be approved?": its agent may still act and was not
+ * suspended since it asked, and the consent it was asked under is
  * still the one in force. One rule for the Approvals page, the approve button and the count on the Account page,
  * so they never disagree.
  */
@@ -22,7 +23,7 @@ class ApprovalValidity {
 
     boolean stillValid(CibaRequest ticket) {
         boolean agentOk = agents.agentOf(ticket.clientId())
-                .filter(agent -> agent.getId().equals(ticket.agentId()) && agents.mayAct(agent)).isPresent();
+                .filter(agent -> ticket.isFrom(agent) && agents.mayAct(agent)).isPresent();
         boolean consentOk = consents.active(ticket.userId(), ticket.agentId())
                 .filter(consent -> consent.getId().equals(ticket.consentId())).isPresent();
         return agentOk && consentOk;
