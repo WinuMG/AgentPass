@@ -134,8 +134,16 @@ def test_a_login_code_gives_tokens_once(
 ) -> None:
     code, verifier, _ = authorize_agent(kasun, medibot[0], SCOPE)
     answers = at_once(copies, lambda at: http.post(f"{at}/token", data=code_form(code, verifier), auth=medibot))
-    assert statuses(answers) == {200: 1, 400: BURST - 1}
+    # A code that comes back is stolen, so its tokens end (RFC 6749, section 4.1.2). When it comes back while the first
+    # request is still running, nothing is given out at all: at most one answer has a token, and that token is dead.
+    given = [body_of(answer)["access_token"] for answer in answers if answer.status_code == 200]
+    assert len(given) <= 1 and statuses(answers)[400] == BURST - len(given), statuses(answers)
     assert {body_of(a)["error"] for a in answers if a.status_code == 400} == {"invalid_grant"}
+    for access_token in given:
+        for at in copies:
+            assert body_of(http.post(f"{at}/introspect", data={"token": access_token}, auth=TOOL_SERVER)) == {
+                "active": False
+            }
 
 
 def test_a_refresh_token_is_exchanged_at_most_once(
