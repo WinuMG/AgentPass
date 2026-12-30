@@ -58,8 +58,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>the user: an active account with a consent in force for this agent. An unknown email and a user who never
  *       allowed this agent get the same {@code unknown_user_id}, so an agent cannot find out who has an
  *       account;</li>
- *   <li>the scopes: all allowed for the agent, at least one risky (the rest is for Token Exchange), and every
- *       other scope in the user's consent;</li>
+ *   <li>the scopes: all allowed for the agent, at least one that needs an approval, because it is risky or because a
+ *       policy asks for one (the rest is for Token Exchange), and every not risky scope in the user's consent;</li>
  *   <li>at most {@code agentpass.ciba-max-pending} requests waiting per user.</li>
  * </ol>
  * The answer is a ticket ({@code auth_req_id}) the agent polls {@code /token} with. Every refusal after client
@@ -78,10 +78,11 @@ public class CibaController {
     private final AuditService audit;
     private final CibaNotifier notifier;
     private final ResourceServers resources;
+    private final PolicyApprovals approvals;
 
     public CibaController(ClientAuthenticator clientAuthenticator, AgentAccess agents, UserRepository users,
             AgentConsentService consents, CibaRequests requests, AuditService audit, CibaNotifier notifier,
-            ResourceServers resources) {
+            ResourceServers resources, PolicyApprovals approvals) {
         this.clientAuthenticator = clientAuthenticator;
         this.agents = agents;
         this.users = users;
@@ -90,6 +91,7 @@ public class CibaController {
         this.audit = audit;
         this.notifier = notifier;
         this.resources = resources;
+        this.approvals = approvals;
     }
 
     @PostMapping(path = "/bc-authorize", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
@@ -228,7 +230,7 @@ public class CibaController {
                     refused.description());
         }
         List<String> safe = requested.stream().filter(scope -> !agent.getRiskyScopes().contains(scope)).toList();
-        if (safe.size() == requested.size()) {
+        if (safe.size() == requested.size() && !approvals.anyNeeded(agent, api.get(), requested)) {
             return refuse(attempt, HttpStatus.BAD_REQUEST, "invalid_scope", "no_risky_scope",
                     "CIBA is for risky actions; use Token Exchange for: " + String.join(" ", requested));
         }

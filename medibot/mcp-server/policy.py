@@ -38,6 +38,9 @@ AGENTPASS_REFUSALS = {
     "wrong_audience": "This token is not for these tools",
     "unknown_action": "AgentPass does not know this tool",
     "insufficient_scope": "This token may not use this tool",
+    "policy_scope_restriction": "A rule of the administrator does not allow this agent to do this",
+    "policy_time_window": "A rule of the administrator does not allow this at this time of day",
+    "policy_unreadable": "A rule of the administrator could not be read, so this agent may do nothing",
 }
 
 

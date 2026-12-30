@@ -1,5 +1,6 @@
 // AI agents in the Admin API (server class lk.agentpass.admin.AdminAgentController).
 import { adminDelete, adminGet, adminPost } from './client.ts'
+import type { AgentPolicy } from './policies.ts'
 
 export type AgentStatus = 'active' | 'suspended' | 'revoked' | 'expired'
 
@@ -21,6 +22,11 @@ export interface AgentView {
   status: AgentStatus
   /** ISO-8601 */
   createdAt: string
+}
+
+/** One agent on its own page, with the policies for it. */
+export interface AgentDetail extends AgentView {
+  policies: AgentPolicy[]
 }
 
 /** The answer to register / rotate. The secret is shown once and must never be stored anywhere. */
@@ -67,6 +73,8 @@ export interface NewAgent {
 const path = (id: string) => `/agents/${encodeURIComponent(id)}`
 
 export const listAgents = (signal?: AbortSignal) => adminGet<AgentView[]>('/agents', signal)
+/** 404 for somebody else's agent, when the person sees only their own. */
+export const getAgent = (id: string, signal?: AbortSignal) => adminGet<AgentDetail>(path(id), signal)
 export const getAgentOptions = (signal?: AbortSignal) => adminGet<AgentOptions>('/agents/options', signal)
 export const registerAgent = (agent: NewAgent) => adminPost<AgentSecret>('/agents', agent)
 /** The kill switch; the reason goes into the audit log. */

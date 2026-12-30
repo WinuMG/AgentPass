@@ -141,6 +141,87 @@ async def test_any_other_refusal_is_told_to_the_ai_and_not_repeated(medibot, ses
     assert len(handler.requests) == 1 and fake.exchange_count == 1
 
 
+# A booking a person has to approve
+
+BOOKING = {
+    "type": "appointment",
+    "doctor_id": "dr-perera",
+    "doctor": "Dr. Anil Perera",
+    "starts_at": "2027-01-11T10:00:00+05:30",
+}
+WORDS = "Book Dr. Anil Perera on 11 Jan 2027 at 10:00"
+
+
+def needs_approval(operation: dict | None = BOOKING) -> CallToolResult:
+    result = refused("approval_required")
+    if operation is not None:
+        result.structuredContent["operation"] = operation
+    return result
+
+
+async def test_a_booking_is_approved_on_the_phone_and_then_made(medibot, session, notices, approve, fake):
+    approve.append(Answer(Outcome.APPROVED, "one-time-token"))
+    handler = Handler(needs_approval(), ok({"id": "apt-1"}))
+    # The AI writes the time in its own way; Kasun is asked with the clinic's words.
+    result = await medibot.authorize(
+        call("book_appointment", doctor_id="dr-perera", date_time="2027-01-11T10"), handler
+    )
+    assert not result.isError
+    form = fake.forms("/bc-authorize")[0]
+    assert form["scope"] == "appointments:book" and form["login_hint"] == KASUN_EMAIL
+    assert form["binding_message"] == WORDS and json.loads(form["authorization_details"]) == [BOOKING]
+    assert handler.requests[1].headers == {"Authorization": "Bearer one-time-token"}
+    assert handler.requests[1].args == handler.requests[0].args
+    assert notices == [f'Please approve the booking on your phone: "{WORDS}".', "Booked."]
+    # The one-time token is never kept for another call.
+    assert "one-time-token" not in str(session.delegated)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "notice"),
+    [(Outcome.DENIED, "Booking cancelled."), (Outcome.EXPIRED, "No answer, nothing was booked.")],
+)
+async def test_without_a_yes_nothing_is_booked(medibot, session, notices, approve, outcome, notice):
+    approve.append(Answer(outcome))
+    handler = Handler(needs_approval())
+    result = await medibot.authorize(call("book_appointment"), handler)
+    assert result.isError and "Nothing was booked" in result.content[0].text
+    assert len(handler.requests) == 1 and notices[-1] == notice
+
+
+async def test_a_booking_the_tool_server_did_not_describe_is_never_asked(medibot, session, notices, approve, fake):
+    for operation in (None, {"type": "appointment"}):
+        result = await medibot.authorize(call("book_appointment"), Handler(needs_approval(operation)))
+        assert result.isError and "did not say what has to be approved" in result.content[0].text
+    assert fake.forms("/bc-authorize") == []
+
+
+async def test_a_refused_approval_request_books_nothing(medibot, session, notices, approve, fake):
+    fake.bc_error = "unreachable_for_a_test"
+    result = await medibot.authorize(call("book_appointment"), Handler(needs_approval()))
+    assert result.isError and "Nothing was booked" in result.content[0].text
+    assert notices[-1].startswith("Not booked")
+
+
+async def test_a_slot_taken_while_the_person_decided_is_told(medibot, session, notices, approve):
+    approve.append(Answer(Outcome.APPROVED, "one-time-token"))
+    taken = CallToolResult(content=[TextContent(type="text", text="That slot is already taken")], isError=True)
+    result = await medibot.authorize(call("book_appointment"), Handler(needs_approval(), taken))
+    assert result.content[0].text == "That slot is already taken"
+    assert "Booked." not in notices
+
+
+async def test_a_booking_without_an_answer_after_the_approval_is_reported_as_unknown(medibot, session, approve):
+    approve.append(Answer(Outcome.APPROVED, "one-time-token"))
+    result = await medibot.authorize(call("book_appointment"), Handler(needs_approval(), network(httpx.ReadTimeout)))
+    assert result.isError and "NOT known" in result.content[0].text
+
+
+async def test_only_bookings_can_be_approved_this_way(medibot, session, approve, fake):
+    result = await medibot.authorize(call("order_medicine"), Handler(needs_approval()))
+    assert result.isError and fake.forms("/bc-authorize") == []
+
+
 async def test_a_second_401_gives_up(medibot, session):
     handler = Handler(http_error(401), http_error(401))
     result = await medibot.authorize(call("search_doctors"), handler)

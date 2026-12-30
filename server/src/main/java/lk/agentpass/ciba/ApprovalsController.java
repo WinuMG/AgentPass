@@ -163,15 +163,18 @@ public class ApprovalsController {
     private Optional<ApprovalView> view(CibaRequest ticket) {
         return agents.agentOf(ticket.clientId()).filter(agent -> agent.getId().equals(ticket.agentId()))
                 .map(agent -> new ApprovalView(ticket.requestId(), agent.getName(), ticket.bindingMessage(),
-                        ticket.scopes().stream().map(scope -> scopeView(agent, scope)).toList(),
+                        ticket.scopes().stream().map(scope -> scopeView(agent, ticket, scope)).toList(),
                         ticket.resource(), ticket.status().value(),
                         ticket.expiresAt(),
                         Math.max(0, Duration.between(clock.instant(), ticket.expiresAt()).toSeconds()),
-                        PaymentView.of(ticket.details())));
+                        PaymentView.of(ticket.details()), AppointmentView.of(ticket.details())));
     }
 
-    private static ScopeView scopeView(Agent agent, String scope) {
-        return new ScopeView(scope, ScopeDescriptions.describe(scope), agent.getRiskyScopes().contains(scope));
+    /** Marked as needing the person's OK: a risky scope, and the one the details are about (a policy asked for it). */
+    private static ScopeView scopeView(Agent agent, CibaRequest ticket, String scope) {
+        boolean asked = ticket.details() != null && ticket.details().scope().equals(scope);
+        return new ScopeView(scope, ScopeDescriptions.describe(scope),
+                asked || agent.getRiskyScopes().contains(scope));
     }
 
     private static ResponseEntity<?> notLoggedIn() {
@@ -196,7 +199,8 @@ public class ApprovalsController {
      * @param secondsLeft    by the server's clock, so a phone with a wrong clock still counts down correctly
      */
     record ApprovalView(String id, String agentName, String bindingMessage, List<ScopeView> scopes, String resource,
-            String status, Instant expiresAt, long secondsLeft, PaymentView payment) {
+            String status, Instant expiresAt, long secondsLeft, PaymentView payment,
+            AppointmentView appointment) {
     }
 
     /** The one payment the request is for (RFC 9396), or {@code null} when the agent named none. */
@@ -205,6 +209,19 @@ public class ApprovalsController {
         static PaymentView of(ApprovalDetails details) {
             return details instanceof PaymentDetails payment
                     ? new PaymentView(payment.orderId(), payment.amount(), payment.currency(), payment.payee()) : null;
+        }
+    }
+
+    /**
+     * The one booking the request is for, or {@code null} when it is not a booking.
+     *
+     * @param startsAt with the clinic's own offset; the page shows this time as it is, never the phone's
+     */
+    record AppointmentView(String doctor, String startsAt) {
+
+        static AppointmentView of(ApprovalDetails details) {
+            return details instanceof AppointmentDetails booking
+                    ? new AppointmentView(booking.doctor(), booking.startsAtText()) : null;
         }
     }
 

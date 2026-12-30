@@ -16,6 +16,7 @@ import {
   LogOutIcon,
   LogoMark,
   MenuIcon,
+  RulesIcon,
   ShieldCheckIcon,
   UserIcon,
   UsersIcon,
@@ -26,6 +27,7 @@ const PAGES: { path: string; title: string; icon: ReactNode; needs: Permission }
   { path: '/users', title: 'Users', icon: <UsersIcon />, needs: 'users:read' },
   { path: '/apps', title: 'Apps', icon: <AppIcon />, needs: 'apps:read' },
   { path: '/agents', title: 'Agents', icon: <BotIcon />, needs: 'agents:read' },
+  { path: '/policies', title: 'Policies', icon: <RulesIcon />, needs: 'policies:read' },
   { path: '/consents', title: 'Permissions given', icon: <ShieldCheckIcon />, needs: 'consents:read' },
   { path: '/audit', title: 'Audit log', icon: <ListIcon />, needs: 'audit:read' },
 ]

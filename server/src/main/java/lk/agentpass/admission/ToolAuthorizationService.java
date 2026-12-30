@@ -1,14 +1,15 @@
 package lk.agentpass.admission;
 
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lk.agentpass.admission.ToolDecision.Outcome;
+import lk.agentpass.admission.ToolRules.Ruling;
 import lk.agentpass.agents.Agent;
 import lk.agentpass.agents.AgentAccess;
-import lk.agentpass.agents.AgentRules;
 import lk.agentpass.audit.AuditEvent;
 import lk.agentpass.audit.AuditEventType;
 import lk.agentpass.audit.AuditResult;
@@ -32,7 +33,9 @@ import org.springframework.stereotype.Service;
  * <ol>
  *   <li>the token is good this moment: genuine, not cancelled, consent in force, person and agent active;</li>
  *   <li>it is for the API that asks, that API has the tool, and the token has the tool's scope;</li>
- *   <li>a risky scope needs a person's approval: a single-use token, for exactly this action;</li>
+ *   <li>the rules ({@link ToolRules}): a policy can forbid it, also with an approval; a risky scope or a policy can
+ *       ask for a person's approval;</li>
+ *   <li>an approval is a single-use token, and must be for exactly this action;</li>
  *   <li>the approval is used up: from now on it is worth nothing, whatever happens next;</li>
  *   <li>the decision is in the audit log.</li>
  * </ol>
@@ -52,22 +55,30 @@ public class ToolAuthorizationService {
     private final TrustedApis trustedApis;
     private final UsedTokens usedTokens;
     private final AuditService audit;
+    private final ToolRules rules;
+    private final Clock clock;
+
+    /** @param agent the agent behind the token, or {@code null} when the token is not an agent's */
+    private record Question(Client caller, ToolCall call, VerifiedAccessToken token, Agent agent) {
+    }
 
     public ToolAuthorizationService(LiveAccessTokens liveTokens, AgentAccess agents, ResourceServers resources,
-            TrustedApis trustedApis, UsedTokens usedTokens, AuditService audit) {
+            TrustedApis trustedApis, UsedTokens usedTokens, AuditService audit, ToolRules rules, Clock clock) {
         this.liveTokens = liveTokens;
         this.agents = agents;
         this.resources = resources;
         this.trustedApis = trustedApis;
         this.usedTokens = usedTokens;
         this.audit = audit;
+        this.rules = rules;
+        this.clock = clock;
     }
 
     /** @param caller the authenticated client of a trusted API */
     public ToolDecision authorize(Client caller, ToolCall call) {
         return switch (liveTokens.check(call.token())) {
             case Rejected rejected -> refuseDeadToken(caller, call, rejected);
-            case Verified verified -> decide(caller, call, verified.token());
+            case Verified verified -> decide(question(caller, call, verified.token()));
         };
     }
 
@@ -79,42 +90,42 @@ public class ToolAuthorizationService {
             LOG.info("{} asked about {} with a token that is not valid", caller.getId(), call.action());
             return new ToolDecision(Outcome.DENIED, TOKEN_INACTIVE, null);
         }
-        record(caller, call, token, null, Outcome.DENIED, rejected.reason());
+        record(question(caller, call, token), null, new Ruling(Outcome.DENIED, rejected.reason(), null));
         return new ToolDecision(Outcome.DENIED, TOKEN_INACTIVE, token.jti());
     }
 
-    private ToolDecision decide(Client caller, ToolCall call, VerifiedAccessToken token) {
-        Optional<Api> api = token.audience().stream().map(resources::find).flatMap(Optional::stream).findFirst();
-        if (api.isEmpty() || !trustedApis.mayUseUp(caller, token)) {
-            return answer(caller, call, token, null, Outcome.DENIED, "wrong_audience");
-        }
-        Optional<String> scope = api.get().scopeOf(call.action());
-        if (scope.isEmpty()) {
-            return answer(caller, call, token, null, Outcome.DENIED, "unknown_action");
-        }
-        if (!token.hasScope(scope.get())) {
-            return answer(caller, call, token, scope.get(), Outcome.DENIED, "insufficient_scope");
-        }
-        if (!token.singleUse()) {
-            return isRisky(scope.get(), token.clientId())
-                    ? answer(caller, call, token, scope.get(), Outcome.APPROVAL_REQUIRED, "risky_scope")
-                    : answer(caller, call, token, scope.get(), Outcome.ALLOWED, "allowed");
-        }
-        // One approval, one action: whatever a single-use token is shown for, it must be for exactly that.
-        Optional<String> problem = approvalProblem(call, scope.get(), token);
-        if (problem.isPresent()) {
-            return answer(caller, call, token, scope.get(), Outcome.DENIED, problem.get());
-        }
-        if (!usedTokens.useOnce(token.jti(), token.expiresAt())) {
-            return answer(caller, call, token, scope.get(), Outcome.DENIED, "approval_used");
-        }
-        return answer(caller, call, token, scope.get(), Outcome.ALLOWED, "approved");
+    private Question question(Client caller, ToolCall call, VerifiedAccessToken token) {
+        return new Question(caller, call, token, agents.agentOf(token.clientId()).orElse(null));
     }
 
-    /** Payments always, also for an agent registered before that was a rule; and whatever the agent's owner chose. */
-    private boolean isRisky(String scope, String clientId) {
-        return AgentRules.ALWAYS_RISKY.contains(scope)
-                || agents.agentOf(clientId).map(agent -> agent.getRiskyScopes().contains(scope)).orElse(false);
+    private ToolDecision decide(Question question) {
+        VerifiedAccessToken token = question.token();
+        String action = question.call().action();
+        Optional<Api> api = token.audience().stream().map(resources::find).flatMap(Optional::stream).findFirst();
+        if (api.isEmpty() || !trustedApis.mayUseUp(question.caller(), token)) {
+            return refuse(question, null, "wrong_audience");
+        }
+        Optional<String> found = api.get().scopeOf(action);
+        if (found.isEmpty()) {
+            return refuse(question, null, "unknown_action");
+        }
+        String scope = found.get();
+        if (!token.hasScope(scope)) {
+            return refuse(question, scope, "insufficient_scope");
+        }
+        Ruling ruling = rules.judge(question.agent(), action, scope, clock.instant());
+        if (ruling.outcome() == Outcome.DENIED || !token.singleUse()) {
+            return answer(question, scope, ruling);
+        }
+        // One approval, one action: whatever a single-use token is shown for, it must be for exactly that.
+        Optional<String> problem = approvalProblem(question.call(), scope, token);
+        if (problem.isPresent()) {
+            return refuse(question, scope, problem.get());
+        }
+        if (!usedTokens.useOnce(token.jti(), token.expiresAt())) {
+            return refuse(question, scope, "approval_used");
+        }
+        return answer(question, scope, new Ruling(Outcome.ALLOWED, "approved", null));
     }
 
     /** Why this approval is not for this action, or empty when it is. Everything is compared, nothing is assumed. */
@@ -127,31 +138,36 @@ public class ToolAuthorizationService {
                 : Optional.of("approval_mismatch");
     }
 
-    private ToolDecision answer(Client caller, ToolCall call, VerifiedAccessToken token, String scope, Outcome outcome,
-            String reason) {
-        record(caller, call, token, scope, outcome, reason);
-        return new ToolDecision(outcome, reason, token.jti());
+    private ToolDecision refuse(Question question, String scope, String reason) {
+        return answer(question, scope, new Ruling(Outcome.DENIED, reason, null));
+    }
+
+    private ToolDecision answer(Question question, String scope, Ruling ruling) {
+        record(question, scope, ruling);
+        return new ToolDecision(ruling.outcome(), ruling.reasonCode(), question.token().jti());
     }
 
     /** Saved before the answer: a tool never acts without a row that says so. */
-    private void record(Client caller, ToolCall call, VerifiedAccessToken token, String scope, Outcome outcome,
-            String reason) {
+    private void record(Question question, String scope, Ruling ruling) {
         Map<String, Object> details = new HashMap<>();
-        details.put("tool", call.action());
-        details.put("reported_by", caller.getId());
-        if (outcome != Outcome.ALLOWED) {
-            details.put("reason", reason);
+        details.put("tool", question.call().action());
+        details.put("reported_by", question.caller().getId());
+        if (ruling.outcome() != Outcome.ALLOWED) {
+            details.put("reason", ruling.reasonCode());
         }
-        UUID agentId = agents.agentOf(token.clientId()).map(Agent::getId).orElse(null);
-        audit.record(AuditEvent.of(switch (outcome) {
+        if (ruling.policyId() != null) {
+            details.put("policy_id", ruling.policyId().toString());
+        }
+        Agent agent = question.agent();
+        audit.record(AuditEvent.of(switch (ruling.outcome()) {
             case ALLOWED -> AuditEventType.MCP_ACCESS_GRANTED;
             case DENIED -> AuditEventType.MCP_ACCESS_DENIED;
             case APPROVAL_REQUIRED -> AuditEventType.MCP_APPROVAL_REQUIRED;
         })
-                .withUser(personOf(token))
-                .withAgent(agentId, token.clientId())
+                .withUser(personOf(question.token()))
+                .withAgent(agent == null ? null : agent.getId(), question.token().clientId())
                 .withScopes(scope == null ? null : List.of(scope))
-                .withResult(outcome == Outcome.ALLOWED ? AuditResult.SUCCESS : AuditResult.DENIED)
+                .withResult(ruling.outcome() == Outcome.ALLOWED ? AuditResult.SUCCESS : AuditResult.DENIED)
                 .withDetails(details));
     }
 

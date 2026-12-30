@@ -205,8 +205,16 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
             if starts.tzinfo is None:
                 starts = starts.replace(tzinfo=CLINIC_TIME)
             try:
-                store.check_booking(doctor_id, starts, clock())
-                await authorized("book_appointment", token, "nothing was booked")
+                doctor, local = store.check_booking(doctor_id, starts, clock())
+                # What is about to be booked, from this server's own data: a person may have to approve
+                # exactly this doctor and time, and AgentPass compares it with what they approved.
+                booking = {
+                    "type": "appointment",
+                    "doctor_id": doctor["id"],
+                    "doctor": doctor["name"],
+                    "starts_at": local.isoformat(),
+                }
+                await authorized("book_appointment", token, "nothing was booked", booking)
                 return store.book(doctor_id, starts, patient=patient, booked_by=actor, now=clock())
             except BookingError as error:
                 raise ToolError(str(error)) from error

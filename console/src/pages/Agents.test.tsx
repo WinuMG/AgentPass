@@ -1,22 +1,33 @@
 import { screen, within } from '@testing-library/react'
+import type { UserEvent } from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { agent } from '../test/agents.ts'
 import { answerDialog, fakeServer, giveCsrfCookie, jsonResponse, me, renderApp } from '../test/helpers.tsx'
 
 function rowOf(name: string): HTMLElement {
-  return screen.getByRole('rowheader', { name }).closest('tr')!
+  return screen.getByRole('link', { name }).closest('tr')!
+}
+
+/** Chooses something from the menu at the end of the agent's row. */
+async function choose(user: UserEvent, item: string) {
+  await user.click(await screen.findByRole('button', { name: 'More for MediBot' }))
+  await user.click(screen.getByRole('menuitem', { name: item }))
 }
 
 describe('Agents page', () => {
-  it('lists agents with their owner, scopes, risky scopes marked in words, end date and status', async () => {
+  it('lists agents with their owner, scopes, risky scopes marked in words, and status', async () => {
     fakeServer(() => jsonResponse(200, [agent(), agent({ id: '2', name: 'Helper', riskyScopes: [], status: 'expired' })]))
     renderApp('/agents')
 
-    await screen.findByRole('rowheader', { name: 'MediBot' })
+    await screen.findByRole('link', { name: 'MediBot' })
     const row = rowOf('MediBot')
     expect(within(row).getByText('agent-medibot-x7k2')).toBeInTheDocument()
     expect(within(row).getByText('kasun@example.com')).toBeInTheDocument()
-    expect(within(row).getByText('openid doctors:read payments:write')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'MediBot' })).toHaveAttribute(
+      'href',
+      '/agents/11111111-1111-1111-1111-111111111111',
+    )
+    expect(within(row).getByText('openid doctors:read')).toBeInTheDocument()
     const badge = within(row).getByText(/payments:write/, { selector: '.badge' })
     expect(badge).toHaveClass('risky')
     expect(badge).toHaveTextContent('risky')
@@ -24,16 +35,36 @@ describe('Agents page', () => {
     expect(within(row).getByRole('button', { name: 'Suspend MediBot' })).toBeInTheDocument()
 
     const helper = rowOf('Helper')
-    expect(within(helper).getByText('none')).toBeInTheDocument()
+    expect(within(helper).getByText('openid doctors:read payments:write')).toBeInTheDocument()
     expect(within(helper).getByText('Expired')).toBeInTheDocument()
-    expect(within(helper).queryByRole('button', { name: /Suspend|Activate|Rotate/ })).not.toBeInTheDocument()
+    expect(within(helper).queryByRole('button', { name: /Suspend|Activate/ })).not.toBeInTheDocument()
+  })
+
+  it('opens from the overview with only the agents that end soon', async () => {
+    const soon = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString()
+    const later = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString()
+    fakeServer(() => jsonResponse(200, [agent({ expiresAt: soon }), agent({ id: '2', name: 'Helper', expiresAt: later })]))
+    const { user } = renderApp('/agents?show=ending')
+
+    await screen.findByRole('link', { name: 'MediBot' })
+    expect(screen.queryByRole('link', { name: 'Helper' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show all agents' }))
+    expect(screen.getByRole('link', { name: 'Helper' })).toBeInTheDocument()
+  })
+
+  it('offers no new secret for an agent that has ended', async () => {
+    fakeServer(() => jsonResponse(200, [agent({ status: 'expired' })]))
+    const { user } = renderApp('/agents')
+
+    await user.click(await screen.findByRole('button', { name: 'More for MediBot' }))
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Delete'])
   })
 
   it('shows an auditor the agents without any button to change one', async () => {
     fakeServer(() => jsonResponse(200, [agent()]), me('AUDITOR'))
     renderApp('/agents')
 
-    await screen.findByRole('rowheader', { name: 'MediBot' })
+    await screen.findByRole('link', { name: 'MediBot' })
     expect(within(rowOf('MediBot')).queryByRole('button')).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'New agent' })).not.toBeInTheDocument()
   })
@@ -79,7 +110,7 @@ describe('Agents page', () => {
     const { user } = renderApp('/agents')
 
     await user.click(await screen.findByRole('button', { name: 'Activate MediBot' }))
-    await answerDialog(user, 'Cancel')
+    await answerDialog(user, 'Cancel', 'make a new secret first')
 
     expect(calls.every((call) => call.method === 'GET')).toBe(true)
   })
@@ -108,7 +139,7 @@ describe('Agents page', () => {
     )
     const { user } = renderApp('/agents')
 
-    await user.click(await screen.findByRole('button', { name: 'Rotate secret of MediBot' }))
+    await choose(user, 'Rotate secret of MediBot')
     await answerDialog(user, 'Make a new secret', 'The old secret stops working at once')
 
     expect(await screen.findByLabelText('Secret')).toHaveValue('new-agent-secret')
@@ -121,14 +152,14 @@ describe('Agents page', () => {
 
     expect(document.body.innerHTML).not.toContain('new-agent-secret')
     expect(screen.getByRole('status')).toHaveTextContent('the old one no longer works')
-    expect(screen.getByRole('button', { name: 'Rotate secret of MediBot' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More for MediBot' })).toBeInTheDocument()
   })
 
   it('keeps the old secret when "Are you sure?" is cancelled', async () => {
     const calls = fakeServer(() => jsonResponse(200, [agent()]))
     const { user } = renderApp('/agents')
 
-    await user.click(await screen.findByRole('button', { name: 'Rotate secret of MediBot' }))
+    await choose(user, 'Rotate secret of MediBot')
     await answerDialog(user, 'Cancel')
 
     expect(calls.every((call) => call.method === 'GET')).toBe(true)
@@ -146,7 +177,7 @@ describe('Agents page', () => {
     })
     const { user } = renderApp('/agents')
 
-    await user.click(await screen.findByRole('button', { name: 'Delete MediBot' }))
+    await choose(user, 'Delete MediBot')
     const dialog = screen.getByRole('dialog', { name: 'Delete MediBot?' })
     const button = within(dialog).getByRole('button', { name: 'Delete agent' })
     expect(button).toBeDisabled()

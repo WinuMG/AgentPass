@@ -1,0 +1,47 @@
+{
+  "about": "What a person approves on the phone, and the words for it. AgentPass (server/) and MediBot (medibot/agent/) each write these words themselves, and both are tested against this file, so they cannot drift apart.",
+  "examples": [
+    {
+      "details": {
+        "type": "payment",
+        "order_id": "ord-7f3a",
+        "amount": 2500,
+        "currency": "LKR",
+        "payee": "City Pharmacy"
+      },
+      "scope": "payments:write",
+      "words": "Pay LKR 2,500 to City Pharmacy"
+    },
+    {
+      "details": {
+        "type": "payment",
+        "order_id": "ord-1",
+        "amount": 1234567,
+        "currency": "LKR",
+        "payee": "medibot-pharmacy"
+      },
+      "scope": "payments:write",
+      "words": "Pay LKR 1,234,567 to medibot-pharmacy"
+    },
+    {
+      "details": {
+        "type": "appointment",
+        "doctor_id": "dr-perera",
+        "doctor": "Dr. Anil Perera",
+        "starts_at": "2027-01-11T10:00:00+05:30"
+      },
+      "scope": "appointments:book",
+      "words": "Book Dr. Anil Perera on 11 Jan 2027 at 10:00"
+    },
+    {
+      "details": {
+        "type": "appointment",
+        "doctor_id": "dr-silva",
+        "doctor": "Dr. Ruwan Silva",
+        "starts_at": "2027-09-03T08:30:00+05:30"
+      },
+      "scope": "appointments:book",
+      "words": "Book Dr. Ruwan Silva on 3 Sep 2027 at 08:30"
+    }
+  ]
+}

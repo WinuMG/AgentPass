@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from ciba import (
     CibaError,
     Outcome,
     binding_message,
+    booking_message,
     payment_details,
     request_approval,
     wait_for_approval,
@@ -50,6 +52,37 @@ def test_the_message_is_built_from_the_order():
 def test_a_message_agentpass_would_refuse_is_refused_here(payee):
     with pytest.raises(CibaError):
         binding_message(100, payee)
+
+
+def test_the_words_are_the_ones_agentpass_writes():
+    """AgentPass is tested against the same file (AppointmentDetailsTest)."""
+    contract = Path(__file__).parents[3] / "tests" / "contracts" / "approval-details.json"
+    examples = json.loads(contract.read_text(encoding="utf-8"))["examples"]
+    assert len(examples) >= 4
+    for example in examples:
+        details = example["details"]
+        if details["type"] == "payment":
+            assert payment_details(details["order_id"], details["amount"], details["payee"]) == [details]
+            assert binding_message(details["amount"], details["payee"]) == example["words"]
+        else:
+            assert booking_message(details) == example["words"]
+
+
+@pytest.mark.parametrize(
+    "booking",
+    [
+        None,
+        "Book anything",
+        {},
+        {"doctor": "Dr. Anil Perera"},
+        {"doctor": "Dr. Anil Perera", "starts_at": "tomorrow"},
+        {"doctor": "Dr. <b>Perera</b>", "starts_at": "2027-01-11T10:00:00+05:30"},
+        {"doctor": ["Dr. Anil Perera"], "starts_at": "2027-01-11T10:00:00+05:30"},
+    ],
+)
+def test_a_booking_that_cannot_be_described_is_refused_here(booking):
+    with pytest.raises(CibaError):
+        booking_message(booking)
 
 
 @pytest.mark.parametrize("amount", [0, -5, True, 12.5])

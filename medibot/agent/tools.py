@@ -6,6 +6,8 @@ How a tool call works (an "interceptor" wraps every call the AI makes):
 3. HTTP 401 (the token expired) or the answer `token_inactive` (AgentPass no longer accepts it: the agent was
    suspended, or the person ended the permission): forget that token, exchange again, retry once. When the login
    itself is dead too, the exchange says so and the person has to log in again (tokens.LoginRequired).
+   The answer `approval_required` (an administrator's rule: a person approves each booking): ask Kasun on his phone
+   for exactly the booking the tool server says it would make, then call the tool again with that one-time token.
    HTTP 403 (not allowed): no retry; the AI is told it may not do this.
    Anything the tool server refuses comes back to the AI as an error message, so it can explain; it never crashes
    the chat. When the connection broke after the call was sent, the message says the result is unknown: it never
@@ -45,7 +47,16 @@ from mcp.types import CallToolResult, PaginatedRequestParams, TextContent
 from mcp.types import Tool as McpTool
 from pydantic import BaseModel, Field
 
-from ciba import CibaError, Outcome, binding_message, payment_details, request_approval, wait_for_approval
+from ciba import (
+    BOOKING_SCOPE,
+    CibaError,
+    Outcome,
+    binding_message,
+    booking_message,
+    payment_details,
+    request_approval,
+    wait_for_approval,
+)
 from oauth import AgentPass
 from sessions import OrderRecord, Session
 from tokens import LoginRequired, TokenError, Tokens
@@ -264,10 +275,47 @@ class MediBotTools:
                 # Nothing was done: the tool server asks AgentPass before it acts.
                 self.tokens.forget(session, scope)
                 continue
+            if refused_with(result) == "approval_required" and request.name == "book_appointment":
+                return await self._book_with_approval(session, request, handler, result)
             if request.name == "order_medicine":
                 self._remember_order(session, result)
             return result
         return error_result("The MediBot tools did not accept MediBot's token. Nothing was done.")
+
+    async def _book_with_approval(
+        self, session: Session, request: MCPToolCallRequest, handler: Callable[..., Any], refused: CallToolResult
+    ) -> Any:
+        """Asks Kasun for exactly the booking the tool server described, never for the AI's words, and books it
+        with the one-time token. If the slot or the rule changed meanwhile, the tool server says so."""
+        if not session.logged_in() or session.login is None:
+            raise LoginRequired()
+        booking = (refused.structuredContent or {}).get("operation")
+        try:
+            message = booking_message(booking)
+            approval = await request_approval(
+                self.agentpass, session.login.email, message, [booking], scope=BOOKING_SCOPE
+            )
+            notify(f'Please approve the booking on your phone: "{message}".')
+            answer = await wait_for_approval(self.agentpass, approval)
+        except CibaError as error:
+            notify(f"Not booked: {error}")
+            return error_result(f"Nothing was booked: {error}")
+        if answer.outcome is Outcome.DENIED:
+            notify("Booking cancelled.")
+            return error_result("Nothing was booked: the person did not approve it on their phone.")
+        if answer.outcome is Outcome.EXPIRED or answer.access_token is None:
+            notify("No answer, nothing was booked.")
+            return error_result("Nothing was booked: no answer from the person's phone in time.")
+        try:
+            result = await handler(request.override(headers={"Authorization": f"Bearer {answer.access_token}"}))
+        except Exception as error:
+            text = refusal(error, request.name)
+            if text is None:
+                raise
+            return error_result(text)
+        if isinstance(result, CallToolResult) and not result.isError:
+            notify("Booked.")
+        return result
 
     @staticmethod
     def _remember_order(session: Session, result: Any) -> None:

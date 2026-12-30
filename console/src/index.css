@@ -1263,6 +1263,55 @@ legend {
   }
 }
 
+/* ---------- One agent, and its rules ---------- */
+
+.card {
+  padding: var(--s5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.permissions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+
+.rules {
+  margin: 0;
+  padding-block: 0;
+  list-style: none;
+}
+
+.rules li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding-block: var(--s4);
+  overflow-wrap: anywhere;
+}
+
+.rules li + li {
+  border-top: 1px solid var(--line);
+}
+
+.rules p {
+  margin: var(--s1) 0 0;
+}
+
+.hours {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--s3);
+}
+
+.indented {
+  padding-left: 30px;
+}
+
 /* ---------- Folded text ---------- */
 
 .more-info {

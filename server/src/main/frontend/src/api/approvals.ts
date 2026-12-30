@@ -20,6 +20,13 @@ export interface ApprovalPayment {
   payee: string
 }
 
+/** The one booking a request is for, exactly as the token will carry it. */
+export interface ApprovalAppointment {
+  doctor: string
+  /** The clinic's own time with its offset, "2027-01-11T10:00:00+05:30". Never change it to the phone's time zone. */
+  startsAt: string
+}
+
 /** One request from an agent, waiting for (or past) the user's decision. */
 export interface Approval {
   id: string
@@ -36,6 +43,8 @@ export interface Approval {
   secondsLeft: number
   /** The exact payment approved, when the agent named one; null otherwise. */
   payment: ApprovalPayment | null
+  /** The exact booking approved, when it is one; null otherwise. */
+  appointment: ApprovalAppointment | null
 }
 
 /** The requests waiting for the user, newest first. 401 not_logged_in. */

@@ -14,6 +14,7 @@ import {
   ShieldCheckIcon,
   Spinner,
 } from '../components/icons.tsx'
+import { clinicTime } from '../lib/clinicTime.ts'
 import { secondsLeftNow, useTick } from '../lib/countdown.ts'
 import { PasskeyError, confirmWithPasskey, isPasskeySupported } from '../lib/passkey.ts'
 import { ROUTES, approvalPath, loginThen } from '../routes.ts'
@@ -218,9 +219,23 @@ export default function ApproveDetailPage() {
   )
 }
 
-/** What it is about, in large letters: the exact amount and who gets it, or the agent's own words. */
+/** What it is about, in large letters: the amount and who gets it, the doctor and the time, or the agent's own words. */
 function Asked({ approval }: { approval: Approval }) {
-  const { payment, bindingMessage } = approval
+  const { payment, appointment, bindingMessage } = approval
+  if (appointment !== null) {
+    const { day, time } = clinicTime(appointment.startsAt)
+    return (
+      <div className="asked">
+        <p className="asked-label">Book</p>
+        {/* The exact values the token will carry; the API refuses any other doctor or time. */}
+        <p className="booking-doctor">{appointment.doctor}</p>
+        <p className="amount">{time}</p>
+        <p className="payee">
+          on <strong>{day}</strong>
+        </p>
+      </div>
+    )
+  }
   if (payment === null) {
     // Plain text on purpose: React escapes it, so the agent's words can never become HTML.
     return <blockquote className="asked words">{bindingMessage}</blockquote>
@@ -246,18 +261,24 @@ function Details({ approval }: { approval: Approval }) {
       <h2 id="details-title">Details</h2>
       <dl>
         {approval.payment !== null && (
-          <>
-            <div>
-              <dt>Order number</dt>
-              <dd>
-                <code>{approval.payment.orderId}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>In its own words</dt>
-              <dd>{approval.bindingMessage}</dd>
-            </div>
-          </>
+          <div>
+            <dt>Order number</dt>
+            <dd>
+              <code>{approval.payment.orderId}</code>
+            </dd>
+          </div>
+        )}
+        {approval.appointment !== null && (
+          <div>
+            <dt>Time zone</dt>
+            <dd>The clinic's own time (UTC{clinicTime(approval.appointment.startsAt).offset})</dd>
+          </div>
+        )}
+        {(approval.payment !== null || approval.appointment !== null) && (
+          <div>
+            <dt>In its own words</dt>
+            <dd>{approval.bindingMessage}</dd>
+          </div>
         )}
         <div>
           <dt>Permission</dt>

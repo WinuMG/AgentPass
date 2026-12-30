@@ -429,6 +429,8 @@ def test_17_every_page_fits_a_phone_a_tablet_and_a_desktop(
     users = [f"{seed.issuer}{path}" for path in ("/account", "/account/agents", "/account/totp", "/approve")]
     admins = [f"{console_url}/{path}" for path in ("", "users", "apps", "apps/new", "agents", "agents/new")]
     admins += [f"{console_url}/{path}" for path in ("consents", "audit", f"apps/clinic-{RUN}/edit")]
+    agent = story.admin_page.request.get(f"{seed.issuer}/admin/api/agents").json()[0]
+    admins += [f"{console_url}/{path}" for path in ("policies", "policies/new", f"agents/{agent['id']}")]
     guests = [f"{seed.issuer}{path}" for path in ("/login", "/signup", "/oauth/error?error=x", "/no-such-page")]
     problems = []
     for page, addresses in ((story.user_page, users), (story.admin_page, admins), (new_person(), guests)):
@@ -581,7 +583,8 @@ def test_22_the_admin_stops_an_agent_in_every_way(seed: SeedState, http: httpx.C
     delegated(http, seed, "doctors:read")
 
     old_secret = story.agent
-    page.get_by_role("button", name=f"Rotate secret of {name}").click()
+    page.get_by_role("button", name=f"More for {name}").click()
+    page.get_by_role("menuitem", name=f"Rotate secret of {name}").click()
     say_yes(page, "Make a new secret")
     story.agent = (story.agent[0], secret_shown_once(page))
     page.get_by_role("button", name="I have saved it").click()
@@ -596,7 +599,8 @@ def test_22_the_admin_stops_an_agent_in_every_way(seed: SeedState, http: httpx.C
         delegated(http, seed, "doctors:read")
 
     page.goto(f"{console_url}/agents")
-    page.get_by_role("button", name=f"Delete {name}").click()
+    page.get_by_role("button", name=f"More for {name}").click()
+    page.get_by_role("menuitem", name=f"Delete {name}").click()
     page.get_by_role("dialog").get_by_role("textbox").fill(story.agent[0])
     page.get_by_role("button", name="Delete agent").click()
     expect(page.get_by_text(f"{name} was deleted.")).to_be_visible()

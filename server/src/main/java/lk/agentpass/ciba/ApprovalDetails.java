@@ -7,8 +7,8 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 
 /**
- * The one action a CIBA approval is for (Rich Authorization Requests, RFC 9396), for example a payment: which order,
- * how much, to whom.
+ * The one action a CIBA approval is for (Rich Authorization Requests, RFC 9396), for example a payment (which
+ * order, how much, to whom) or a booking (which doctor, when).
  *
  * <p>Without it, an approval says only "one action by this agent for this user", and the words the user approved
  * ("Pay LKR 2,500 to City Pharmacy") are text nobody can check. With it, the very same values are shown on the
@@ -18,12 +18,12 @@ import tools.jackson.databind.JsonNode;
  * <p>Each kind of action is one record that knows its fields, its scope and its sentence. Two approvals are for the
  * same action when the records are equal. A kind refuses everything it does not know, and never cleans up a value.
  */
-public sealed interface ApprovalDetails permits PaymentDetails {
+public sealed interface ApprovalDetails permits PaymentDetails, AppointmentDetails {
 
     /** Limits what is parsed; a real one is about 150 characters. */
     int MAX_JSON_LENGTH = 2048;
 
-    /** The {@code type} field: {@code payment}. */
+    /** The {@code type} field: {@code payment} or {@code appointment}. */
     String type();
 
     /** The scope an approval of this kind is for. */
@@ -53,7 +53,7 @@ public sealed interface ApprovalDetails permits PaymentDetails {
 
     /** True when an approval for this scope must say exactly what it is for. */
     static boolean areNeededFor(String scope) {
-        return PaymentDetails.SCOPE.equals(scope);
+        return PaymentDetails.SCOPE.equals(scope) || AppointmentDetails.SCOPE.equals(scope);
     }
 
     /** Checks the {@code authorization_details} form field (not {@code null}): an array with exactly one object. */
@@ -79,8 +79,11 @@ public sealed interface ApprovalDetails permits PaymentDetails {
         if (object == null || !object.isObject()) {
             return DetailsJson.invalid("authorization_details must be an array with exactly one object");
         }
-        return PaymentDetails.TYPE.equals(DetailsJson.text(object, "type")) ? PaymentDetails.read(object)
-                : DetailsJson.invalid("authorization_details type must be payment");
+        return switch (DetailsJson.text(object, "type")) {
+            case PaymentDetails.TYPE -> PaymentDetails.read(object);
+            case AppointmentDetails.TYPE -> AppointmentDetails.read(object);
+            case null, default -> DetailsJson.invalid("authorization_details type must be payment or appointment");
+        };
     }
 
     /** The details in a checked token ({@code null} when it has none); empty for none, or for any unknown shape. */

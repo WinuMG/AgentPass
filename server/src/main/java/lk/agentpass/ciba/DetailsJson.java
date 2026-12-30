@@ -3,6 +3,7 @@ package lk.agentpass.ciba;
 import java.util.Optional;
 import java.util.Set;
 import lk.agentpass.ciba.ApprovalDetails.Parsed;
+import lk.agentpass.web.PlainText;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -18,6 +19,11 @@ final class DetailsJson {
     static String text(JsonNode object, String field) {
         JsonNode value = object.get(field);
         return value != null && value.isString() ? value.asString() : null;
+    }
+
+    /** Whether a person can be shown this text exactly as it was sent: {@link PlainText}, and nothing to trim. */
+    static boolean isPlain(String text, int maxLength) {
+        return text != null && PlainText.check(text, maxLength).filter(text::equals).isPresent();
     }
 
     /** The problem when the object has a field that this kind does not know, so nobody would check it. */
