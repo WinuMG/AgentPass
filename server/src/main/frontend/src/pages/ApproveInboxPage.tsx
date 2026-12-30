@@ -111,12 +111,8 @@ export default function ApproveInboxPage() {
             const left = secondsLeftNow(approval.secondsLeft, state.receivedAt, now)
             return (
               <li key={approval.id}>
-                <Link
-                  className="approval-item"
-                  to={approvalPath(approval.id)}
-                  aria-label={`${approval.agentName} asks: ${approval.bindingMessage}`}
-                >
-                  <span className="approval-agent">{approval.agentName} asks:</span>
+                <Link className="approval-item" to={approvalPath(approval.id)}>
+                  <span className="approval-agent">{approval.agentName} asks:</span>{' '}
                   <span className="approval-message">{approval.bindingMessage}</span>
                   <span className="approval-meta">
                     <span>{approval.scopes.filter((scope) => scope.risky).map((scope) => scope.description)

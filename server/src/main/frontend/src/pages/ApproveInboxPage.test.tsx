@@ -34,7 +34,7 @@ describe('ApproveInboxPage', () => {
     )
     renderApp('/approve')
 
-    const first = await screen.findByRole('link', { name: 'MediBot asks: Pay LKR 2,500 to City Pharmacy' })
+    const first = await screen.findByRole('link', { name: /^MediBot asks: Pay LKR 2,500 to City Pharmacy/ })
     expect(first).toHaveAttribute('href', '/approve/req-1')
     expect(first).toHaveTextContent('Make payments for you')
     expect(first).toHaveTextContent('1:35 left')
