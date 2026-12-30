@@ -1,7 +1,7 @@
 # 5. Work packages
 
 One package is one branch and one pull request. Each has a prompt to paste into your AI tool. The prompts are short because the general
-rules are in `CLAUDE.md`, which WP-00 creates. The AI reads that file by itself.
+rules are in [`docs/development-rules.md`](../development-rules.md), which WP-00 creates. Every piece of work starts by reading that file.
 
 **When?** Each package is split into tasks with days and hours in [4.5](04-release-plan.md#45-week-by-week-task-by-task).
 
@@ -13,17 +13,17 @@ WP-08 are smaller and have only hours, in the plan.
 ## Release 1.0: close version 1
 
 <a id="wp-00"></a>
-### WP-00 Rules for the AI
+### WP-00 Development rules
 
 - **Why:** without written rules you repeat them in every prompt, and forget one.
-- **Files:** new `CLAUDE.md` in the main folder.
-- **Done when:** a new AI session answers "What are the rules here?" correctly.
+- **Files:** new `docs/development-rules.md`.
+- **Done when:** someone new answers "What are the rules here?" from that file alone.
 
 ```text
-Create CLAUDE.md in the repository root, at most 80 lines, in simple English. Read README.md, docs/architecture.md and
+Create docs/development-rules.md, at most 80 lines, in simple English. Read README.md, docs/architecture.md and
 docs/saas-guide/README.md first. It must say:
 - What the project is, and where the server, user pages, console, MediBot and tests are.
-- Stage changes only. Never commit or push: I do that.
+- One branch for each piece of work, one idea in each commit, plain messages, merge with --no-ff. Never force-push.
 - All pages are React + TypeScript. Never Thymeleaf.
 - Use JDK 21. Never run a Maven build while my server runs: it uses server/target/classes.
 - Never edit a database migration that exists. Migrations only add; removing comes one release later.

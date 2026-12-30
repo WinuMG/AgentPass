@@ -76,6 +76,7 @@ Measured on 24 December 2026 on one laptop (Core i7-13620H, 16 GB). Nothing here
 |---|---|
 | Admins | [User guide](docs/user-guide.md), with pictures of the console |
 | Developers of apps and APIs | [API reference](docs/api-reference.md) |
+| Whoever changes the code | [Development rules](docs/development-rules.md) |
 | Whoever runs it | [Deployment guide](docs/deployment-guide.md): settings, https, backups, updates, alarms |
 | Architects and security reviewers | [Architecture](docs/architecture.md), [threat model](docs/threat-model.md), [decision records](docs/adr), [database schema](docs/database-schema.md) |
 | Everyone | [Known limitations](docs/known-limitations.md), [release notes](docs/release-notes.md) |

@@ -226,7 +226,7 @@ Three short sessions on 3 April. People do it themselves; talking does not count
 |---|---|---|---|
 | **Company admin** | Whoever helps customers | Invite someone, change a role, help a locked-out user, read the log | 45 min |
 | **Operator** | The second person (D-10) | Follow one alarm in the runbook, restore a copy on staging, install an update and take it back, change the master key | 90 min |
-| **Developer** | Whoever continues the code | Start it from a fresh clone, run the tests, read `CLAUDE.md`, make one small change with a pull request | 45 min |
+| **Developer** | Whoever continues the code | Start it from a fresh clone, run the tests, read `docs/development-rules.md`, make one small change with a pull request | 45 min |
 
 **Test of the handover:** the second person starts everything from the documents while you say nothing. Each question they must ask is a gap in the
 documents. Close it the same day.
