@@ -8,7 +8,8 @@ harm are in the [threat model](threat-model.md#accepted-risks-and-gaps).
 | **No email is sent** | No "forgot password", no check that an email address is real (`email_verified` is always false), and sign-up says when an address is already used | An email service and its account |
 | **No recovery codes** for 2-step login | Someone who loses their phone needs an admin | One-time recovery codes |
 | **The audit log is never cleaned up** | The table grows with use. Nothing can be deleted from it, by design | A retention rule: how long, and where old rows go. The client's decision |
-| **A revoked token can live on for minutes** in an API that only checks the signature | At most 5 minutes for agents, 15 for people. AgentPass itself, payments, and tools listed in `INTROSPECT_TOOLS` refuse it at once | List more tools there; each call then asks AgentPass |
+| **A revoked token can live on for minutes** in an API that only checks the signature | At most 5 minutes for agents, 15 for people. AgentPass itself and the MediBot tools refuse it at once | Such an API asks AgentPass before it acts ([ADR 0007](adr/0007-check-every-tool-call.md)) |
+| **When AgentPass is down, no MediBot tool works** | Not even searching for a doctor. This is on purpose: a tool never guesses | Two or more copies of AgentPass |
 | **ID tokens are signed with ES256 only** | An old client library that knows only RS256 cannot check them | A second key type |
 | **Permissions (scopes) are fixed in the code** | A new permission needs a new release (`ScopeDescriptions`, `agentpass.resources`) | A page to manage them |
 | **Signing keys have no console page** | The rotation is automatic; by hand it is the admin API | A page |

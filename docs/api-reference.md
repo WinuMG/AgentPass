@@ -25,6 +25,7 @@ with `client_id` and `client_secret` in the form; a public app sends only `clien
 | `GET` or `POST /userinfo` | OIDC Core | `sub`, and with the `email` scope `email` and `email_verified` | An access token with `openid` |
 | `POST /revoke` | RFC 7009 | Ends a refresh token (with its whole login) or an access token. Always 200 | The app the token belongs to |
 | `POST /introspect` | RFC 7662 | Says whether a token is still good. **Uses up a single-use payment token** | Trusted APIs (`AGENTPASS_INTROSPECTION_CLIENTS`) |
+| `POST /internal/api/tool-authorizations` | [ADR 0007](adr/0007-check-every-tool-call.md) | "May this tool act now?" **Uses up a single-use token.** Not published to the internet | Trusted APIs |
 | `POST /register` | RFC 7591 | An app registers itself (JSON body), 10 tries per address per hour | Anyone, with few rights |
 | `POST /bc-authorize` | OpenID CIBA, poll mode | An agent asks a user to approve one action | Agents |
 | `POST /audit/events` | AgentPass's own | An API reports a tool call it allowed or refused (JSON body, answers 204) | Trusted APIs |
@@ -65,9 +66,39 @@ faster than `interval` seconds.
 1. Take the key named by `kid` from `/jwks.json`. Accept **ES256 only**, and only `typ: at+jwt`.
 2. Check `iss` = `ISSUER`, `aud` = your API's own name, `exp`, and that `scope` has what the call needs.
 3. For something that cannot be undone, also ask `/introspect`. A signature check alone keeps accepting a revoked token
-   until it expires (5 minutes for agents, 15 for people).
+   until it expires (5 minutes for agents, 15 for people). An API with tools for agents asks before every action instead:
+   the next part.
 
 [`medibot/mcp-server/auth.py`](../medibot/mcp-server/auth.py) is a complete example.
+
+### Asking before a tool acts
+
+`POST /internal/api/tool-authorizations`, JSON, with the API's own client id and secret (HTTP Basic). Ask right before
+acting, after all your own checks: a yes uses the person's one-time approval up.
+
+| Field | |
+|---|---|
+| `token` | The access token the agent sent you |
+| `action` | The tool's name, as listed under `agentpass.resources[].actions` |
+| `operation` | Only for an action that needs an approval: what you are about to do, **from your own data**, in the same form as `authorization_details` above |
+
+| Answer | What to do |
+|---|---|
+| `200`, `decision: "allowed"`, and `jti` is the token's own | Act, once |
+| `200`, `decision: "denied"` | Do nothing. `reasonCode` says why |
+| `200`, `decision: "approval_required"` | Do nothing. Tell the agent what to ask the person for |
+| Anything else (`400`, `401`, `403`, `429`, `503`) or no answer | Do nothing. Do not ask again by yourself |
+
+| `reasonCode` | Meaning |
+|---|---|
+| `allowed`, `approved` | Yes; `approved` when a person's approval was used up |
+| `token_inactive` | Not made by AgentPass, expired, cancelled, or the consent, person or agent is stopped. The audit log says which |
+| `wrong_audience`, `unknown_action`, `insufficient_scope` | The token is for another API, the tool is not listed, or the token lacks the tool's scope |
+| `risky_scope` | A person must approve this first |
+| `approval_mismatch`, `approval_without_details`, `approval_used` | The approval is for something else, names nothing, or was used before |
+
+AgentPass has written the audit row before it answers, so do not report the same decision to `/audit/events`.
+[`medibot/mcp-server/agentpass_api.py`](../medibot/mcp-server/agentpass_api.py) is a complete example.
 
 ## Admin API
 
@@ -172,10 +203,14 @@ Until Kasun decides: `400 {"error": "authorization_pending", "error_description"
 approval, once: `200 {"access_token": "eyJraWQi...", "token_type": "Bearer", "expires_in": 300, "scope": "payments:write"}`. Its
 claims hold `"single_use": true` and the exact order, amount and payee.
 
-**5. The tool server uses the payment token up before it pays:**
+**5. The tool server asks right before it pays, which uses the payment token up:**
 
 ```bash
-curl -u "$API_ID:$API_SECRET" http://localhost:8080/introspect -d token="$PAYMENT_TOKEN"
+curl -u "$API_ID:$API_SECRET" http://localhost:8080/internal/api/tool-authorizations \
+  -H 'Content-Type: application/json' -d '{"token": "'"$PAYMENT_TOKEN"'", "action": "pay", "operation":
+    {"type": "payment", "order_id": "ord_1", "amount": 1450, "currency": "LKR", "payee": "medibot-pharmacy"}}'
 ```
 
-The first time `{"active": true, "single_use": true, ...}`; every later time `{"active": false}`.
+The first time `{"decision": "allowed", "reasonCode": "approved", ...}`; every later time
+`{"decision": "denied", "reasonCode": "approval_used", ...}`. An API without tools can ask `/introspect` instead: active
+the first time, inactive every later time.

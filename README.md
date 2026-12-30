@@ -400,7 +400,8 @@ console's **Agents** page or with `POST /admin/api/agents`.
 - A suspended, revoked or expired agent, or one whose owner's account is disabled, stops at once: client
   authentication fails with the same answer as a wrong secret, `/authorize` answers `unauthorized_client`, and
   `/introspect` and `/userinfo` treat its tokens as inactive. APIs that check JWTs themselves still accept a token
-  until it expires (5 minutes for a delegated one), so APIs that do sensitive things should call `/introspect`.
+  until it expires (5 minutes for a delegated one), so APIs that do sensitive things must ask AgentPass first, as the
+  MediBot tools do before every action ([ADR 0007](docs/adr/0007-check-every-tool-call.md)).
 - An agent acting as itself (`client_credentials`) never gets a risky scope or a scope that means a person.
 - An agent's client is listed on the Apps page but can only be changed on the Agents page; the Apps API answers
   `409 agent_client`. App ids may not start with `agent-`.
@@ -513,7 +514,8 @@ scope such as `payments:write`; MediBot asks Kasun instead, and Kasun approves o
 4. **One payment, once.** The token says `"single_use": true`. The first `/introspect` of it answers `active: true`
    (with `single_use: true`); every later one answers `active: false`. Redis keeps `used-jti:<jti>` (set only if
    absent, so two APIs asking at the same moment cannot both hear "active") until the token expires. An API that
-   only checks the JWT locally cannot enforce this, so the MediBot pay tool always introspects.
+   only checks the JWT locally cannot enforce this. The MediBot tools ask AgentPass right before they act
+   (`POST /internal/api/tool-authorizations`), which uses the token up in the same way.
 
 Redis keeps each request under the SHA-256 of its `auth_req_id`, so the ticket itself is never stored or logged.
 The audit log gets `ciba.requested`, `ciba.request_denied`, `ciba.approved` and `ciba.denied`, each with the
@@ -674,11 +676,11 @@ refuses `UPDATE`, `DELETE` and `TRUNCATE`.
   the address that proxy reports (see "Behind a reverse proxy").
 
 **Reports from APIs:** `POST /audit/events` lets a trusted API (`agentpass.introspection-clients`, with its client
-secret over HTTP Basic) record a call it allowed or refused, such as the MediBot tool server refusing Kasun's agent
+secret over HTTP Basic) record a call it allowed or refused by itself, such as the MediBot tool server refusing Kasun's agent
 Nimal's record. Body: `{"type": "mcp.access_denied", "user", "agent", "client", "tool", "reason", "scope"}`. Only
 `mcp.access_granted` (stored as **success**, no `reason`) and `mcp.access_denied` (stored as **denied**) may be
-reported; the result is AgentPass's choice, never the caller's, and the reporting API is stored as `reported_by`. The
-MediBot tool server books, orders, pays and opens a record only after AgentPass has confirmed the row. Every field has a fixed shape (a 400 names the bad field and never echoes it). Any other client
+reported; the result is AgentPass's choice, never the caller's, and the reporting API is stored as `reported_by`. What
+AgentPass itself decided about a tool is already in the log. Every field has a fixed shape (a 400 names the bad field and never echoes it). Any other client
 gets 401 or 403. The answer is 204.
 
 **Request id:** every answer carries `X-Correlation-Id`, made by AgentPass (an id sent by the caller is ignored). The

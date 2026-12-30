@@ -29,6 +29,14 @@ spec:
                 port:
                   name: http
           {{- end }}
+          # Only for servers inside the cluster: from outside this path leads to a service with nothing behind it (503).
+          - path: /internal
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "agentpass.fullname" . }}-not-public
+                port:
+                  name: http
           - path: /
             pathType: Prefix
             backend:
@@ -36,4 +44,16 @@ spec:
                 name: {{ include "agentpass.fullname" . }}
                 port:
                   name: http
+---
+# No selector, so no pods: the ingress has nowhere to send /internal.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "agentpass.fullname" . }}-not-public
+  labels:
+    {{- include "agentpass.labels" . | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: 80
 {{- end }}
