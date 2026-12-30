@@ -203,6 +203,20 @@
                 <targetPath>static</targetPath>
             </resource>
         </resources>
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <!-- ErrorPageTest needs the page itself, and a fresh clone built with -Dskip.npm has no dist folder.
+                 Tests always read the page's source; the jar still holds only the built one. -->
+            <testResource>
+                <directory>src/main/frontend</directory>
+                <includes>
+                    <include>index.html</include>
+                </includes>
+                <targetPath>static</targetPath>
+            </testResource>
+        </testResources>
 
         <plugins>
             <plugin>
