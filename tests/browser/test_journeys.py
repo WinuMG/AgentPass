@@ -10,6 +10,7 @@ import secrets
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -27,6 +28,7 @@ from agentpass_demo import (
     MEDIBOT_REDIRECT,
     RESOURCE,
     TOKEN_EXCHANGE,
+    Account,
     DemoError,
     SeedState,
     body_of,
@@ -40,6 +42,7 @@ from agentpass_demo import (
 PASSWORD = "a long enough password 2026"
 APP_CALLBACK = "http://localhost:3000/callback"
 LOGIN_SCOPE = "openid email doctors:read appointments:book medicine:order records:read"
+BOOKING_POLICY = "A person approves every booking"
 SIZES = {"phone": (375, 812), "tablet": (768, 1024), "desktop": (1280, 900)}
 RUN = secrets.token_hex(3)
 BUTTONS_OUT_OF_VIEW = """[...document.querySelectorAll('.table-wrap .row-actions .button')].filter((button) => {
@@ -170,21 +173,7 @@ def test_05_the_admin_reaches_the_console_through_the_login_page(
     new_person: Callable[[], Page], seed: SeedState, console_url: str
 ) -> None:
     page = story.admin_page = new_person()
-    page.goto(f"{console_url}/")
-    page.get_by_role("link", name="Open AgentPass login").click()
-    page.wait_for_url(re.compile("/login"))
-    admin = seed.admin
-    password_login(page, admin.email, admin.password, wait=False)
-    page.wait_for_url(re.compile("/mfa"))
-    for _ in range(2):
-        page.get_by_label("Code").fill(pyotp.TOTP(seed.admin_totp_secret).now())
-        page.get_by_role("button", name=re.compile("Verify|Continue|Log in")).click()
-        try:
-            page.wait_for_url(re.compile("/console"), timeout=4000)
-            break
-        except Exception:
-            time.sleep(30 - time.time() % 30 + 1)
-    expect(page.get_by_role("heading", name="Overview")).to_be_visible()
+    console_login(page, console_url, seed.admin, seed.admin_totp_secret)
     # A page address of the console works on its own, and so do back and forward.
     page.goto(f"{console_url}/audit")
     expect(page.get_by_role("heading", name="Audit log")).to_be_visible()
@@ -197,7 +186,7 @@ def test_05_the_admin_reaches_the_console_through_the_login_page(
 def test_06_a_normal_user_is_kept_out_of_the_console(seed: SeedState, console_url: str) -> None:
     page = story.user_page
     page.goto(f"{console_url}/")
-    expect(page.get_by_role("heading", name="Your account is not an admin")).to_be_visible()
+    expect(page.get_by_role("heading", name="Your account cannot use the console")).to_be_visible()
     assert page.request.get(f"{seed.issuer}/admin/api/users").status == 403
 
 
@@ -436,21 +425,8 @@ def test_17_every_page_fits_a_phone_a_tablet_and_a_desktop(
     problems = []
     for page, addresses in ((story.user_page, users), (story.admin_page, admins), (new_person(), guests)):
         for address in addresses:
-            for size, (width, height) in SIZES.items():
-                page.set_viewport_size({"width": width, "height": height})
-                page.goto(address)
-                page.wait_for_load_state("networkidle")
-                expect(page.get_by_role("heading", level=1)).to_be_visible()
-                name = re.sub(r"\W+", "-", address.split("//")[1].split("/", 1)[1]).strip("-")
-                page.screenshot(path=screenshots / f"{name}-{size}.png", full_page=True)
-                extra = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
-                if extra > 0:
-                    problems.append(f"{name} on a {size}: {extra}px too wide")
-                hidden = page.evaluate(BUTTONS_OUT_OF_VIEW) if size == "desktop" else 0
-                if hidden:
-                    problems.append(f"{name} on a {size}: {hidden} buttons only after scrolling sideways")
-            problems += problems_of(page, name, screenshots)
-        page.set_viewport_size({"width": 1280, "height": 900})
+            name = re.sub(r"\W+", "-", address.split("//")[1].split("/", 1)[1]).strip("-")
+            problems += problems_in_every_size(page, address, name, screenshots)
     assert not problems, "\n".join(problems)
 
 
@@ -669,7 +645,199 @@ def test_24_an_app_registers_itself_and_gives_its_token_back(
     expect(page.get_by_text(client_id)).to_be_visible()
 
 
+# Control while the agent works. The story's own agent is deleted, so these use MediBot from scripts/seed_demo.py.
+
+
+def test_25_a_person_approves_the_exact_booking_when_a_policy_says_so(
+    seed: SeedState, http: httpx.Client, mcp_url: str, console_url: str, screenshots: Path
+) -> None:
+    page, admin_page = story.user_page, story.admin_page
+    story.agent, story.agent_name = (seed.agent_client_id, seed.agent_client_secret), "MediBot"
+    allow = "Allow MediBot to act for you?"
+    code, verifier, _ = login_to(page, seed.issuer, story.agent[0], MEDIBOT_REDIRECT, LOGIN_SCOPE, allow)
+    form = {"grant_type": "authorization_code", "code": code, "redirect_uri": MEDIBOT_REDIRECT}
+    story.login = token(http, seed.issuer, story.agent, {**form, "code_verifier": verifier})
+    page.goto(f"{seed.issuer}/account")
+    page.get_by_label("Name (optional)").fill("New phone")
+    with touching(page):
+        page.get_by_role("button", name="Add a passkey").click()
+        expect(page.get_by_text("New phone", exact=True)).to_be_visible()
+    slot, other_slot = free_slots(http, mcp_url, delegated(http, seed, "doctors:read"))
+
+    assert playground_says(admin_page, console_url) == "Allowed"
+    switch_booking_policy(admin_page, console_url)
+    assert playground_says(admin_page, console_url) == "A person must approve it first"
+    asked = body_of(tool_call(http, mcp_url, delegated(http, seed, "appointments:book"), "book_appointment", slot))
+    refused = asked["result"]["structuredContent"]
+    assert (asked["result"]["isError"], refused["error"]) == (True, "approval_required")
+    booking = refused["operation"]
+    assert booking["doctor_id"] == slot["doctor_id"] and booking["starts_at"].startswith(slot["date_time"])
+
+    ticket = ask_to_book(http, seed, booking)
+    page.set_viewport_size({"width": 375, "height": 812})
+    page.goto(f"{seed.issuer}/approve")
+    page.get_by_role("link", name=re.compile(re.escape(booking["doctor"]))).first.click()
+    # The clinic's own words for the doctor and the time, each in its own place.
+    expect(page.locator(".booking-doctor")).to_have_text(booking["doctor"])
+    expect(page.locator(".asked .payee strong")).to_contain_text(str(booking["starts_at"][:4]))
+    for name in ("Approve with passkey", "Deny"):
+        expect(page.get_by_role("button", name=name)).to_be_in_viewport(ratio=1)
+    problems = problems_of(page, "approve-booking", screenshots)
+    assert not problems, "\n".join(problems)
+    with touching(page):
+        page.get_by_role("button", name="Approve with passkey").click()
+        expect(page.get_by_role("heading", name="Approved")).to_be_visible()
+    page.set_viewport_size({"width": 1280, "height": 900})
+
+    approved = poll(http, seed, ticket).json()["access_token"]
+    with pytest.raises(DemoError):
+        tool_result(tool_call(http, mcp_url, approved, "book_appointment", other_slot))
+    assert booking["doctor"] in json.dumps(tool_result(tool_call(http, mcp_url, approved, "book_appointment", slot)))
+    with pytest.raises(DemoError):
+        tool_result(tool_call(http, mcp_url, approved, "book_appointment", slot))
+
+    switch_booking_policy(admin_page, console_url)
+    assert playground_says(admin_page, console_url) == "Allowed"
+
+
+def test_26_an_agent_over_its_limit_waits_and_the_admin_sees_it(
+    seed: SeedState, http: httpx.Client, mcp_url: str, console_url: str
+) -> None:
+    page, reader = story.admin_page, delegated(http, seed, "doctors:read")
+
+    def limit(calls: int) -> None:
+        page.goto(f"{console_url}/agents/{seed.agent_id}")
+        page.get_by_role("button", name="Change limit").click()
+        page.get_by_role("dialog").get_by_label("Calls a minute").fill(str(calls))
+        say_yes(page, "Save limit")
+        expect(page.get_by_text(f"{calls} calls a minute", exact=True)).to_be_visible()
+
+    limit(2)
+    with pytest.raises(DemoError, match="Too many calls: try again"):
+        for _ in range(5):  # a new minute can start in between
+            tool_result(tool_call(http, mcp_url, reader, "search_doctors", {}))
+    page.get_by_role("button", name="Refresh").click()
+    expect(page.get_by_text("Limit reached", exact=True)).to_be_visible()
+    limit(60)
+    assert tool_result(tool_call(http, mcp_url, reader, "search_doctors", {}))
+
+    page.goto(f"{console_url}/security?type=agent.limit_reached")
+    row = page.get_by_role("row").filter(has_text="More than 2 calls in a minute").first
+    expect(row).to_contain_text("MediBot")
+    row.get_by_role("link").click()
+    expect(page.get_by_role("complementary").get_by_text("search_doctors")).to_be_visible()
+
+
+def test_27_a_developer_and_an_auditor_see_only_their_part(
+    new_person: Callable[[], Page], seed: SeedState, console_url: str, screenshots: Path
+) -> None:
+    everything = ["Overview", "Users", "Apps", "Agents", "Policies", "Playground", "Permissions given"]
+    everything += ["Security", "Audit log"]
+    new_pages = ("policies", "playground", "security")
+    people = (
+        ("developer", seed.developer, seed.developer_totp_secret, ["Overview", "Agents"], ("", "agents", "agents/new")),
+        (
+            "auditor",
+            seed.auditor,
+            seed.auditor_totp_secret,
+            everything,
+            ("", "users", "apps", "agents", f"agents/{seed.agent_id}", "consents", *new_pages, "audit"),
+        ),
+    )
+    problems = []
+    for role, account, secret, menu, pages in people:
+        assert account is not None, "run scripts/seed_demo.py again"
+        page = new_person()
+        console_login(page, console_url, account, secret)
+        assert page.get_by_role("navigation", name="Console").get_by_role("link").all_inner_texts() == menu
+        for path in pages:
+            name = f"{role}-{path.split('/')[0] or 'overview'}{'-one' if path.count('/') else ''}"
+            problems += problems_in_every_size(page, f"{console_url}/{path}", name, screenshots)
+            changes = page.get_by_role("button", name=re.compile("^(Suspend|Disable|Delete|End|Revoke|Change)"))
+            assert role == "developer" or changes.count() == 0, f"{name} offers a change"
+        # An address typed by hand opens nothing either, and AgentPass itself refuses.
+        page.goto(f"{console_url}/policies/new")
+        expect(page.get_by_role("heading", name="Your role does not include this page")).to_be_visible()
+        refused = "/admin/api/audit" if role == "developer" else "/admin/api/no-such-thing"
+        assert page.request.get(f"{seed.issuer}{refused}").status in (403, 404)
+        assert page.problems == [], f"the {role} had script errors"  # type: ignore[attr-defined]
+        if role == "developer":
+            assert page.request.get(f"{seed.issuer}/admin/api/agents").json() == []  # MediBot is Kasun's
+            assert page.request.get(f"{seed.issuer}/admin/api/agents/{seed.agent_id}").status == 404
+    assert not problems, "\n".join(problems)
+
+
 # Helpers
+
+
+def console_login(page: Page, console_url: str, account: Account, totp_secret: str) -> None:
+    """Into the console through AgentPass's login page, with a 2-step code."""
+    page.goto(f"{console_url}/")
+    page.get_by_role("link", name="Open AgentPass login").click()
+    page.wait_for_url(re.compile("/login"))
+    password_login(page, account.email, account.password, wait=False)
+    page.wait_for_url(re.compile("/mfa"))
+    for _ in range(2):
+        page.get_by_label("Code").fill(pyotp.TOTP(totp_secret).now())
+        page.get_by_role("button", name=re.compile("Verify|Continue|Log in")).click()
+        try:
+            page.wait_for_url(re.compile("/console"), timeout=4000)
+            break
+        except Exception:
+            time.sleep(30 - time.time() % 30 + 1)
+    expect(page.get_by_role("heading", name="Overview")).to_be_visible()
+
+
+def problems_in_every_size(page: Page, address: str, name: str, screenshots: Path) -> list[str]:
+    """Opens the page on a phone, a tablet and a desktop, and says what does not fit or is hard to use."""
+    problems = []
+    for size, (width, height) in SIZES.items():
+        page.set_viewport_size({"width": width, "height": height})
+        page.goto(address)
+        page.wait_for_load_state("networkidle")
+        expect(page.get_by_role("heading", level=1)).to_be_visible()
+        page.screenshot(path=screenshots / f"{name}-{size}.png", full_page=True)
+        extra = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        if extra > 0:
+            problems.append(f"{name} on a {size}: {extra}px too wide")
+        hidden = page.evaluate(BUTTONS_OUT_OF_VIEW) if size == "desktop" else 0
+        if hidden:
+            problems.append(f"{name} on a {size}: {hidden} buttons only after scrolling sideways")
+    problems += problems_of(page, name, screenshots)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    return problems
+
+
+def switch_booking_policy(page: Page, console_url: str) -> None:
+    """On when it is off, off when it is on, with the switch on the policy's page."""
+    page.goto(f"{console_url}/policies")
+    page.get_by_role("link", name=f"Change {BOOKING_POLICY}").click()
+    page.get_by_role("switch", name="Switched on").click()
+    page.get_by_role("button", name="Save policy").click()
+    page.wait_for_url(re.compile("/policies$"))
+
+
+def playground_says(page: Page, console_url: str) -> str:
+    """What AgentPass would decide about a booking by MediBot now."""
+    page.goto(f"{console_url}/playground")
+    page.get_by_label("Agent", exact=True).select_option(label=f"MediBot ({story.agent[0]})")
+    page.get_by_label("Action").select_option("book_appointment")
+    page.get_by_role("button", name="Ask AgentPass").click()
+    answer = page.locator("[aria-live] .badge")
+    expect(answer).to_be_visible()
+    return answer.inner_text()
+
+
+def free_slots(http: httpx.Client, mcp_url: str, reader: str) -> list[dict[str, str]]:
+    """Two free times of one doctor, as book_appointment wants them."""
+    for days in range(1, 60):
+        day = (date.today() + timedelta(days=days)).isoformat()
+        asked = {"specialty": "cardiology", "date": day}
+        for doctor in tool_result(tool_call(http, mcp_url, reader, "search_doctors", asked)):
+            free = doctor.get("free_slots", [])
+            if len(free) >= 2:
+                return [{"doctor_id": doctor["id"], "date_time": f"{day}T{time_of_day}"} for time_of_day in free[:2]]
+    raise AssertionError("no free cardiology slots in the next 60 days: restart the tool server")
 
 
 def say_yes(page: Page, button: str) -> None:
@@ -802,6 +970,12 @@ def message_for(order: dict[str, Any]) -> str:
     return f"Pay LKR {order['total_lkr']:,} to {order['payee']}"
 
 
+def ask_to_book(http: httpx.Client, seed: SeedState, booking: dict[str, Any]) -> dict[str, Any]:
+    starts = datetime.fromisoformat(booking["starts_at"])
+    message = f"Book {booking['doctor']} on {starts.day} {starts:%b %Y} at {starts:%H:%M}"
+    return ask_person(http, seed, "appointments:book", message, booking)
+
+
 def ask_to_pay(http: httpx.Client, seed: SeedState, order: dict[str, Any]) -> dict[str, Any]:
     payment = {
         "type": "payment",
@@ -810,15 +984,21 @@ def ask_to_pay(http: httpx.Client, seed: SeedState, order: dict[str, Any]) -> di
         "currency": "LKR",
         "payee": order["payee"],
     }
+    return ask_person(http, seed, "payments:write", message_for(order), payment)
+
+
+def ask_person(
+    http: httpx.Client, seed: SeedState, scope: str, message: str, details: dict[str, Any]
+) -> dict[str, Any]:
     asked = http.post(
         f"{seed.issuer}/bc-authorize",
         auth=story.agent,
         data={
             "login_hint": story.user,
-            "scope": "payments:write",
-            "binding_message": message_for(order),
+            "scope": scope,
+            "binding_message": message,
             "resource": RESOURCE,
-            "authorization_details": json.dumps([payment]),
+            "authorization_details": json.dumps([details]),
         },
     )
     assert asked.status_code == 200, asked.text
