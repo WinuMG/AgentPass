@@ -1,6 +1,9 @@
+import type { ReactNode } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
+import type { Permission } from './api/users.ts'
 import { AdminGate } from './components/AdminGate.tsx'
 import { Frame } from './components/Frame.tsx'
+import { MeContext, useMay } from './lib/me.ts'
 import AgentNew from './pages/AgentNew.tsx'
 import Agents from './pages/Agents.tsx'
 import AppEdit from './pages/AppEdit.tsx'
@@ -8,6 +11,7 @@ import AppNew from './pages/AppNew.tsx'
 import Apps from './pages/Apps.tsx'
 import Audit from './pages/Audit.tsx'
 import Consents from './pages/Consents.tsx'
+import NotAllowed from './pages/NotAllowed.tsx'
 import Overview from './pages/Overview.tsx'
 import Users from './pages/Users.tsx'
 
@@ -15,21 +19,33 @@ export default function App() {
   return (
     <AdminGate>
       {(me) => (
-        <Frame me={me}>
-          <Routes>
-            <Route index element={<Overview />} />
-            <Route path="users" element={<Users me={me} />} />
-            <Route path="apps" element={<Apps />} />
-            <Route path="apps/new" element={<AppNew />} />
-            <Route path="apps/:id/edit" element={<AppEdit />} />
-            <Route path="agents" element={<Agents />} />
-            <Route path="agents/new" element={<AgentNew />} />
-            <Route path="consents" element={<Consents />} />
-            <Route path="audit" element={<Audit />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Frame>
+        <MeContext value={me}>
+          <Frame>
+            <Routes>
+              <Route index element={<Overview />} />
+              <Route path="users" element={only('users:read', <Users />)} />
+              <Route path="apps" element={only('apps:read', <Apps />)} />
+              <Route path="apps/new" element={only('apps:manage', <AppNew />)} />
+              <Route path="apps/:id/edit" element={only('apps:manage', <AppEdit />)} />
+              <Route path="agents" element={only('agents:read', <Agents />)} />
+              <Route path="agents/new" element={only('agents:register', <AgentNew />)} />
+              <Route path="consents" element={only('consents:read', <Consents />)} />
+              <Route path="audit" element={only('audit:read', <Audit />)} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Frame>
+        </MeContext>
       )}
     </AdminGate>
   )
+}
+
+function only(needs: Permission, page: ReactNode) {
+  return <Only needs={needs}>{page}</Only>
+}
+
+/** A page whose address was typed or bookmarked by someone whose role does not allow it. */
+function Only({ needs, children }: { needs: Permission; children: ReactNode }) {
+  const may = useMay()
+  return may(needs) ? children : <NotAllowed />
 }

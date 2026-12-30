@@ -2,19 +2,19 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Call } from '../test/helpers.tsx'
 import { agent, AGENT_OPTIONS } from '../test/agents.ts'
-import { account, fakeServer, giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
+import { account, fakeServer, giveCsrfCookie, jsonResponse, me, renderApp } from '../test/helpers.tsx'
 
 const SECRET = 'agent-secret-shown-once-0123456789abcdefghijkl'
-const KASUN = account({ id: '00000000-0000-0000-0000-000000000002', email: 'kasun@example.com', admin: false })
+const KASUN = account({ id: '00000000-0000-0000-0000-000000000002', email: 'kasun@example.com', roles: [] })
 const NIMAL = account({
   id: '00000000-0000-0000-0000-000000000003',
   email: 'nimal@example.com',
-  admin: false,
+  roles: [],
   disabled: true,
 })
 
 /** Options and the user search answer normally; POST /admin/api/agents goes to the handler. */
-function server(onRegister: (call: Call) => Response | Promise<Response> = () => created()) {
+function server(onRegister: (call: Call) => Response | Promise<Response> = () => created(), who = me()) {
   giveCsrfCookie()
   return fakeServer((call) => {
     if (call.path === '/admin/api/agents/options') {
@@ -27,7 +27,7 @@ function server(onRegister: (call: Call) => Response | Promise<Response> = () =>
       return onRegister(call)
     }
     return jsonResponse(200, [])
-  })
+  }, who)
 }
 
 const created = () => jsonResponse(201, { agent: agent(), clientSecret: SECRET })
@@ -53,17 +53,44 @@ describe('New agent', () => {
     await user.click(screen.getByRole('checkbox', { name: /^openid/ }))
     expect(within(risky()).queryByRole('checkbox')).not.toBeInTheDocument()
 
-    const allowedPayments = within(screen.getByRole('group', { name: /Allowed scopes/ })).getByRole('checkbox', {
-      name: /^payments:write/,
+    const allowedBooking = within(screen.getByRole('group', { name: /Allowed scopes/ })).getByRole('checkbox', {
+      name: /^appointments:book/,
     })
-    await user.click(allowedPayments)
-    await user.click(within(risky()).getByRole('checkbox', { name: /^payments:write/ }))
-    expect(within(risky()).getByRole('checkbox', { name: /^payments:write/ })).toBeChecked()
+    await user.click(allowedBooking)
+    await user.click(within(risky()).getByRole('checkbox', { name: /^appointments:book/ }))
+    expect(within(risky()).getByRole('checkbox', { name: /^appointments:book/ })).toBeChecked()
 
-    await user.click(allowedPayments)
-    expect(within(risky()).queryByRole('checkbox', { name: /^payments:write/ })).not.toBeInTheDocument()
-    await user.click(allowedPayments)
-    expect(within(risky()).getByRole('checkbox', { name: /^payments:write/ })).not.toBeChecked()
+    await user.click(allowedBooking)
+    expect(within(risky()).queryByRole('checkbox', { name: /^appointments:book/ })).not.toBeInTheDocument()
+    await user.click(allowedBooking)
+    expect(within(risky()).getByRole('checkbox', { name: /^appointments:book/ })).not.toBeChecked()
+  })
+
+  it('always asks before a payment: that choice cannot be taken away', async () => {
+    server()
+    const { user } = await openForm()
+
+    await user.click(screen.getByRole('checkbox', { name: /^payments:write/ }))
+
+    const risky = within(screen.getByRole('group', { name: /Risky scopes/ })).getByRole('checkbox', {
+      name: /^payments:write.*always needs approval/,
+    })
+    expect(risky).toBeChecked()
+    expect(risky).toBeDisabled()
+  })
+
+  it('makes a developer the owner, without searching for people', async () => {
+    const calls = server(undefined, me('DEVELOPER'))
+    const { user } = await openForm()
+
+    expect(screen.queryByLabelText('Owner (search by email)')).not.toBeInTheDocument()
+    expect(screen.getByText('You own the agents you register.')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Name'), 'Helper')
+    await user.click(screen.getByRole('button', { name: 'Register agent' }))
+
+    await screen.findByRole('heading', { name: /Copy this secret now/ })
+    expect(calls.find((call) => call.method === 'POST')!.body).toMatchObject({ ownerUserId: me().id })
+    expect(calls.some((call) => call.path === '/admin/api/users')).toBe(false)
   })
 
   it('searches owners after a pause, cancels older searches, and never lets a disabled account be picked', async () => {
@@ -92,9 +119,6 @@ describe('New agent', () => {
     await user.click(within(allowed).getByRole('checkbox', { name: /^payments:write/ }))
     await user.click(within(allowed).getByRole('checkbox', { name: /^openid/ }))
     await user.click(within(allowed).getByRole('checkbox', { name: /^doctors:read/ }))
-    await user.click(
-      within(screen.getByRole('group', { name: /Risky scopes/ })).getByRole('checkbox', { name: /^payments:write/ }),
-    )
     fireEvent.change(screen.getByLabelText('Redirect URIs'), { target: { value: ' http://localhost:3000/callback \n' } })
     // The only API is ticked already.
     expect(within(screen.getByRole('group', { name: /APIs/ })).getByRole('checkbox', { name: /MediBot tools/ }))

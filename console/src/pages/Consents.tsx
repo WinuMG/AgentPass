@@ -5,6 +5,7 @@ import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { EmailSearch } from '../components/EmailSearch.tsx'
 import { Pager } from '../components/Pager.tsx'
 import { useConfirm } from '../lib/useConfirm.tsx'
+import { useMay } from '../lib/me.ts'
 import { useLatest } from '../lib/useLatest.ts'
 import { useListParams } from '../lib/useListParams.ts'
 
@@ -17,6 +18,7 @@ const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeS
 
 /** What each user allowed each agent to do, and revoking it (FR-11). */
 export default function Consents() {
+  const manage = useMay()('consents:manage')
   const { params, page, update, goToPage } = useListParams()
   const search = params.get('search') ?? ''
   const status = params.get('status') === 'all' ? 'all' : 'active'
@@ -122,7 +124,7 @@ export default function Consents() {
                   </span>
                 </td>
                 <td className="row-actions">
-                  {consent.status === 'active' && (
+                  {manage && consent.status === 'active' && (
                     <button type="button" className="button danger" disabled={busyId !== null}
                       aria-label={`Revoke ${consent.agentName} for ${consent.userEmail}`}
                       onClick={() => void revoke(consent)}>

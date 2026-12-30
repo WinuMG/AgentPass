@@ -1,19 +1,19 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Page, UserView } from '../api/users.ts'
-import { account, answerDialog, giveCsrfCookie, goBack, jsonResponse, renderApp } from '../test/helpers.tsx'
+import { account, answerDialog, giveCsrfCookie, goBack, jsonResponse, me, renderApp } from '../test/helpers.tsx'
 
 const ME = account()
 const KASUN = account({
   id: '00000000-0000-0000-0000-000000000002',
   email: 'kasun@example.com',
-  admin: false,
+  roles: [],
   totpEnabled: true,
 })
 const NIMAL = account({
   id: '00000000-0000-0000-0000-000000000003',
   email: 'nimal@example.com',
-  admin: false,
+  roles: [],
   totpEnabled: false,
   disabled: true,
   emailVerified: false,
@@ -25,11 +25,14 @@ function page(items: UserView[], total = items.length, number = 0): Page<UserVie
 }
 
 /** A fake server: /me is always the admin; other answers come from the handler. */
-function fakeServer(handler: (url: URL, init: RequestInit | undefined) => Response | Promise<Response>) {
+function fakeServer(
+  handler: (url: URL, init: RequestInit | undefined) => Response | Promise<Response>,
+  who = me(),
+) {
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input), 'http://console.test')
     if (url.pathname === '/admin/api/me') {
-      return jsonResponse(200, ME)
+      return jsonResponse(200, who)
     }
     return handler(url, init)
   })
@@ -216,6 +219,63 @@ describe('Users page', () => {
     await waitFor(() => expect(field).toHaveValue('example'))
     await new Promise((resolve) => setTimeout(resolve, 400))
     expect(screen.getByTestId('location')).toHaveTextContent('/users?search=example')
+  })
+
+  it('changes the roles of an account, and says when the server refuses', async () => {
+    giveCsrfCookie()
+    let refuse = true
+    const fetchMock = fakeServer((_url, init) => {
+      if (init?.method !== 'PUT') {
+        return jsonResponse(200, page([{ ...KASUN, roles: ['DEVELOPER'] }]))
+      }
+      return refuse
+        ? jsonResponse(409, { status: 409, code: 'last_admin', detail: 'This is the last active admin' })
+        : jsonResponse(204)
+    })
+    const { user } = renderApp('/users')
+
+    expect(await screen.findByText('Developer', { selector: '.badge' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: `Change the roles of ${KASUN.email}` }))
+    const dialog = screen.getByRole('dialog', { name: `Roles of ${KASUN.email}` })
+    expect(within(dialog).getByRole('checkbox', { name: /^Developer/ })).toBeChecked()
+    await user.click(within(dialog).getByRole('checkbox', { name: /^Auditor/ }))
+    await user.click(within(dialog).getByRole('checkbox', { name: /^Developer/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save roles' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('This is the last active admin')
+
+    refuse = false
+    await user.click(within(dialog).getByRole('button', { name: 'Save roles' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(`The roles of ${KASUN.email} are changed`)
+    const sent = userCalls(fetchMock).filter(({ init }) => init?.method === 'PUT').at(-1)!
+    expect(sent.url.pathname).toBe(`/admin/api/users/${KASUN.id}/roles`)
+    expect(JSON.parse(sent.init!.body as string)).toEqual({ roles: ['AUDITOR'] })
+  })
+
+  it('shows what each role may do, as the server says it', async () => {
+    fakeServer((url) =>
+      url.pathname === '/admin/api/roles'
+        ? jsonResponse(200, [
+            { role: 'ADMIN', permissions: me().permissions },
+            { role: 'AUDITOR', permissions: me('AUDITOR').permissions },
+          ])
+        : jsonResponse(200, page([KASUN])),
+    )
+    const { user } = renderApp('/users')
+
+    await user.click(await screen.findByText('What each role may do'))
+
+    const table = await screen.findByRole('region', { name: 'What each role may do' })
+    const row = within(table).getByRole('rowheader', { name: 'Give and take roles' }).closest('tr')!
+    expect(within(row).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Yes', 'No'])
+  })
+
+  it('shows an auditor the accounts without any button to change one', async () => {
+    fakeServer(() => jsonResponse(200, page([KASUN])), me('AUDITOR'))
+    renderApp('/users')
+
+    await screen.findByRole('rowheader', { name: KASUN.email })
+    expect(within(rowOf(KASUN.email)).queryByRole('button')).not.toBeInTheDocument()
   })
 
   it('says when nothing matches', async () => {

@@ -2,12 +2,12 @@ import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { messageOf } from '../api/client.ts'
 import { getAgentOptions, registerAgent, type AgentOptions, type AgentSecret } from '../api/agents.ts'
-import type { UserView } from '../api/users.ts'
 import { Alert } from '../components/Alert.tsx'
 import { SecretOnce } from '../components/SecretOnce.tsx'
-import { UserPicker } from '../components/UserPicker.tsx'
+import { UserPicker, type PickedUser } from '../components/UserPicker.tsx'
 import { redirectLines } from '../lib/forms.ts'
 import { useFieldErrors } from '../lib/useFieldErrors.tsx'
+import { useMay, useMe } from '../lib/me.ts'
 import { useLatest } from '../lib/useLatest.ts'
 
 const MAX_NAME = 100
@@ -66,8 +66,11 @@ export default function AgentNew() {
 
 function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (created: AgentSecret) => void }) {
   const { ids, errors, formError, busy, save, target, describedBy, errorFor } = useFieldErrors<Field>(FIELDS)
+  const me = useMe()
+  // A developer registers only agents of their own, and cannot search for people.
+  const anyOwner = useMay()('agents:register_any')
   const [name, setName] = useState('')
-  const [owner, setOwner] = useState<UserView | null>(null)
+  const [owner, setOwner] = useState<PickedUser | null>(anyOwner ? null : me)
   const [allowed, setAllowed] = useState<string[]>([])
   const [risky, setRisky] = useState<string[]>([])
   const [uris, setUris] = useState('')
@@ -79,10 +82,9 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
 
   function toggleAllowed(scope: string, on: boolean) {
     setAllowed((current) => (on ? [...current.filter((s) => s !== scope), scope] : current.filter((s) => s !== scope)))
-    if (!on) {
-      // A risky scope is always one of the allowed ones.
-      setRisky((current) => current.filter((s) => s !== scope))
-    }
+    // A risky scope is always one of the allowed ones; some are never without approval.
+    const asks = on && options.scopes.some((option) => option.name === scope && option.alwaysRisky)
+    setRisky((current) => [...current.filter((s) => s !== scope), ...(asks ? [scope] : [])])
   }
 
   async function submit(event: FormEvent) {
@@ -125,17 +127,27 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
         {errorFor('name')}
       </div>
 
-      <UserPicker
-        id={`${ids}-owner`}
-        label="Owner"
-        value={owner}
-        onChange={setOwner}
-        inputRef={target('ownerUserId')}
-        invalid={Boolean(errors.ownerUserId)}
-        describedBy={describedBy('ownerUserId')}
-      >
-        {errorFor('ownerUserId')}
-      </UserPicker>
+      {anyOwner ? (
+        <UserPicker
+          id={`${ids}-owner`}
+          label="Owner"
+          value={owner}
+          onChange={setOwner}
+          inputRef={target('ownerUserId')}
+          invalid={Boolean(errors.ownerUserId)}
+          describedBy={describedBy('ownerUserId')}
+        >
+          {errorFor('ownerUserId')}
+        </UserPicker>
+      ) : (
+        <div className="field">
+          <span className="label">Owner</span>
+          <p className="chosen">
+            <strong>{me.email}</strong> <span className="muted">You own the agents you register.</span>
+          </p>
+          {errorFor('ownerUserId')}
+        </div>
+      )}
 
       <fieldset aria-describedby={describedBy('allowedScopes')}>
         <legend>Allowed scopes (what it could ever do)</legend>
@@ -166,6 +178,7 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
               type="checkbox"
               ref={index === 0 ? target('riskyScopes') : undefined}
               checked={risky.includes(scope.name)}
+              disabled={scope.alwaysRisky}
               onChange={(event) =>
                 setRisky((current) =>
                   event.target.checked ? [...current, scope.name] : current.filter((s) => s !== scope.name),
@@ -173,7 +186,10 @@ function AgentForm({ options, onCreated }: { options: AgentOptions; onCreated: (
               }
             />
             <code>{scope.name}</code>
-            <span className="muted">— {scope.description}</span>
+            <span className="muted">
+              — {scope.description}
+              {scope.alwaysRisky && ' (always needs approval)'}
+            </span>
           </label>
         ))}
         {errorFor('riskyScopes')}

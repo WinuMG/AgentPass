@@ -14,6 +14,7 @@ import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
 import { SecretOnce } from '../components/SecretOnce.tsx'
 import { useConfirm } from '../lib/useConfirm.tsx'
+import { useMay } from '../lib/me.ts'
 import { useLatest } from '../lib/useLatest.ts'
 
 const STATUS_TEXT: Record<AgentView['status'], string> = {
@@ -25,6 +26,7 @@ const STATUS_TEXT: Record<AgentView['status'], string> = {
 
 /** AI agents: who owns each one, what it may do, which actions are risky, until when (FR-10). */
 export default function Agents() {
+  const may = useMay()
   const [message, setMessage] = useState<AlertMessage | null>(null)
   const [deleting, setDeleting] = useState<AgentView | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -103,9 +105,11 @@ export default function Agents() {
           <h1>Agents</h1>
           <p className="muted">AI agents with an owner, allowed scopes, risky scopes and an end date.</p>
         </div>
-        <Link className="button primary" to="/agents/new">
-          New agent
-        </Link>
+        {may('agents:register') && (
+          <Link className="button primary" to="/agents/new">
+            New agent
+          </Link>
+        )}
       </header>
 
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
@@ -187,28 +191,32 @@ export default function Agents() {
                     <code>{agent.clientId}</code>
                   </td>
                   <td className="row-actions">
-                    {agent.status === 'active' && (
-                      <button type="button" className="button" disabled={busyId !== null}
-                        aria-label={`Suspend ${agent.name}`} onClick={() => void change(agent, 'suspend')}>
-                        Suspend
-                      </button>
+                    {may('agents:manage') && (
+                      <>
+                        {agent.status === 'active' && (
+                          <button type="button" className="button" disabled={busyId !== null}
+                            aria-label={`Suspend ${agent.name}`} onClick={() => void change(agent, 'suspend')}>
+                            Suspend
+                          </button>
+                        )}
+                        {agent.status === 'suspended' && (
+                          <button type="button" className="button" disabled={busyId !== null}
+                            aria-label={`Activate ${agent.name}`} onClick={() => void change(agent, 'activate')}>
+                            Activate
+                          </button>
+                        )}
+                        {(agent.status === 'active' || agent.status === 'suspended') && (
+                          <button type="button" className="button" disabled={busyId !== null}
+                            aria-label={`Rotate secret of ${agent.name}`} onClick={() => void rotate(agent)}>
+                            Rotate secret
+                          </button>
+                        )}
+                        <button type="button" className="button danger" disabled={busyId !== null}
+                          aria-label={`Delete ${agent.name}`} onClick={() => setDeleting(agent)}>
+                          Delete
+                        </button>
+                      </>
                     )}
-                    {agent.status === 'suspended' && (
-                      <button type="button" className="button" disabled={busyId !== null}
-                        aria-label={`Activate ${agent.name}`} onClick={() => void change(agent, 'activate')}>
-                        Activate
-                      </button>
-                    )}
-                    {(agent.status === 'active' || agent.status === 'suspended') && (
-                      <button type="button" className="button" disabled={busyId !== null}
-                        aria-label={`Rotate secret of ${agent.name}`} onClick={() => void rotate(agent)}>
-                        Rotate secret
-                      </button>
-                    )}
-                    <button type="button" className="button danger" disabled={busyId !== null}
-                      aria-label={`Delete ${agent.name}`} onClick={() => setDeleting(agent)}>
-                      Delete
-                    </button>
                   </td>
                 </tr>
               ))}

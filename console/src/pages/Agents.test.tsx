@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { agent } from '../test/agents.ts'
-import { answerDialog, fakeServer, giveCsrfCookie, jsonResponse, renderApp } from '../test/helpers.tsx'
+import { answerDialog, fakeServer, giveCsrfCookie, jsonResponse, me, renderApp } from '../test/helpers.tsx'
 
 function rowOf(name: string): HTMLElement {
   return screen.getByRole('rowheader', { name }).closest('tr')!
@@ -27,6 +27,15 @@ describe('Agents page', () => {
     expect(within(helper).getByText('none')).toBeInTheDocument()
     expect(within(helper).getByText('Expired')).toBeInTheDocument()
     expect(within(helper).queryByRole('button', { name: /Suspend|Activate|Rotate/ })).not.toBeInTheDocument()
+  })
+
+  it('shows an auditor the agents without any button to change one', async () => {
+    fakeServer(() => jsonResponse(200, [agent()]), me('AUDITOR'))
+    renderApp('/agents')
+
+    await screen.findByRole('rowheader', { name: 'MediBot' })
+    expect(within(rowOf('MediBot')).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'New agent' })).not.toBeInTheDocument()
   })
 
   it('says when there are no agents', async () => {

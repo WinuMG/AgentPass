@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { leaveFor } from '../navigation.ts'
-import { fakeServer, giveCsrfCookie, jsonResponse, mockFetch, renderApp } from '../test/helpers.tsx'
+import { fakeServer, giveCsrfCookie, jsonResponse, me, mockFetch, renderApp } from '../test/helpers.tsx'
 
 vi.mock('../navigation.ts', () => ({ leaveFor: vi.fn<(url: string) => void>() }))
 
@@ -24,6 +24,30 @@ it('shows who is logged in, the way to the own account, and every page of the co
   ])
   expect(within(menu).getByRole('link', { name: 'Apps' })).toHaveAttribute('aria-current', 'page')
 })
+
+it.each([
+  ['DEVELOPER' as const, ['Overview', 'Agents']],
+  ['AUDITOR' as const, ['Overview', 'Users', 'Apps', 'Agents', 'Permissions given', 'Audit log']],
+])('shows a %s only the pages of that role', async (role, pages) => {
+  fakeServer(() => jsonResponse(200, []), me(role))
+  renderApp('/agents')
+
+  const menu = await screen.findByRole('navigation', { name: 'Console' })
+  expect(within(menu).getAllByRole('link').map((link) => link.textContent)).toEqual(pages)
+})
+
+it.each(['/users', '/apps', '/apps/new', '/consents', '/audit'])(
+  'says so when a developer opens %s, and asks the server for nothing',
+  async (address) => {
+    const calls = fakeServer(() => jsonResponse(200, []), me('DEVELOPER'))
+    renderApp(address)
+
+    expect(
+      await screen.findByRole('heading', { name: 'Your role does not include this page' }),
+    ).toBeInTheDocument()
+    expect(calls).toHaveLength(0)
+  },
+)
 
 it('logs out and goes to the login page', async () => {
   giveCsrfCookie()
@@ -64,8 +88,8 @@ it('opens and closes the menu of a phone, also with Escape', async () => {
   expect(screen.getByRole('button', { name: 'Open the menu' })).toHaveFocus()
 })
 
-it('shows no menu to someone who is not an administrator', async () => {
-  mockFetch(jsonResponse(403, { status: 403, code: 'not_admin', detail: 'Not an admin' }))
+it('shows no menu to someone without a role', async () => {
+  mockFetch(jsonResponse(403, { status: 403, code: 'forbidden', detail: 'No role' }))
   renderApp('/')
 
   expect(await screen.findByRole('heading')).toBeInTheDocument()

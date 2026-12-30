@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { agent } from '../test/agents.ts'
 import { app } from '../test/apps.ts'
-import { fakeServer, jsonResponse, renderApp, type Call } from '../test/helpers.tsx'
+import { fakeServer, jsonResponse, me, renderApp, type Call } from '../test/helpers.tsx'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const inDays = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString()
@@ -73,4 +73,13 @@ it('says what to do first when there is no agent yet', async () => {
   renderApp('/')
 
   expect(await screen.findByRole('link', { name: 'Register an agent' })).toHaveAttribute('href', '/agents/new')
+})
+
+it('asks only for what a developer may see', async () => {
+  const calls = fakeServer(answer, me('DEVELOPER'))
+  renderApp('/')
+
+  expect(await tile(/^Agents\s*2/)).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: /^(Blocked|Denied|Users\s*1|Apps)/ })).not.toBeInTheDocument()
+  expect(calls.map((call) => call.path)).toEqual(['/admin/api/agents'])
 })

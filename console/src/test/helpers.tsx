@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router'
 import { expect, vi } from 'vitest'
 import App from '../App.tsx'
-import type { UserView } from '../api/users.ts'
+import type { Me, Permission, UserView } from '../api/users.ts'
 
 /** A JSON answer like the server sends. Problems use application/problem+json. */
 export function jsonResponse(status: number, body?: unknown): Response {
@@ -38,11 +38,42 @@ export function account(overrides: Partial<UserView> = {}): UserView {
     emailVerified: true,
     createdAt: '2026-11-01T10:00:00Z',
     disabled: false,
-    admin: true,
+    roles: ['ADMIN'],
     totpEnabled: true,
     passkeyCount: 1,
     ...overrides,
   }
+}
+
+const DEVELOPER_MAY: Permission[] = ['console:use', 'agents:read', 'agents:register']
+const AUDITOR_MAY: Permission[] = [
+  'console:use',
+  'agents:read',
+  'agents:read_any',
+  'policies:read',
+  'users:read',
+  'apps:read',
+  'consents:read',
+  'keys:read',
+  'audit:read',
+]
+const ADMIN_MAY: Permission[] = [
+  ...AUDITOR_MAY,
+  'agents:register',
+  'agents:register_any',
+  'agents:manage',
+  'policies:manage',
+  'users:manage',
+  'roles:manage',
+  'apps:manage',
+  'consents:manage',
+  'keys:manage',
+]
+
+/** What GET /admin/api/me answers, for each role. */
+export function me(role: Me['roles'][number] = 'ADMIN'): Me {
+  const permissions = { ADMIN: ADMIN_MAY, DEVELOPER: DEVELOPER_MAY, AUDITOR: AUDITOR_MAY }[role]
+  return { id: account().id, email: account().email, roles: [role], permissions }
 }
 
 /** One request as the fake server sees it. */
@@ -55,15 +86,15 @@ export interface Call {
 }
 
 /**
- * A fake AgentPass: GET /admin/api/me is always this admin; every other request goes to the handler.
+ * A fake AgentPass: GET /admin/api/me is an administrator unless told otherwise; every other request goes to the handler.
  * Returns all calls so tests can check what was sent.
  */
-export function fakeServer(handler: (call: Call) => Response | Promise<Response>) {
+export function fakeServer(handler: (call: Call) => Response | Promise<Response>, who: Me = me()) {
   const calls: Call[] = []
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input), 'http://console.test')
     if (url.pathname === '/admin/api/me') {
-      return jsonResponse(200, account())
+      return jsonResponse(200, who)
     }
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined
     const call: Call = { method: init?.method ?? 'GET', path: url.pathname, url, init, body }
