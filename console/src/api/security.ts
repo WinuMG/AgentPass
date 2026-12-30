@@ -23,13 +23,17 @@ export const SECURITY_PAGE_SIZE = 20
 export const getSecuritySummary = (from: string, signal?: AbortSignal) =>
   adminGet<SecuritySummary>(`/security/summary?${new URLSearchParams({ from }).toString()}`, signal)
 
+/** @param period the one the summary answered (without `to`: until now), so the rows are the counted ones however long the page stays open */
 export function getSecurityEvents(
-  from: string,
+  { from, to }: { from: string; to?: string },
   type: string,
   page: number,
   signal?: AbortSignal,
 ): Promise<Page<AuditRow>> {
   const query = new URLSearchParams({ from, page: String(page), size: String(SECURITY_PAGE_SIZE) })
+  if (to) {
+    query.set('to', to)
+  }
   if (type) {
     query.set('type', type)
   }

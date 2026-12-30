@@ -31,6 +31,8 @@ const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle
 export default function Security() {
   const { params, update } = useListParams()
   const chosen = params.get('days')
+  // Trying again looks at the time until now, not until the first try.
+  const [tries, setTries] = useState(0)
   const days: Days = chosen !== null && chosen in PERIODS ? (chosen as Days) : '1'
   return (
     <section>
@@ -47,12 +49,12 @@ export default function Security() {
           </select>
         </label>
       </div>
-      <Report key={days} days={Number(days)} />
+      <Report key={`${days}-${tries}`} days={Number(days)} onRetry={() => setTries(tries + 1)} />
     </section>
   )
 }
 
-function Report({ days }: { days: number }) {
+function Report({ days, onRetry }: { days: number; onRetry: () => void }) {
   // One moment for the numbers and the links, so the audit log shows exactly what was counted.
   const [since] = useState(() => toLocalMinute(minutesAgo(days * 24 * 60)))
   const from = new Date(since).toISOString()
@@ -67,7 +69,7 @@ function Report({ days }: { days: number }) {
   return (
     <>
       {summary.error !== null ? (
-        <Alert tone="error" onRetry={summary.retry}>
+        <Alert tone="error" onRetry={onRetry}>
           {summary.error}
         </Alert>
       ) : (
@@ -132,19 +134,20 @@ function Report({ days }: { days: number }) {
           />
         </>
       )}
-      <Events from={from} />
+      {/* The rows that were counted; when counting failed, they still show on their own. */}
+      {(summary.result !== null || summary.error !== null) && <Events period={summary.result ?? { from }} />}
     </>
   )
 }
 
-function Events({ from }: { from: string }) {
+function Events({ period }: { period: { from: string; to?: string } }) {
   const { params, page, update, goToPage } = useListParams()
   const type = params.get('type') ?? ''
   const [error, setError] = useState<string | null>(null)
   const [tries, setTries] = useState(0)
   const { result: events, loading } = useLatest(
     JSON.stringify([type, page, tries]),
-    (signal) => getSecurityEvents(from, type, page, signal),
+    (signal) => getSecurityEvents(period, type, page, signal),
     (failure) => setError(messageOf(failure)),
   )
 
