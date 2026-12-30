@@ -69,7 +69,7 @@ before it acts, and does nothing without a clear yes. **If AgentPass is down, no
    | Answer | What the tool does |
    |---|---|
    | `allowed`, about this very token (`jti`) | Acts |
-   | `denied` | Nothing. The caller gets a plain reason ("This approval was already used") |
+   | `denied` | Nothing. The caller gets the reason in words and as data: `{"error": "token_inactive", "message": "..."}` |
    | `approval_required` | Nothing. The caller gets structured data: `{"error": "approval_required", "operation": {...}}`, so it can ask the person for exactly that |
    | `429` | Nothing. "Try again in 17 seconds" |
    | Anything else, or no answer in 5 seconds | Nothing |

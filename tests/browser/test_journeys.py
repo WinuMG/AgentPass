@@ -553,22 +553,32 @@ def test_21_the_admin_enables_an_account_and_resets_its_two_step_login(
 
 def test_22_the_admin_stops_an_agent_in_every_way(seed: SeedState, http: httpx.Client, console_url: str) -> None:
     page, name = story.admin_page, story.agent_name
-    code, verifier, _ = login_to(
-        story.user_page, seed.issuer, story.agent[0], MEDIBOT_REDIRECT, LOGIN_SCOPE, f"Allow {name} to act for you?"
-    )
-    form = {"grant_type": "authorization_code", "code": code, "redirect_uri": MEDIBOT_REDIRECT}
-    story.login = token(http, seed.issuer, story.agent, {**form, "code_verifier": verifier})
+
+    def log_in_again(allow: str | None) -> None:
+        code, verifier, _ = login_to(
+            story.user_page, seed.issuer, story.agent[0], MEDIBOT_REDIRECT, LOGIN_SCOPE, allow
+        )
+        form = {"grant_type": "authorization_code", "code": code, "redirect_uri": MEDIBOT_REDIRECT}
+        story.login = token(http, seed.issuer, story.agent, {**form, "code_verifier": verifier})
+
+    log_in_again(f"Allow {name} to act for you?")
     own = {"grant_type": "client_credentials"}
     delegated(http, seed, "doctors:read")
 
     page.goto(f"{console_url}/agents")
     page.get_by_role("button", name=f"Suspend {name}").click()
+    page.get_by_label("Reason").fill("Stopped by the browser test")
     say_yes(page, "Suspend")
     expect(page.get_by_text(f"{name} is suspended.")).to_be_visible()
     assert http.post(f"{seed.issuer}/token", data=own, auth=story.agent).status_code == 401
     page.get_by_role("button", name=f"Activate {name}").click()
     say_yes(page, "Activate")
     expect(page.get_by_text(f"{name} is active again.")).to_be_visible()
+    # The login from before the suspension stays dead; a new one works, and the permission is still there.
+    with pytest.raises(DemoError):
+        delegated(http, seed, "doctors:read")
+    log_in_again(None)
+    delegated(http, seed, "doctors:read")
 
     old_secret = story.agent
     page.get_by_role("button", name=f"Rotate secret of {name}").click()

@@ -50,11 +50,11 @@ from auth import AgentPassTokenVerifier, person_and_actor
 from data import CLINIC_TIME, MAX_ORDER_LINES, MAX_QUANTITY, BookingError, OrderError, Store
 from gate import McpGate, idempotency_key
 from policy import (
+    AGENTPASS_REFUSALS,
     Denied,
-    DeniedByAgentPass,
+    RefusedByAgentPass,
     approved_payment_problem,
     check_call,
-    decided_by_agentpass,
 )
 from scopes import protected_resource_metadata
 from settings import Settings, authorization_server_problem
@@ -73,25 +73,6 @@ class OrderLine(BaseModel):
     quantity: Annotated[int, Field(strict=True, ge=1, le=MAX_QUANTITY)]
 
 
-class ApprovalRequired(Exception):
-    """AgentPass says a person must approve this call first. `operation` is exactly what to ask approval for,
-    in this server's words: never what the AI made of it."""
-
-    def __init__(self, reason: str, operation: dict[str, Any] | None, nothing: str) -> None:
-        super().__init__(reason)
-        self.reason = reason
-        self.operation = operation
-        self.message = f"The user must approve this on their phone first; {nothing}"
-
-    def result(self) -> CallToolResult:
-        data = {"error": APPROVAL_REQUIRED, "reason": self.reason, "message": self.message}
-        if self.operation is not None:
-            data["operation"] = self.operation
-        return CallToolResult(
-            content=[TextContent(type="text", text=self.message)], structured_content=data, is_error=True
-        )
-
-
 def build_server(settings: Settings, store: Store, api: Any, now: Any = None) -> MCPServer:
     """The MCP server with its tools. `api` talks to AgentPass (agentpass_api.AgentPassApi or a test double);
     `now` lets tests fix the clock."""
@@ -105,22 +86,25 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
     )
 
     def tool(run: Callable[..., Any]) -> Callable[..., Any]:
-        """Adds a tool. When it needs the person's approval, the caller gets that as data it can act on."""
+        """Adds a tool. What AgentPass refused comes back as data the calling agent can act on."""
 
         @functools.wraps(run)
         async def answered(*args: Any, **kwargs: Any) -> Any:
             try:
                 return await run(*args, **kwargs)
-            except ApprovalRequired as needed:
-                return needed.result()
+            except RefusedByAgentPass as refused:
+                return CallToolResult(
+                    content=[TextContent(type="text", text=refused.message)],
+                    structured_content=refused.data(),
+                    is_error=True,
+                )
 
         return mcp.tool()(answered)
 
     @asynccontextmanager
     async def guarded(tool: str, arguments: dict[str, Any]) -> AsyncIterator[AccessToken]:
         """Runs one tool call: checks the policy, yields the token, reports a refusal to AgentPass, and logs
-        the call. A Denied raised by the tool itself (pay's own rules) is handled the same way; one that
-        AgentPass decided is not reported, because AgentPass has already written it down."""
+        the call. A Denied raised by the tool itself (pay's own rules) is handled the same way."""
         token = get_access_token()
         if token is None:
             raise ToolError("Not authenticated")
@@ -131,11 +115,10 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
             yield token
         except Denied as denied:
             outcome = "denied reason=" + denied.reason
-            if not isinstance(denied, DeniedByAgentPass):
-                await report_quietly(api, token, tool, denied.reason, denied.scope)
+            await report_quietly(api, token, tool, denied.reason, denied.scope)
             raise ToolError(denied.message) from None
-        except ApprovalRequired:
-            outcome = "approval_required"
+        except RefusedByAgentPass as refused:
+            outcome = "refused by AgentPass: " + refused.error
             raise
         except ToolError:
             outcome = "refused"
@@ -166,10 +149,11 @@ def build_server(settings: Settings, store: Store, api: Any, now: Any = None) ->
             raise ToolError(f"Too many calls: try again {wait}; {nothing}") from None
         if decision is None:
             raise ToolError(f"Could not confirm this call with AgentPass; {nothing}")
-        if decision.outcome == APPROVAL_REQUIRED:
-            raise ApprovalRequired(decision.reason, operation, nothing)
         if decision.outcome != ALLOWED:
-            raise decided_by_agentpass(decision.reason, nothing)
+            needed = decision.outcome == APPROVAL_REQUIRED
+            error = APPROVAL_REQUIRED if needed else decision.reason
+            words = AGENTPASS_REFUSALS.get(error, "AgentPass refused this call")
+            raise RefusedByAgentPass(error, f"{words}; {nothing}", operation if needed else None)
 
     @mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
     async def metadata(_: Request) -> JSONResponse:

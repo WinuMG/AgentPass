@@ -69,7 +69,8 @@ const path = (id: string) => `/agents/${encodeURIComponent(id)}`
 export const listAgents = (signal?: AbortSignal) => adminGet<AgentView[]>('/agents', signal)
 export const getAgentOptions = (signal?: AbortSignal) => adminGet<AgentOptions>('/agents/options', signal)
 export const registerAgent = (agent: NewAgent) => adminPost<AgentSecret>('/agents', agent)
-export const suspendAgent = (id: string) => adminPost(`${path(id)}/suspend`)
+/** The kill switch; the reason goes into the audit log. */
+export const suspendAgent = (id: string, reason: string) => adminPost(`${path(id)}/suspend`, { reason })
 export const activateAgent = (id: string) => adminPost(`${path(id)}/activate`)
 export const rotateAgentSecret = (id: string) => adminPost<AgentSecret>(`${path(id)}/secret`)
 export const deleteAgent = (id: string) => adminDelete(path(id))

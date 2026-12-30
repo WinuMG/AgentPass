@@ -113,10 +113,19 @@ def test_a_needed_approval_comes_back_as_data(client, make_token, store, api):
     result = response.json()["result"]
     assert result["isError"] is True
     assert result["structuredContent"]["error"] == "approval_required"
-    assert result["structuredContent"]["reason"] == "policy"
     assert "must approve this on their phone" in result["content"][0]["text"]
     assert store.appointments == []
     assert api.reports == []
+
+
+def test_a_dead_token_comes_back_as_data_so_the_agent_can_get_a_new_one(client, make_token, api):
+    api.answer = Decision("denied", "token_inactive")
+
+    result = call(client, make_token(scope="doctors:read"), "search_doctors").json()["result"]
+
+    assert result["isError"] is True
+    assert result["structuredContent"]["error"] == "token_inactive"
+    assert set(result["structuredContent"]) == {"error", "message"}
 
 
 def test_the_connections_to_agentpass_are_closed_at_the_end(settings, patched_jwks, store, api):

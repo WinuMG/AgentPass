@@ -3,7 +3,9 @@
 How a tool call works (an "interceptor" wraps every call the AI makes):
 1. Look up the scope the tool needs (TOOL_SCOPES, the same map as medibot/mcp-server/scopes.py).
 2. Get the delegated token for that scope (tokens.py) and send it as `Authorization: Bearer ...`.
-3. HTTP 401 (the token expired or was revoked): forget that token, exchange again, retry once.
+3. HTTP 401 (the token expired) or the answer `token_inactive` (AgentPass no longer accepts it: the agent was
+   suspended, or the person ended the permission): forget that token, exchange again, retry once. When the login
+   itself is dead too, the exchange says so and the person has to log in again (tokens.LoginRequired).
    HTTP 403 (not allowed): no retry; the AI is told it may not do this.
    Anything the tool server refuses comes back to the AI as an error message, so it can explain; it never crashes
    the chat. When the connection broke after the call was sent, the message says the result is unknown: it never
@@ -115,6 +117,15 @@ def tool_data(result: CallToolResult) -> dict[str, Any]:
         except ValueError:
             return {}
     return data if isinstance(data, dict) else {}
+
+
+def refused_with(result: Any) -> str | None:
+    """AgentPass's word for refusing this call ("token_inactive"), as the tool server passes it on."""
+    if not isinstance(result, CallToolResult) or not result.isError:
+        return None
+    data = result.structuredContent
+    error = data.get("error") if isinstance(data, dict) else None
+    return error if isinstance(error, str) else None
 
 
 def never_sent(error: BaseException) -> bool:
@@ -249,6 +260,10 @@ class MediBotTools:
                     raise
                 LOG.info("tool=%s outcome=%s", request.name, "unknown" if outcome_unknown(error) else "refused")
                 return error_result(message)
+            if refused_with(result) == "token_inactive" and attempt == 1:
+                # Nothing was done: the tool server asks AgentPass before it acts.
+                self.tokens.forget(session, scope)
+                continue
             if request.name == "order_medicine":
                 self._remember_order(session, result)
             return result

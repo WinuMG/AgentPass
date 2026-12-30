@@ -12,7 +12,6 @@ pay has a further rule: the approval must name exactly the order being paid (app
 
 These are the rules this server can check by itself. After them every tool asks AgentPass, which knows what a
 token cannot say: whether the agent, the consent and the approval are still good (server.py).
-decided_by_agentpass turns its refusal into words.
 """
 
 from __future__ import annotations
@@ -31,6 +30,7 @@ NOT_OWN_RECORD = "You can only see your own record"
 
 # What the caller is told for each reason AgentPass gives.
 AGENTPASS_REFUSALS = {
+    "approval_required": "The user must approve this on their phone first",
     "token_inactive": "This token is no longer valid: the permission was ended, or the agent was suspended",
     "approval_used": "This approval was already used: ask the user to approve it again",
     "approval_mismatch": "The approval on the phone was for something else",
@@ -52,15 +52,22 @@ class Denied(Exception):
         self.scope = scope
 
 
-class DeniedByAgentPass(Denied):
-    """A call AgentPass refused. It has written its own audit row, so this server does not report it again."""
+class RefusedByAgentPass(Exception):
+    """AgentPass did not say yes. It has written its own audit row, so this server does not report the call
+    again. The caller gets `data()`, so an agent can act on it: ask the person for exactly `operation`, or get
+    a new token."""
 
+    def __init__(self, error: str, message: str, operation: dict[str, Any] | None = None) -> None:
+        super().__init__(error)
+        self.error = error
+        self.message = message
+        self.operation = operation
 
-def decided_by_agentpass(reason: str, nothing: str) -> DeniedByAgentPass:
-    """AgentPass's refusal in words; `nothing` says what did not happen ("nothing was booked")."""
-    return DeniedByAgentPass(
-        reason, f"{AGENTPASS_REFUSALS.get(reason, 'AgentPass refused this call')}; {nothing}"
-    )
+    def data(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"error": self.error, "message": self.message}
+        if self.operation is not None:
+            data["operation"] = self.operation
+        return data
 
 
 def check_call(tool: str, arguments: Any, token: AccessToken) -> None:

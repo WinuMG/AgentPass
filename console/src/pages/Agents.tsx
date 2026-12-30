@@ -6,13 +6,13 @@ import {
   deleteAgent,
   listAgents,
   rotateAgentSecret,
-  suspendAgent,
   type AgentSecret,
   type AgentView,
 } from '../api/agents.ts'
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
 import { SecretOnce } from '../components/SecretOnce.tsx'
+import { SuspendDialog } from '../components/SuspendDialog.tsx'
 import { useConfirm } from '../lib/useConfirm.tsx'
 import { useMay } from '../lib/me.ts'
 import { useLatest } from '../lib/useLatest.ts'
@@ -29,6 +29,7 @@ export default function Agents() {
   const may = useMay()
   const [message, setMessage] = useState<AlertMessage | null>(null)
   const [deleting, setDeleting] = useState<AgentView | null>(null)
+  const [suspending, setSuspending] = useState<AgentView | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   // A new secret lives only here, in memory, until "I have saved it" (or leaving the page) drops it.
   const [rotated, setRotated] = useState<AgentSecret | null>(null)
@@ -39,27 +40,20 @@ export default function Agents() {
     setMessage({ tone: 'error', text: messageOf(error) }),
   )
 
-  async function change(agent: AgentView, action: 'suspend' | 'activate') {
-    const question =
-      action === 'suspend'
-        ? {
-            title: `Suspend ${agent.name}?`,
-            text: 'It stops at once: no new tokens, and the tokens it has stop working. You can activate it again.',
-            yes: 'Suspend',
-            danger: true,
-          }
-        : { title: `Activate ${agent.name} again?`, text: 'It can act for its users again at once.', yes: 'Activate' }
+  async function activate(agent: AgentView) {
+    const question = {
+      title: `Activate ${agent.name} again?`,
+      text: 'It can act for its users again. Tokens and approvals from before stay dead: users log in to it again.',
+      yes: 'Activate',
+    }
     if (busyId !== null || !(await ask(question))) {
       return
     }
     setBusyId(agent.id)
     setMessage(null)
     try {
-      await (action === 'suspend' ? suspendAgent(agent.id) : activateAgent(agent.id))
-      setMessage({
-        tone: 'success',
-        text: action === 'suspend' ? `${agent.name} is suspended.` : `${agent.name} is active again.`,
-      })
+      await activateAgent(agent.id)
+      setMessage({ tone: 'success', text: `${agent.name} is active again.` })
       setReloads((count) => count + 1)
     } catch (error) {
       setMessage({ tone: 'error', text: messageOf(error) })
@@ -195,13 +189,13 @@ export default function Agents() {
                       <>
                         {agent.status === 'active' && (
                           <button type="button" className="button" disabled={busyId !== null}
-                            aria-label={`Suspend ${agent.name}`} onClick={() => void change(agent, 'suspend')}>
+                            aria-label={`Suspend ${agent.name}`} onClick={() => setSuspending(agent)}>
                             Suspend
                           </button>
                         )}
                         {agent.status === 'suspended' && (
                           <button type="button" className="button" disabled={busyId !== null}
-                            aria-label={`Activate ${agent.name}`} onClick={() => void change(agent, 'activate')}>
+                            aria-label={`Activate ${agent.name}`} onClick={() => void activate(agent)}>
                             Activate
                           </button>
                         )}
@@ -226,6 +220,17 @@ export default function Agents() {
       )}
 
       {dialog}
+      {suspending && (
+        <SuspendDialog
+          agent={suspending}
+          onClose={() => setSuspending(null)}
+          onSuspended={() => {
+            setMessage({ tone: 'success', text: `${suspending.name} is suspended.` })
+            setSuspending(null)
+            setReloads((count) => count + 1)
+          }}
+        />
+      )}
       {deleting && (
         <ConfirmDeleteDialog
           title={`Delete ${deleting.name}?`}
