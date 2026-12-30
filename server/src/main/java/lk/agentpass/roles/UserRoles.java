@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementSetter;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,12 +40,9 @@ public class UserRoles {
         if (userIds.isEmpty()) {
             return found;
         }
-        jdbc.query(connection -> {
-            var statement = connection.prepareStatement(
-                    "select user_id, role from user_roles where user_id = any (?)");
-            statement.setArray(1, connection.createArrayOf("uuid", userIds.toArray()));
-            return statement;
-        }, rs -> {
+        PreparedStatementSetter ids = statement -> statement.setArray(1,
+                statement.getConnection().createArrayOf("uuid", userIds.toArray()));
+        jdbc.query("select user_id, role from user_roles where user_id = any (?)", ids, rs -> {
             found.computeIfAbsent(rs.getObject("user_id", UUID.class), id -> EnumSet.noneOf(Role.class))
                     .add(Role.valueOf(rs.getString("role")));
         });
