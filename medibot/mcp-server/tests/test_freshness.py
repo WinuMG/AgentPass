@@ -114,8 +114,50 @@ def test_a_needed_approval_comes_back_as_data(client, make_token, store, api):
     assert result["isError"] is True
     assert result["structuredContent"]["error"] == "approval_required"
     assert "must approve this on their phone" in result["content"][0]["text"]
+    # Exactly what a person must approve, from the clinic's own list: the caller sent only an id and a time.
+    assert result["structuredContent"]["operation"] == {
+        "type": "appointment",
+        "doctor_id": "dr-perera",
+        "doctor": "Dr. Anil Perera",
+        "starts_at": "2026-12-21T09:00:00+05:30",
+    }
     assert store.appointments == []
     assert api.reports == []
+
+
+def test_an_approved_booking_must_be_for_this_doctor_and_time(client, make_token, store, api):
+    approved = {
+        "type": "appointment",
+        "doctor_id": "dr-perera",
+        "doctor": "Dr. Anil Perera",
+        "starts_at": "2026-12-21T09:00:00+05:30",
+    }
+    token = make_token(scope="appointments:book", single_use=True, authorization_details=[approved])
+
+    other_time = result_of(
+        call(client, token, "book_appointment", BOOKING | {"date_time": "2026-12-21T09:30"})
+    )
+    assert "was for something else" in other_time["error"]
+    assert store.appointments == []
+
+    assert result_of(call(client, token, "book_appointment", BOOKING))["doctor_id"] == "dr-perera"
+    again = result_of(call(client, token, "book_appointment", BOOKING | {"date_time": "2026-12-21T09:30"}))
+    assert "error" in again
+    assert len(store.appointments) == 1
+
+
+@pytest.mark.parametrize(
+    ("reason", "words"),
+    [
+        ("policy_time_window", "at this time of day"),
+        ("policy_scope_restriction", "does not allow this agent"),
+    ],
+)
+def test_a_rule_of_the_administrator_is_explained(use_tool, store, api, reason, words):
+    api.answer = Decision("denied", reason)
+
+    assert words in use_tool("book_appointment")["error"]
+    assert_nothing_done(store)
 
 
 def test_a_dead_token_comes_back_as_data_so_the_agent_can_get_a_new_one(client, make_token, api):

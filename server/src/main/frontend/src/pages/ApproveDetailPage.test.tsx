@@ -14,6 +14,7 @@ const PAYMENT: Approval = {
   expiresAt: '2026-12-09T10:02:00Z',
   secondsLeft: 95,
   payment: null,
+  appointment: null,
 }
 const OPTIONS = { challenge: 'AQID', rpId: 'localhost', userVerification: 'required' }
 
@@ -69,6 +70,27 @@ describe('ApproveDetailPage', () => {
     expect(screen.getByText('Order number').parentElement).toHaveTextContent('ord-7f3a')
     // The agent's own sentence stays readable too.
     expect(screen.getByText('In its own words').parentElement).toHaveTextContent('Pay LKR 2,500 to City Pharmacy')
+  })
+
+  it('shows the exact doctor and the clinic\'s own time of a booking, also on a phone in another time zone', async () => {
+    server(() =>
+      jsonResponse(200, {
+        ...PAYMENT,
+        bindingMessage: 'Book Dr. Anil Perera on 11 Jan 2027 at 23:30',
+        scopes: [{ name: 'appointments:book', description: 'Book appointments', risky: true }],
+        appointment: { doctor: 'Dr. Anil Perera', startsAt: '2027-01-11T23:30:00+05:30' },
+      }),
+    )
+    renderApp('/approve/req-1')
+
+    expect(await screen.findByText('Dr. Anil Perera')).toHaveClass('booking-doctor')
+    expect(screen.getByText('23:30')).toHaveClass('amount')
+    expect(screen.getByText('Monday, 11 January 2027').parentElement).toHaveTextContent(/^on Monday, 11 January 2027$/)
+    expect(screen.getByText('Time zone').parentElement).toHaveTextContent("The clinic's own time (UTC+05:30)")
+    expect(screen.getByText('In its own words').parentElement).toHaveTextContent(
+      'Book Dr. Anil Perera on 11 Jan 2027 at 23:30',
+    )
+    expect(screen.queryByText('Order number')).not.toBeInTheDocument()
   })
 
   it('never rounds an amount or shortens a payee', async () => {

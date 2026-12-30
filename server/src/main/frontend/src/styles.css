@@ -939,6 +939,12 @@ button.danger {
   font-size: var(--t-lg);
 }
 
+.booking-doctor {
+  font-size: var(--t-xl);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
 .approval-details h2 {
   margin: var(--s5) 0 0;
   font-size: var(--t-md);
