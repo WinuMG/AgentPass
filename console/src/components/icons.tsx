@@ -68,6 +68,17 @@ export const ShieldCheckIcon = (props: IconProps) => (
   </Icon>
 )
 
+export const RulesIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4 7h9" />
+    <path d="M19 7h1" />
+    <circle cx="16" cy="7" r="3" />
+    <path d="M4 17h1" />
+    <path d="M11 17h9" />
+    <circle cx="8" cy="17" r="3" />
+  </Icon>
+)
+
 export const ListIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M8 6h13" />

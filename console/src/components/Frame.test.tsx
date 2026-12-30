@@ -19,6 +19,7 @@ it('shows who is logged in, the way to the own account, and every page of the co
     'Users',
     'Apps',
     'Agents',
+    'Policies',
     'Permissions given',
     'Audit log',
   ])
@@ -27,7 +28,7 @@ it('shows who is logged in, the way to the own account, and every page of the co
 
 it.each([
   ['DEVELOPER' as const, ['Overview', 'Agents']],
-  ['AUDITOR' as const, ['Overview', 'Users', 'Apps', 'Agents', 'Permissions given', 'Audit log']],
+  ['AUDITOR' as const, ['Overview', 'Users', 'Apps', 'Agents', 'Policies', 'Permissions given', 'Audit log']],
 ])('shows a %s only the pages of that role', async (role, pages) => {
   fakeServer(() => jsonResponse(200, []), me(role))
   renderApp('/agents')
@@ -36,7 +37,7 @@ it.each([
   expect(within(menu).getAllByRole('link').map((link) => link.textContent)).toEqual(pages)
 })
 
-it.each(['/users', '/apps', '/apps/new', '/consents', '/audit'])(
+it.each(['/users', '/apps', '/apps/new', '/policies', '/policies/new', '/consents', '/audit'])(
   'says so when a developer opens %s, and asks the server for nothing',
   async (address) => {
     const calls = fakeServer(() => jsonResponse(200, []), me('DEVELOPER'))

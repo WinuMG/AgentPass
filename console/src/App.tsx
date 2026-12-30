@@ -4,6 +4,7 @@ import type { Permission } from './api/users.ts'
 import { AdminGate } from './components/AdminGate.tsx'
 import { Frame } from './components/Frame.tsx'
 import { MeContext, useMay } from './lib/me.ts'
+import AgentDetail from './pages/AgentDetail.tsx'
 import AgentNew from './pages/AgentNew.tsx'
 import Agents from './pages/Agents.tsx'
 import AppEdit from './pages/AppEdit.tsx'
@@ -13,6 +14,8 @@ import Audit from './pages/Audit.tsx'
 import Consents from './pages/Consents.tsx'
 import NotAllowed from './pages/NotAllowed.tsx'
 import Overview from './pages/Overview.tsx'
+import Policies from './pages/Policies.tsx'
+import PolicyForm from './pages/PolicyForm.tsx'
 import Users from './pages/Users.tsx'
 
 export default function App() {
@@ -29,6 +32,10 @@ export default function App() {
               <Route path="apps/:id/edit" element={only('apps:manage', <AppEdit />)} />
               <Route path="agents" element={only('agents:read', <Agents />)} />
               <Route path="agents/new" element={only('agents:register', <AgentNew />)} />
+              <Route path="agents/:id" element={only('agents:read', <AgentDetail />)} />
+              <Route path="policies" element={only('policies:read', <Policies />)} />
+              <Route path="policies/new" element={only('policies:manage', <PolicyForm />)} />
+              <Route path="policies/:id" element={only('policies:manage', <PolicyForm />)} />
               <Route path="consents" element={only('consents:read', <Consents />)} />
               <Route path="audit" element={only('audit:read', <Audit />)} />
               <Route path="*" element={<Navigate to="/" replace />} />
