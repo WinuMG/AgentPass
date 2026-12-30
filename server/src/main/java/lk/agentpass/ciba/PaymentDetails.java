@@ -53,8 +53,7 @@ public record PaymentDetails(String orderId, long amount, String currency, Strin
             return DetailsJson.invalid("currency must be LKR");
         }
         String payee = DetailsJson.text(payment, "payee");
-        Optional<String> checked = payee == null ? Optional.empty() : PlainText.check(payee, MAX_PAYEE_LENGTH);
-        if (checked.isEmpty() || !checked.get().equals(payee)) {
+        if (!DetailsJson.isPlain(payee, MAX_PAYEE_LENGTH)) {
             return DetailsJson.invalid("payee must be at most " + MAX_PAYEE_LENGTH
                     + " letters, digits, spaces and simple punctuation, without spaces around it");
         }

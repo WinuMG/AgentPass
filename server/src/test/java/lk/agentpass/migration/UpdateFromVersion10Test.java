@@ -78,6 +78,24 @@ class UpdateFromVersion10Test {
                 .isEqualTo(1);
     }
 
+    @Test
+    void thereAreNoPoliciesAtFirstAndADeletedAgentTakesItsAssignmentsAway() {
+        UUID owner = user("owner@example.com", false);
+        agent("medibot", owner, "{doctors:read}", "{}");
+
+        update();
+
+        assertThat(jdbc.queryForObject("select count(*) from policies", Integer.class)).isZero();
+        jdbc.update("insert into policies (name, type, config, created_by) values ('Hours', 'TIME_WINDOW', '{}', ?)",
+                owner);
+        jdbc.update("insert into agent_policies select p.id, a.id from policies p, agents a");
+        // Version 1.0, started again on this database, can still delete the agent and its owner.
+        jdbc.update("delete from clients where id = 'medibot'");
+        jdbc.update("delete from users where id = ?", owner);
+        assertThat(jdbc.queryForObject("select count(*) from agent_policies", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select applies_to_all from policies", Boolean.class)).isFalse();
+    }
+
     private void agent(String clientId, UUID owner, String allowed, String risky) {
         jdbc.update("insert into clients (id, name, type, allowed_scopes) values (?, ?, 'public', ?::text[])", clientId,
                 clientId, allowed);

@@ -60,15 +60,24 @@ public enum AuditEventType {
     // Apps that registered themselves (POST /register; client_id says which, ip where from)
     CLIENT_REGISTERED("client.registered", Set.of("client_name", "auth_method", "grant_types")),
 
+    // Policies (user_id is the admin). before and after: everything the policy said, so the log still makes sense after
+    // later changes.
+    POLICY_CREATED("policy.created", Set.of("policy_id", "after")),
+    POLICY_CHANGED("policy.changed", Set.of("policy_id", "before", "after")),
+    POLICY_RETIRED("policy.retired", Set.of("policy_id", "before")),
+
     // At a trusted API: decided by AgentPass before the tool acts (POST /internal/api/tool-authorizations), or refused
     // by the API itself and reported (POST /audit/events). user_id and agent_id come from the token the API was shown;
     // reported_by is the API that asked or sent it; the scope the tool needs is in scopes.
     /** tool: the tool it was about to run, after every check passed. */
     MCP_ACCESS_GRANTED("mcp.access_granted", Set.of("tool", "reported_by")),
-    /** tool: the tool it refused; reason: a short fixed word such as not_own_record or token_inactive. */
-    MCP_ACCESS_DENIED("mcp.access_denied", Set.of("tool", "reason", "reported_by")),
+    /**
+     * tool: the tool it refused; reason: a short fixed word such as not_own_record or token_inactive; policy_id: the
+     * policy that said no, if one did.
+     */
+    MCP_ACCESS_DENIED("mcp.access_denied", Set.of("tool", "reason", "reported_by", "policy_id")),
     /** The tool did nothing yet: a person must approve this one action first. reason: which rule asks for it. */
-    MCP_APPROVAL_REQUIRED("mcp.approval_required", Set.of("tool", "reason", "reported_by")),
+    MCP_APPROVAL_REQUIRED("mcp.approval_required", Set.of("tool", "reason", "reported_by", "policy_id")),
 
     // Admins (user_id is the account acted on; admin_id says who acted)
     ADMIN_CLIENT_CREATED("admin.client_created", Set.of("admin_id")),

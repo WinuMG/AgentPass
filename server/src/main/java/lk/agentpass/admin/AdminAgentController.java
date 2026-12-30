@@ -1,6 +1,7 @@
 package lk.agentpass.admin;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +16,7 @@ import lk.agentpass.agents.AgentService.Registered;
 import lk.agentpass.agents.AgentService;
 import lk.agentpass.config.ResourceServers;
 import lk.agentpass.oauth.ScopeDescriptions;
+import lk.agentpass.policy.PolicyService;
 import lk.agentpass.roles.Permission;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.http.CacheControl;
@@ -26,6 +28,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 /**
  * AI agents in the admin console (FR-10). {@link AdminGuard} has already checked the caller.
@@ -34,8 +37,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>{@code GET /admin/api/agents/options}: the scopes an agent can have, and which of them can be risky.</li>
  *   <li>{@code GET /admin/api/agents}: every agent with its owner and status; a developer gets only the agents they
  *       own. Never a secret or its hash.</li>
- *   <li>{@code GET /admin/api/agents/{id}}: one agent. Somebody else's agent is 404 to a developer, exactly like one
- *       that does not exist.</li>
+ *   <li>{@code GET /admin/api/agents/{id}}: one agent, and the policies for it. Somebody else's agent is
+ *       404 to a developer, exactly like one that does not exist.</li>
  *   <li>{@code POST /admin/api/agents}: 201 {@code {agent, clientSecret}}; the secret is shown only here.</li>
  *   <li>{@code POST /admin/api/agents/{id}/suspend} with {@code {reason}}, {@code .../activate}: 204; 409
  *       {@code agent_expired}, {@code agent_revoked}. Everything the agent held before a suspension stays dead.</li>
@@ -50,8 +53,10 @@ public class AdminAgentController {
     private final AgentService service;
 
     private final ResourceServers resources;
+    private final PolicyService policies;
 
-    public AdminAgentController(AgentService service, ResourceServers resources) {
+    public AdminAgentController(AgentService service, ResourceServers resources, PolicyService policies) {
+        this.policies = policies;
         this.service = service;
         this.resources = resources;
     }
@@ -81,7 +86,14 @@ public class AdminAgentController {
         ConsoleUser caller = AdminGuard.currentUser(request);
         Optional<AgentView> agent = service.get(id)
                 .filter(found -> caller.may(Permission.AGENTS_READ_ANY) || caller.id().equals(found.ownerUserId()));
-        return agent.isPresent() ? ResponseEntity.ok(agent.get()) : answer(Outcome.NOT_FOUND);
+        return agent.isPresent() ? ResponseEntity.ok(detail(agent.get())) : answer(Outcome.NOT_FOUND);
+    }
+
+    private AgentDetail detail(AgentView agent) {
+        return new AgentDetail(agent, policies.forAgent(agent.id()).stream()
+                .map(policy -> new AgentPolicy(policy.id(), policy.name(), policy.type().name(), policy.config(),
+                        policy.appliesToAll(), policy.enabled(), policy.readable()))
+                .toList());
     }
 
     @PostMapping("/admin/api/agents")
@@ -145,6 +157,15 @@ public class AdminAgentController {
             case EXPIRED -> ApiProblems.problem(HttpStatus.CONFLICT, "agent_expired",
                     "This agent's permission has ended; register it again with a new end date");
         };
+    }
+
+    /** An agent, all its fields, with what else its page shows. */
+    record AgentDetail(@JsonUnwrapped AgentView agent, List<AgentPolicy> policies) {
+    }
+
+    /** A policy as the agent's owner may see it too: not the other agents it is for. */
+    record AgentPolicy(UUID id, String name, String type, JsonNode config, boolean appliesToAll, boolean enabled,
+            boolean readable) {
     }
 
     /** @param reason why the agent is stopped; kept in the audit log */
