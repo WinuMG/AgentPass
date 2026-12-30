@@ -128,8 +128,9 @@ Nothing is ever allowed because a check could not be made. Each row was tried on
 |---|---|---|
 | Redis | Logged-in pages, agents' tokens, `/userinfo` and `/introspect` answer `503` within about 4 seconds. An app's own token (client credentials) still works | Works again within seconds; logins are kept if Redis kept its data |
 | Redis is full (`maxmemory` reached) | What must write to Redis answers `503`: logins and wrong app passwords, for example. A copy of AgentPass that starts now stops with "OOM command not allowed" | Works again as soon as Redis has memory; start the stopped copy again |
-| PostgreSQL | Everything that needs it answers `503` within about 5 seconds. `/jwks.json` still answers, so other APIs keep checking tokens. MediBot's tools refuse to book, order, pay or read a record, because they cannot record it | Works again within about 15 seconds |
+| PostgreSQL | Everything that needs it answers `503` within about 5 seconds. `/jwks.json` still answers, so other APIs keep checking tokens. No MediBot tool acts, because AgentPass cannot say yes | Works again within about 15 seconds |
 | One copy of AgentPass | The other copy carries on, with the same logins and tokens | The copy joins again by itself |
+| Every copy of AgentPass | No MediBot tool acts, not even a search. The tool server waits a few seconds and says that it could not confirm the call | Works again as soon as one copy is back. Agents and people need no new login |
 | The MediBot tool server | MediBot says it cannot do that right now | Works again when it is back |
 
 `503` answers carry `Retry-After: 5`, and the log line is `... refused, PostgreSQL or Redis is not available`. The readiness
@@ -164,6 +165,22 @@ account can log in, and `/jwks.json` shows the same `kid` as before.
 
 Upgrade by changing the image tag. Copies are replaced one at a time and finish the requests they are working on.
 
-Take a backup first: database changes go forward only. `V15` (this release) only adds an empty column, so the version before
-it keeps running on the new schema and `helm rollback` is enough. When a later version changes more than that, going back
-means restoring the backup.
+Take a backup first: database changes go forward only. `V16` to `V19` (version 1.1) only add tables and one column, so version
+1.0 keeps running on the new schema and starting its images again is enough. When a later version changes more than that,
+going back means restoring the backup.
+
+**From 1.0 to 1.1**, in a short maintenance window and in this order: AgentPass, tool server, MediBot, console.
+
+- **The people who use an agent log in to it once again.** Tokens of agents and waiting approvals from version 1.0 stop
+  working, because they do not carry the agent's number (ADR 0008). Logins to AgentPass itself are kept.
+- **The tool server** has two settings less: remove `INTROSPECT_TOOLS` and `INTROSPECTION_URL`. It needs `CLIENT_SECRET`
+  now, because every tool asks AgentPass first. The chart's ingress does not publish that address (`/internal`), so a tool
+  server in the same cluster asks the service directly:
+  `TOOL_AUTHORIZATION_URL=http://<release>-agentpass.<namespace>.svc:8080/internal/api/tool-authorizations` with
+  `ALLOW_CLUSTER_HTTP=true`. This traffic is not encrypted unless your cluster does it. A tool server outside the cluster
+  needs its own private https way to that service.
+- **Every tool of your own** must be listed under `agentpass.resources[].actions` with the permission it needs. One that is
+  not listed is refused.
+- **Agents that may pay** now always ask for an approval. The update adds this to agents that were registered without it.
+- **Every administrator stays one.** Going back to 1.0 keeps administrators; the roles developer and auditor, policies and
+  limits do not exist there, so an agent is then no longer held back by them.

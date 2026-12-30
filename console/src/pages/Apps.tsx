@@ -4,6 +4,7 @@ import { messageOf } from '../api/client.ts'
 import { deleteClient, listClients, type ClientView } from '../api/clients.ts'
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
+import { ScrollArea } from '../components/ScrollArea.tsx'
 import { useMay } from '../lib/me.ts'
 import { useLatest } from '../lib/useLatest.ts'
 
@@ -87,7 +88,7 @@ export default function Apps() {
         </p>
       )}
       {shown !== null && shown.length > 0 && (
-        <div className="table-wrap">
+        <ScrollArea label="Apps">
           <table>
             <thead>
               <tr>
@@ -161,7 +162,7 @@ export default function Apps() {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollArea>
       )}
 
       {deleting && (

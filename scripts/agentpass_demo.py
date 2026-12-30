@@ -51,6 +51,11 @@ class SeedState:
     nimal: Account
     admin: Account
     admin_totp_secret: str = ""
+    # Their login needs a 2-step code too, like every login to the console.
+    developer: Account | None = None
+    developer_totp_secret: str = ""
+    auditor: Account | None = None
+    auditor_totp_secret: str = ""
     agent_id: str = ""
     agent_client_id: str = ""
     agent_client_secret: str = ""
@@ -64,7 +69,8 @@ class SeedState:
         if not path.exists():
             raise DemoError(f"{path.relative_to(ROOT)} is missing: run `uv run python scripts/seed_demo.py` first")
         data = json.loads(path.read_text(encoding="utf-8"))
-        accounts = {name: Account(**data.pop(name)) for name in ("kasun", "nimal", "admin")}
+        people = ("kasun", "nimal", "admin", "developer", "auditor")
+        accounts = {name: Account(**data.pop(name)) for name in people if data.get(name)}
         return cls(**data, **accounts)
 
 
@@ -121,6 +127,9 @@ class Browser:
 
     def post(self, path: str, body: Any = None) -> httpx.Response:
         return self.http.post(path, json=body, headers=self.csrf())
+
+    def put(self, path: str, body: Any) -> httpx.Response:
+        return self.http.put(path, json=body, headers=self.csrf())
 
     def signup(self, account: Account) -> bool:
         """True when the account was made now, False when it already existed."""

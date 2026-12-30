@@ -315,6 +315,9 @@
                                         <include>lk.agentpass.authn.totp</include>
                                         <include>lk.agentpass.delegation</include>
                                         <include>lk.agentpass.ciba</include>
+                                        <include>lk.agentpass.admission</include>
+                                        <include>lk.agentpass.policy</include>
+                                        <include>lk.agentpass.roles</include>
                                     </includes>
                                     <limits>
                                         <limit>

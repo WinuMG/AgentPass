@@ -9,13 +9,16 @@ The audit log can never be deleted (a database trigger refuses it), so each demo
 
 What it does, through AgentPass's own APIs (so every step is checked and audited like a real one):
 1. Checks AgentPass is up and knows the medibot-mcp client (only the dev profile registers it).
-2. Signs up Kasun and Nimal (the patients) and an admin. An account that exists already is kept.
+2. Signs up Kasun and Nimal (the patients), an admin, a developer and an auditor. An account that exists already is
+   kept.
 3. Makes the admin an administrator: the one step done in SQL, because no API may do it (README, "Admin console").
 4. Logs the admin in with a 2-step code (turning 2-step login on the first time): the admin API needs a strong
    login.
 5. Registers MediBot as an AI agent of Kasun's (or keeps the one from the last run).
-6. Writes what the other parts need, all git-ignored:
-   - scripts/.demo-seed.json   accounts, passwords, the admin's 2-step secret, MediBot's client: for tests/e2e
+6. Gives the developer and the auditor their roles, and turns on their 2-step login.
+7. Adds the policy "A person approves every booking" for MediBot, switched off: the demo switches it on.
+8. Writes what the other parts need, all git-ignored:
+   - scripts/.demo-seed.json   accounts, passwords, 2-step secrets, MediBot's client: for tests/e2e
    - medibot/agent/.env        MediBot's client id and secret (other lines, such as the API key, are kept)
    - scripts/demo-env.ps1      the tool server's settings, PATIENT_LINKS with Kasun's and Nimal's account ids
    - deploy/.env.demo          the same, for the tool server in a container (deploy/docker-compose.demo.yml)
@@ -47,6 +50,7 @@ from agentpass_demo import (
 )
 
 AGENT_NAME = "MediBot"
+POLICY_NAME = "A person approves every booking"
 AGENT_SCOPES = [
     "openid",
     "email",
@@ -72,7 +76,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--kasun", default="kasun@example.com")
     parser.add_argument("--nimal", default="nimal@example.com")
     parser.add_argument("--admin", default="admin@example.com")
-    parser.add_argument("--password", default="demo-password-2026", help="for all three demo accounts")
+    parser.add_argument("--developer", default="developer@example.com")
+    parser.add_argument("--auditor", default="auditor@example.com")
+    parser.add_argument("--password", default="demo-password-2026", help="for all demo accounts")
     return parser.parse_args()
 
 
@@ -98,16 +104,21 @@ def seed(args: argparse.Namespace, issuer: str) -> SeedState:
         kasun=Account(args.kasun, args.password),
         nimal=Account(args.nimal, args.password),
         admin=Account(args.admin, args.password),
+        developer=Account(args.developer, args.password),
+        auditor=Account(args.auditor, args.password),
         admin_totp_secret=old.admin_totp_secret if old else "",
+        developer_totp_secret=old.developer_totp_secret if old else "",
+        auditor_totp_secret=old.auditor_totp_secret if old else "",
         agent_client_secret=old.agent_client_secret if old else "",
     )
 
     step(1, f"AgentPass at {issuer}")
     check_server(issuer, args.mcp_client_secret)
 
+    people = (state.kasun, state.nimal, state.admin, state.developer, state.auditor)
     step(2, "Accounts")
     with Browser(issuer) as browser:
-        for account in (state.kasun, state.nimal, state.admin):
+        for account in people:
             made = browser.signup(account)
             print(f"    {account.email}: {'created' if made else 'already there'}")
 
@@ -121,15 +132,25 @@ def seed(args: argparse.Namespace, issuer: str) -> SeedState:
             state.admin_totp_secret = admin.turn_on_totp()
             print("    2-step login turned on (the secret is saved in scripts/.demo-seed.json)")
         state.save()  # the 2-step secret must never be lost: the next run logs in with it
-        for account in (state.kasun, state.nimal, state.admin):
+        for account in people:
             account.user_id = admin.user_id(account.email)
             print(f"    {account.email}: {account.user_id}")
 
         step(5, f"The {AGENT_NAME} agent")
         register_agent(admin, state)
+
+        step(6, "The developer and the auditor")
+        give_role(admin, state.developer, "DEVELOPER")
+        give_role(admin, state.auditor, "AUDITOR")
+
+        step(7, "The policy for bookings")
+        add_booking_policy(admin, state)
+    state.save()
+    state.developer_totp_secret = second_step(issuer, state.developer, state.developer_totp_secret)
+    state.auditor_totp_secret = second_step(issuer, state.auditor, state.auditor_totp_secret)
     state.save()
 
-    step(6, "Settings for the other parts")
+    step(8, "Settings for the other parts")
     write_agent_env(state)
     write_mcp_env(state, args.mcp_client_secret)
     return state
@@ -230,6 +251,42 @@ def register_agent(admin: Browser, state: SeedState) -> None:
     print(f"    registered {state.agent_client_id} (owner Kasun, ends in {AGENT_DAYS} days)")
 
 
+def give_role(admin: Browser, account: Account, role: str) -> None:
+    changed = admin.put(f"/admin/api/users/{account.user_id}/roles", {"roles": [role]})
+    if changed.status_code not in (200, 204):
+        raise DemoError(f"giving {account.email} the role {role} failed: {problem(changed)}")
+    print(f"    {account.email}: {role}")
+
+
+def second_step(issuer: str, account: Account, secret: str) -> str:
+    """Turns on 2-step login the first time: without it the console lets nobody in. Returns the secret."""
+    if secret:
+        return secret
+    with Browser(issuer) as browser:
+        browser.login(account)
+        return browser.turn_on_totp()
+
+
+def add_booking_policy(admin: Browser, state: SeedState) -> None:
+    if any(policy.get("name") == POLICY_NAME for policy in admin.admin_get("/admin/api/policies")):
+        print("    kept as it is")
+        return
+    added = admin.post(
+        "/admin/api/policies",
+        {
+            "name": POLICY_NAME,
+            "type": "ACTION_APPROVAL",
+            "config": {"actions": ["book_appointment"]},
+            "appliesToAll": False,
+            "agentIds": [state.agent_id],
+            "enabled": False,
+        },
+    )
+    if added.status_code != 201:
+        raise DemoError(f"adding the policy failed: {problem(added)} {body_of(added).get('errors', '')}")
+    print(f'    "{POLICY_NAME}", switched off')
+
+
 def write_agent_env(state: SeedState) -> None:
     values = {
         "AGENTPASS_ISSUER": state.issuer,
@@ -272,10 +329,13 @@ def write_mcp_env(state: SeedState, mcp_secret: str) -> None:
 def print_next_steps(state: SeedState) -> None:
     print(
         f"""
-Done. Demo accounts (password for all three: {state.kasun.password}):
+Done. Demo accounts (password for all: {state.kasun.password}):
     Kasun (patient, owns MediBot)  {state.kasun.email}
     Nimal (the other patient)      {state.nimal.email}
-    Admin (console)                {state.admin.email}   2-step secret in scripts/.demo-seed.json
+    Admin (console)                {state.admin.email}
+    Developer (console)            {state.developer.email}
+    Auditor (console)              {state.auditor.email}
+    The console needs a 2-step code: the secrets are in scripts/.demo-seed.json
 
 Next (docs/demo/README.md has the whole run):
     1. The tool server:  . scripts/demo-env.ps1; cd medibot/mcp-server; uv run python server.py

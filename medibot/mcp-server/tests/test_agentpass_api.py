@@ -268,6 +268,32 @@ def test_the_secret_never_goes_over_plain_http_to_another_computer():
     assert Settings(authorization_server="http://127.0.0.1:8091", client_secret=SECRET)
 
 
+def test_plain_http_inside_a_cluster_only_when_it_is_asked_for(monkeypatch):
+    inside = "http://agentpass.identity.svc.cluster.local:80/internal/api/tool-authorizations"
+    server = "https://agentpass.example"
+    with pytest.raises(ValueError, match="https"):
+        Settings(authorization_server=server, tool_authorization_url=inside, client_secret=SECRET)
+
+    monkeypatch.setenv("AUTHORIZATION_SERVER", server)
+    monkeypatch.setenv("TOOL_AUTHORIZATION_URL", inside)
+    monkeypatch.setenv("CLIENT_SECRET", SECRET)
+    monkeypatch.setenv("ALLOW_CLUSTER_HTTP", "true")
+    assert Settings.from_env().tool_authorization_url == inside
+    monkeypatch.setenv("ALLOW_CLUSTER_HTTP", "yes please")
+    with pytest.raises(ValueError, match="true or false"):
+        Settings.from_env()
+
+    # Any other computer still needs https, also one with a name that only looks like it.
+    for host in ("agentpass.example", "agentpass", "svc.example", "agentpass.svc.example"):
+        with pytest.raises(ValueError, match="https"):
+            Settings(
+                authorization_server=server,
+                tool_authorization_url=f"http://{host}/internal/api/tool-authorizations",
+                client_secret=SECRET,
+                allow_cluster_http=True,
+            )
+
+
 def test_the_secret_is_not_in_the_settings_text():
     assert SECRET not in repr(Settings(client_secret=SECRET))
 

@@ -17,5 +17,20 @@ compete for the same processor and disk, so a real server will give other number
 **Why `/token` is slower than the others:** every token waits until its audit row is safely written to the database. That is on purpose: no
 token without a trace.
 
+## Version 1.1
+
+Measured on 31 December 2026 at 300 requests a second, a rate this laptop could hold that day with other programs open.
+
+| Endpoint | Version | Median | p95 | p99 | Errors |
+|---|---|---|---|---|---|
+| `POST /token` | 1.0 | 5.4 ms | 12.3 ms | 29 ms | 0 |
+| `POST /token` | 1.1 | 5.1 ms | 10.1 ms | 24 ms | 0 |
+| `POST /introspect` | 1.0 | 4.5 ms | 8.9 ms | 19 ms | 0 |
+| `POST /introspect` | 1.1 | 4.2 ms | 8.2 ms | 15 ms | 0 |
+| `POST /internal/api/tool-authorizations` | 1.1 | 10.6 ms | 18.3 ms | **33 ms** | 0 |
+
+The check before a tool (`tool-authorization.js`) misses the target of 20 ms at p99. At 1,000 a second the laptop could not keep up:
+about 400 a second were answered, with a median of 638 ms, and 146 of 39,443 checks got no yes.
+
 **Again:** start AgentPass with the `dev` profile on an empty database, then `k6 run -e BASE_URL=http://localhost:8080 tests/k6/token.js` from
 the root of the repository. Earlier measurements: [hardening review](../../docs/review/system-hardening/03-performance-optimization.md).

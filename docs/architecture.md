@@ -36,10 +36,12 @@ allowed: AgentPass decides which token it gets, and is asked once more right bef
 | `agents` | AI agents: owner, allowed and risky scopes, end date, suspend (ends every token and approval the agent holds, [ADR 0008](adr/0008-agent-generation.md)) |
 | `consents` | What a user allowed an agent, for how long, and taking it back |
 | `delegation` | Token exchange (RFC 8693): which scopes an agent really gets |
-| `admission` | "May this tool act now?": asked by the tool server before every action |
+| `admission` | "May this tool act now?": asked by the tool server before every action; counts the calls of each agent ([ADR 0009](adr/0009-agent-limits.md)) |
+| `policy` | The rules of administrators: forbidden permissions, allowed hours, actions a person must approve |
+| `roles` | Administrator, developer, auditor, and what each may do ([ADR 0006](adr/0006-console-roles.md)) |
 | `ciba` | Human approval: `/bc-authorize`, the approval pages' API, polling, single-use payment tokens |
 | `audit` | The append-only audit log and its search |
-| `admin` | The API behind the console (`/admin/api`), only for admins with a passkey or 2-step login |
+| `admin` | The API behind the console (`/admin/api`), for people with a role and a passkey or 2-step login; every address names the permission it needs |
 | `config` | Settings, security headers, CSRF, session and Redis set-up |
 | `web` | What every feature shares: error format, request ids, limits, one-time markers, answers during an outage |
 
@@ -60,6 +62,19 @@ The token names both: `sub` is the user, `act.sub` is the agent.
 **An agent asks before something risky** (CIBA). MediBot sends the exact order, amount and payee to `/bc-authorize`. The user
 reads them on their phone and confirms with a passkey. MediBot then gets a token for exactly that payment, which the tool
 server uses up with its question to AgentPass, right before it pays.
+
+**The check before every tool** ([ADR 0007](adr/0007-check-every-tool-call.md)). The tool server sends the token, the
+name of the tool and what it is about to do. AgentPass checks in this order, and the first no ends it:
+
+1. The token is genuine and good at this moment: not cancelled, the consent is open, the person and the agent are active,
+   and it is not from before the agent was suspended ([ADR 0008](adr/0008-agent-generation.md)).
+2. The agent is not over its limit of calls a minute ([ADR 0009](adr/0009-agent-limits.md)).
+3. The token has the permission for this tool.
+4. No policy forbids it. A no always wins, also over an approval; no policy can give an agent more.
+5. If a person must approve it: the token is an approval of exactly this action, and it was not used before.
+6. The audit row is saved. Only then the answer is "allowed".
+
+The playground in the console asks the same rules without doing anything.
 
 ## How it is kept safe
 

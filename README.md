@@ -38,7 +38,10 @@ More detail: [architecture](docs/architecture.md).
 - **Risky actions**, such as a payment, wait until the person approves exactly that order, amount and payee with a passkey
   (OpenID CIBA). The token for it works once.
 - **MCP tool servers** use AgentPass for authorization: metadata, client registration, and tokens bound to one API.
-- **Admins** manage users, apps, agents and consents in a web console, and search the append-only audit log.
+- **Control while an agent works.** Every tool asks AgentPass right before it acts. *Suspend* ends everything an agent holds for
+  good, policies forbid an action, limit it to certain hours or make a person approve it, and a limit stops an agent in a loop.
+- **Administrators, developers and auditors** use a web console, each with their own rights: users, apps, agents, policies, a
+  Security page, a playground to try a rule, and the append-only audit log.
 - **Operators** get automatic signing key rotation, metrics, traces, alerts, Docker Compose and a Helm chart.
 
 ## Quick start
@@ -61,14 +64,16 @@ the top of [`deploy/docker-compose.demo.yml`](deploy/docker-compose.demo.yml). T
 
 ## Results
 
-Measured on 24 December 2026 on one laptop (Core i7-13620H, 16 GB). Nothing here is a certification.
+Measured on one laptop (Core i7-13620H, 16 GB): the tests and the check before a tool on 31 December 2026, the rest on
+24 December with version 1.0. Nothing here is a certification.
 
 | What | Result |
 |---|---|
 | OpenID conformance, Basic OP plan | 35 modules: 21 passed, 5 warnings, 4 skipped, 4 for a person to confirm, 1 failed on purpose ([why](docs/final-audit/09-testing-results.md#openid-conformance)) |
 | Load, `POST /token` | 2,985 requests a second, no errors, median 3.3 ms, p99 164 ms. The target of 20 ms is missed ([numbers](tests/k6/RESULTS.md)) |
-| Tests | 905 server, 196 front end, 333 Python, 24 journeys in a real browser: all pass |
-| Line coverage | 94% of the server, at least 92% in each core package |
+| The check before each tool | At 300 a second: median 10.6 ms, p99 33 ms. The target of 20 ms is missed |
+| Tests | 1,103 server, 269 front end, 362 Python, 27 journeys in a real browser: all pass ([version 1.1](docs/testing/v1.1-results.md)) |
+| Line coverage | 95% of the server, at least 92% in each core package |
 
 ## Documentation
 
@@ -92,8 +97,8 @@ Measured on 24 December 2026 on one laptop (Core i7-13620H, 16 GB). Nothing here
 | [`medibot/mcp-server/`](medibot/mcp-server) | Demo tool server (an API that trusts AgentPass) | Python, MCP SDK |
 | [`medibot/agent/`](medibot/agent) | Demo AI agent | Python, LangGraph |
 | [`deploy/`](deploy) | Docker Compose, Helm chart, Prometheus, Grafana and Tempo set-up | Docker, Kubernetes |
-| [`scripts/`](scripts) | `seed_demo.py`: demo accounts, an admin and the MediBot agent | Python |
-| [`tests/browser/`](tests/browser) | 24 journeys through the running system in a real browser | Python, Playwright |
+| [`scripts/`](scripts) | `seed_demo.py`: demo accounts with every role, the MediBot agent and a policy | Python |
+| [`tests/browser/`](tests/browser) | 27 journeys through the running system in a real browser | Python, Playwright |
 | [`tests/e2e/`](tests/e2e) | The MediBot story and parallel requests, over HTTP | Python, pytest |
 | [`tests/conformance/`](tests/conformance) | OpenID conformance: how to run it, and the results | |
 | [`tests/k6/`](tests/k6) | Load tests and the results | k6 |
@@ -340,6 +345,10 @@ for example `AGENTPASS_URL=http://localhost:8090 npm run dev`). **In production 
 same site as AgentPass**, because the login cookie is sent to no other host. The built console therefore always lives under
 `/console/`: `console/Dockerfile` serves it with nginx, and the Helm chart's ingress sends `/console` there and
 everything else to AgentPass (it refuses a `config.consoleUrl` on another host).
+
+**Agent page** (`/agents/<id>`): what the agent may do, the policies for it, its limit and how much of this minute is used, and
+*Suspend* with a reason. **Policies** (`/policies`), **Playground** (`/playground`) and **Security** (`/security`) are described in the
+[user guide](docs/user-guide.md#for-admins); their addresses are in the [API reference](docs/api-reference.md#admin-api).
 
 **Users page:** disable, enable, reset 2-step login, and **Delete** (the admin types the email first). Deleting ends
 the person's logins and tokens and removes their passkeys and consents; audit rows stay. Someone who still owns AI
@@ -637,8 +646,8 @@ uv run python medibot.py                    # http://localhost:3001
 ### Demo set-up and the end-to-end test
 
 The audit log can never be deleted, so a demo starts from a fresh database; `scripts/seed_demo.py` then creates
-Kasun and Nimal, an admin (with 2-step login, for the console) and the MediBot agent through AgentPass's own APIs,
-and writes MediBot's `.env` and the tool server's `PATIENT_LINKS`. The full 3-minute run is in
+Kasun and Nimal, an admin, a developer and an auditor (with 2-step login, for the console), the MediBot agent and a policy
+"A person approves every booking" (switched off) through AgentPass's own APIs, and writes MediBot's `.env` and the tool server's `PATIENT_LINKS`. The full 3-minute run is in
 [docs/demo](docs/demo/README.md).
 
 ```bash
@@ -666,9 +675,10 @@ refuses `UPDATE`, `DELETE` and `TRUNCATE`.
 | New accounts | `user.registered`, `user.signup_rate_limited` (blocked) |
 | Logging in | `login.success`, `login.failure` (reason: bad_password, bad_code, bad_passkey, disabled, unknown_account), `login.rate_limited` (blocked), `passkey.registered`, `passkey.deleted`, `totp.enabled`, `totp.disabled` |
 | Tokens | `token.issued` (grant type), `token.revoked`, `refresh_token.reuse_detected` (blocked) |
-| Agents | `agent.registered`, `.suspended`, `.activated`, `.secret_rotated`, `.deleted`, `consent.granted`, `.denied`, `.revoked`, `token.exchanged`, `token.exchange_denied` (denied) |
-| Tool servers | `mcp.access_granted`: a call a trusted API allowed, with `tool` and `reported_by`; `mcp.access_denied` (denied): a call it refused, with `tool`, `reason` (such as `not_own_record`, `insufficient_scope`, `token_inactive`) and `reported_by` |
-| Admins | `admin.client_created`, `_updated`, `_secret_rotated`, `_deleted`, `admin.user_disabled`, `_enabled`, `_deleted`, `admin.totp_reset` (with `admin_id`) |
+| Policies | `policy.created`, `.changed`, `.retired`, with everything the policy said before and after |
+| Agents | `agent.registered`, `.suspended` (with the reason), `.activated`, `.secret_rotated`, `.deleted`, `.limit_changed`, `.limit_reached` (blocked, once a minute), `consent.granted`, `.denied`, `.revoked`, `token.exchanged`, `token.exchange_denied` (denied) |
+| Tool servers | `mcp.access_granted`: a call that was allowed, with `tool` and `reported_by`; `mcp.access_denied` (denied): a refused one, with `tool`, `reason` (such as `not_own_record`, `insufficient_scope`, `policy_time_window`), `policy_id` and `reported_by`; `mcp.approval_required`: it waits for a person |
+| Admins | `admin.client_created`, `_updated`, `_secret_rotated`, `_deleted`, `admin.user_disabled`, `_enabled`, `_deleted`, `admin.totp_reset`, `admin.roles_changed` (with `admin_id`) |
 
 - **Never in the log:** passwords, codes, tokens, client secrets or their hashes, TOTP secrets, cookies, request
   bodies. Each event type has a fixed list of detail keys and anything else is refused. A failed login for an
@@ -694,7 +704,7 @@ same id is in the audit row (`correlation_id`) and in each log line (`request=`)
 filter is in the URL, so a view can be bookmarked or shared. Denied and blocked rows are red, failures amber, each
 with a word badge as well. "Details" opens a side panel with every field (Escape closes it), with "Only this user"
 and "Only this agent" shortcuts. **Auto-refresh** asks again 5 seconds after each answer, waits while the tab is
-hidden, and shows when it last updated. The API is `GET /admin/api/audit?type&userId&agentId&from&to&result&page&size`
+hidden, and shows when it last updated. The API is `GET /admin/api/audit?id&type&userId&agentId&from&to&result&page&size`
 (ISO-8601 times, both ends included; newest first; at most 100 per page; a filter that does not parse is a 400 with
 field errors) and `GET /admin/api/audit/options` for the event types and results.
 

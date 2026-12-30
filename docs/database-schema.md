@@ -1,7 +1,7 @@
 # Database schema
 
 PostgreSQL 16. Flyway creates and updates the schema when the server starts, from
-[`server/src/main/resources/db/migration`](../server/src/main/resources/db/migration) (`V1` to `V15`). A migration that
+[`server/src/main/resources/db/migration`](../server/src/main/resources/db/migration) (`V1` to `V19`). A migration that
 has run anywhere is never edited; a change is always a new file. Short-lived data (login codes, sessions, approvals,
 limits) is in Redis, not here ([ADR 0004](adr/0004-redis-for-short-lived-data.md)).
 
@@ -14,6 +14,8 @@ users ──< passkeys            clients ──1 agents >── users (owner)
   │ ├──< app_consents >──────────┤           │
   │ ├──< refresh_tokens >────────┘           │
   │ └──< consents >──────────────────────────┘
+users ──< user_roles          agents ──< agent_policies >── policies
+                              agents ──1 agent_quotas
 signing_keys      audit_events (no links on purpose: history survives deletions)
 ```
 
@@ -28,6 +30,10 @@ signing_keys      audit_events (no links on purpose: history survives deletions)
 | `app_consents` | What a user allowed an ordinary app | One per user and app |
 | `refresh_tokens` | One refresh token: hash, `family_id` (one login), `parent_id`, `used_at`, `revoked_at`, `resource`, and the access token given with it | The hash is unique; removed with the user or the app |
 | `signing_keys` | One signing key: encrypted private part, public part, `status` next, active or retired | At most one `next` and one `active` key |
+| `user_roles` | One role of one account: ADMIN, DEVELOPER or AUDITOR, who gave it and when | Removed with the user |
+| `policies` | One rule: `type`, its settings in `config`, `applies_to_all`, `enabled`, `version`, `retired_at` | One of three types. Never deleted, only retired, because the audit log names it. `applies_to_all` is a column of its own: a policy that loses its last agent does not suddenly count for all |
+| `agent_policies` | One policy is for one agent | Removed with the agent |
+| `agent_quotas` | The limit of one agent: `enabled`, `per_minute_limit`, `version`. No row: the default of the settings | 1 to 10,000 calls a minute; removed with the agent |
 | `audit_events` | One security event: time, type, user, agent, client, scopes, IP, result, details, `correlation_id` | A trigger refuses UPDATE, DELETE and TRUNCATE |
 
 Rows that go away by themselves: refresh tokens whose family ended more than a day ago (every night, 03:45 server time)

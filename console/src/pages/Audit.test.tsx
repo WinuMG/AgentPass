@@ -304,4 +304,25 @@ describe('Audit page', () => {
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/audit$/)
   })
+
+  it('keeps a linked event closed after a refresh, and searches on from it', async () => {
+    const calls = server((call) =>
+      jsonResponse(200, page(call.url.searchParams.has('id') ? [DENIED] : [EXCHANGED, DENIED])),
+    )
+    const { user } = renderApp('/audit?id=2')
+    await screen.findByRole('complementary')
+    await user.keyboard('{Escape}')
+    const before = searches(calls).length
+    await user.click(screen.getByRole('button', { name: /^Refresh/ }))
+    await waitFor(() => expect(searches(calls).length).toBeGreaterThan(before))
+    await waitFor(() => expect(screen.getByTestId('audit-row-2')).toBeInTheDocument())
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+
+    await user.click(within(screen.getByTestId('audit-row-2')).getByRole('button', { name: /^Details/ }))
+    await user.click(screen.getByRole('button', { name: 'Only this agent' }))
+    expect(await screen.findByTestId('audit-row-1')).toBeInTheDocument()
+    const asked = searches(calls).at(-1)!.url.searchParams
+    expect(asked.has('id')).toBe(false)
+    expect(asked.get('agentId')).toBe(DENIED.agentId)
+  })
 })

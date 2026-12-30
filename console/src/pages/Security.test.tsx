@@ -68,7 +68,9 @@ describe('Security page', () => {
     const from = last(calls, 'summary').get('from')!
     expect(new Date(link.searchParams.get('from')!).toISOString()).toBe(from)
     // The numbers and the list are about the same time: never more than a day.
-    expect(last(calls, 'events').get('from')).toBe(from)
+    // The rows are for the time that was counted, also when the page stays open for hours.
+    expect(last(calls, 'events').get('from')).toBe(SUMMARY.from)
+    expect(last(calls, 'events').get('to')).toBe(SUMMARY.to)
     expect(Date.now() - Date.parse(from)).toBeLessThanOrEqual(DAY_MS)
     expect(Date.now() - Date.parse(from)).toBeGreaterThan(DAY_MS - 61_000)
   })
@@ -82,7 +84,7 @@ describe('Security page', () => {
     expect(within(table).getByText('1,200')).toBeInTheDocument()
     expect(within(table).getByText('Deleted agent')).toBeInTheDocument()
     expect(
-      within(table).getByRole('link', { name: 'Refused calls of MediBot in the audit log' }).getAttribute('href'),
+      within(table).getByRole('link', { name: 'Show refused calls of MediBot in the audit log' }).getAttribute('href'),
     ).toContain(`agentId=${MEDIBOT}`)
   })
 

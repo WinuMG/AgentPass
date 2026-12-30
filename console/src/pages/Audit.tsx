@@ -55,6 +55,8 @@ export default function Audit() {
   const [tick, setTick] = useState(0)
   const [auto, setAuto] = useState(false)
   const [selected, setSelected] = useState<AuditRow | null>(null)
+  /** The linked event that opened by itself: once, so a refresh does not open it again. */
+  const openedLink = useRef<string | undefined>(undefined)
   const detailButtons = useRef(new Map<number, HTMLButtonElement>())
   const panelTitle = useRef<HTMLHeadingElement | null>(null)
   const pageTitle = useRef<HTMLHeadingElement | null>(null)
@@ -101,9 +103,10 @@ export default function Audit() {
       .then((found) => {
         if (!controller.signal.aborted) {
           setLoaded({ key: requestKey, filterKey, result: found, at: new Date() })
-          if (wanted.id !== undefined) {
+          if (wanted.id !== undefined && wanted.id !== openedLink.current) {
             setSelected(found.items[0] ?? null)
           }
+          openedLink.current = wanted.id
           setLoadError(null)
         }
       })
@@ -461,14 +464,18 @@ export default function Audit() {
                   type="button"
                   className="button"
                   onClick={() =>
-                    update({ userId: selected.userId, user: selected.userEmail ?? 'Deleted account' })
+                    update({ id: null, userId: selected.userId, user: selected.userEmail ?? 'Deleted account' })
                   }
                 >
                   Only this user
                 </button>
               )}
               {selected.agentId && selected.agentId !== agentId && (
-                <button type="button" className="button" onClick={() => update({ agentId: selected.agentId })}>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => update({ id: null, agentId: selected.agentId })}
+                >
                   Only this agent
                 </button>
               )}

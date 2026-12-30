@@ -14,6 +14,7 @@ import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
 import { EmailSearch } from '../components/EmailSearch.tsx'
 import { Pager } from '../components/Pager.tsx'
 import { RoleDialog, RoleTable } from '../components/Roles.tsx'
+import { ScrollArea } from '../components/ScrollArea.tsx'
 import { useMay, useMe } from '../lib/me.ts'
 import { ROLE_TEXT } from '../lib/roles.ts'
 import { useConfirm } from '../lib/useConfirm.tsx'
@@ -127,16 +128,14 @@ export default function Users() {
 
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
 
-      <div className="table-wrap" aria-busy={loading}>
+      <ScrollArea label="Users" busy={loading}>
         <table>
           <thead>
             <tr>
               <th scope="col">Email</th>
-              <th scope="col">Verified</th>
-              <th scope="col">Created</th>
+              <th scope="col">Since</th>
               <th scope="col">Roles</th>
               <th scope="col">2-step</th>
-              <th scope="col">Passkeys</th>
               <th scope="col">Status</th>
               <th scope="col">
                 <span className="visually-hidden">Actions</span>
@@ -163,14 +162,14 @@ export default function Users() {
             ))}
             {result && result.items.length === 0 && (
               <tr>
-                <td colSpan={8} className="muted">
+                <td colSpan={6} className="muted">
                   {search ? 'No account matches this search.' : 'No accounts yet.'}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
 
       {result && <Pager page={page} pageSize={PAGE_SIZE} total={result.total} onPage={goToPage} />}
 
@@ -219,9 +218,9 @@ function UserRow({ user, isMe, busy, onAction, onRoles, onDelete }: UserRowProps
       <th scope="row" className="email">
         {user.email}
       </th>
-      <td>{user.emailVerified ? 'Yes' : 'No'}</td>
       <td>
         <time dateTime={user.createdAt}>{new Date(user.createdAt).toLocaleDateString()}</time>
+        <span className="second-line">{user.emailVerified ? 'Email verified' : 'Email not verified'}</span>
       </td>
       <td>
         {user.roles.map((role) => (
@@ -230,8 +229,10 @@ function UserRow({ user, isMe, busy, onAction, onRoles, onDelete }: UserRowProps
           </span>
         ))}
       </td>
-      <td>{user.totpEnabled ? 'On' : 'Off'}</td>
-      <td>{user.passkeyCount}</td>
+      <td>
+        {user.totpEnabled ? 'On' : 'Off'}
+        <span className="second-line">{user.passkeyCount === 1 ? '1 passkey' : `${user.passkeyCount} passkeys`}</span>
+      </td>
       <td>
         <span className={`badge ${user.disabled ? 'off' : 'on'}`}>{user.disabled ? 'Disabled' : 'Active'}</span>
       </td>
