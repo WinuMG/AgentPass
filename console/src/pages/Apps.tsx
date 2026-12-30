@@ -4,6 +4,7 @@ import { messageOf } from '../api/client.ts'
 import { deleteClient, listClients, type ClientView } from '../api/clients.ts'
 import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
+import { useMay } from '../lib/me.ts'
 import { useLatest } from '../lib/useLatest.ts'
 
 type Source = 'all' | 'admin' | 'dynamic'
@@ -15,6 +16,7 @@ const SOURCES: { value: Source; label: string }[] = [
 
 /** Apps (OAuth clients): list, and from here new / edit / delete (FR-09); self-registered ones are marked (FR-14). */
 export default function Apps() {
+  const manage = useMay()('apps:manage')
   const [params, setParams] = useSearchParams()
   const sourceParam = params.get('source')
   const source: Source = sourceParam === 'admin' || sourceParam === 'dynamic' ? sourceParam : 'all'
@@ -46,9 +48,11 @@ export default function Apps() {
           <h1>Apps</h1>
           <p className="muted">OAuth clients allowed to log users in and request tokens.</p>
         </div>
-        <Link className="button primary" to="/apps/new">
-          New app
-        </Link>
+        {manage && (
+          <Link className="button primary" to="/apps/new">
+            New app
+          </Link>
+        )}
       </header>
 
       {message && <Alert tone={message.tone}>{message.text}</Alert>}
@@ -140,7 +144,7 @@ export default function Apps() {
                       <Link className="button" to="/agents">
                         Agents page
                       </Link>
-                    ) : (
+                    ) : manage && (
                       <>
                         <Link className="button" to={`/apps/${encodeURIComponent(app.id)}/edit`}
                           aria-label={`Edit ${app.name}`}>

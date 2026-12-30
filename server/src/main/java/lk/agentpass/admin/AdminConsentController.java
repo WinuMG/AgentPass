@@ -2,9 +2,10 @@ package lk.agentpass.admin;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
-import lk.agentpass.consents.ConsentQueries;
 import lk.agentpass.consents.ConsentQueries.AdminConsent;
+import lk.agentpass.consents.ConsentQueries;
 import lk.agentpass.consents.ConsentRevocationService;
+import lk.agentpass.roles.Permission;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,6 +35,7 @@ public class AdminConsentController {
     }
 
     @GetMapping("/admin/api/consents")
+    @RequiresPermission(Permission.CONSENTS_READ)
     PageView<AdminConsent> list(@RequestParam(defaultValue = "active") String status,
             @RequestParam(defaultValue = "") String search, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
@@ -42,6 +44,7 @@ public class AdminConsentController {
     }
 
     @PostMapping("/admin/api/consents/{id}/revoke")
+    @RequiresPermission(Permission.CONSENTS_MANAGE)
     ResponseEntity<?> revoke(@PathVariable UUID id, HttpServletRequest request) {
         if (!revocation.revokeByAdmin(AdminGuard.currentAdmin(request).getId(), id, request.getRemoteAddr())) {
             return ApiProblems.problem(HttpStatus.NOT_FOUND, "not_found", "No such consent");

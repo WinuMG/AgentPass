@@ -6,9 +6,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
-import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lk.agentpass.config.ConsoleSettings;
+import lk.agentpass.roles.Role;
+import lk.agentpass.roles.UserRoles;
 import lk.agentpass.web.CsrfTokens;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +26,8 @@ class SessionLoginTest {
     private static final String CONSOLE_URL = "https://console.agentpass.example";
 
     private final UserRepository users = mock(UserRepository.class);
-    private final SessionLogin login = new SessionLogin(mock(CsrfTokens.class), Clock.systemUTC(), users,
+    private final UserRoles roles = mock(UserRoles.class);
+    private final SessionLogin login = new SessionLogin(mock(CsrfTokens.class), Clock.systemUTC(), users, roles,
             new ConsoleSettings(CONSOLE_URL));
     private final UUID admin = UUID.randomUUID();
     private final UUID kasun = UUID.randomUUID();
@@ -33,13 +36,10 @@ class SessionLoginTest {
 
     @BeforeEach
     void setUp() {
-        // Each user is made before it is handed to the repository mock (Mockito cannot stub inside a stubbing).
-        User adminUser = user(true, false);
-        User normalUser = user(false, false);
-        User disabledUser = user(true, true);
-        when(users.findById(admin)).thenReturn(Optional.of(adminUser));
-        when(users.findById(kasun)).thenReturn(Optional.of(normalUser));
-        when(users.findById(disabledAdmin)).thenReturn(Optional.of(disabledUser));
+        when(users.existsByIdAndDisabledFalse(admin)).thenReturn(true);
+        when(users.existsByIdAndDisabledFalse(kasun)).thenReturn(true);
+        when(roles.of(admin)).thenReturn(Set.of(Role.ADMIN));
+        when(roles.of(disabledAdmin)).thenReturn(Set.of(Role.ADMIN));
         request = new MockHttpServletRequest();
         request.getSession(true);
     }
@@ -91,6 +91,16 @@ class SessionLoginTest {
     }
 
     @Test
+    void anyConsoleRoleWithAStrongLoginGoesToTheConsole() {
+        for (Role role : Role.values()) {
+            when(roles.of(kasun)).thenReturn(Set.of(role));
+            login.rememberTarget(request, "console");
+
+            assertThat(finish(kasun, SessionLogin.PASSKEY)).as(role.name()).isEqualTo(CONSOLE_URL);
+        }
+    }
+
+    @Test
     void theTargetIsUsedOnce() {
         login.rememberTarget(request, "console");
         finish(admin, SessionLogin.PASSKEY);
@@ -107,12 +117,5 @@ class SessionLoginTest {
 
     private String finish(UUID userId, String method) {
         return login.login(request, new MockHttpServletResponse(), userId, method);
-    }
-
-    private static User user(boolean admin, boolean disabled) {
-        User user = mock(User.class);
-        when(user.isAdmin()).thenReturn(admin);
-        when(user.isDisabled()).thenReturn(disabled);
-        return user;
     }
 }

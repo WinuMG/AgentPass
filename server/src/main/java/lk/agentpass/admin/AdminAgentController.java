@@ -2,17 +2,20 @@ package lk.agentpass.admin;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import lk.agentpass.agents.AgentRules;
 import lk.agentpass.agents.AgentRules.Registration;
-import lk.agentpass.agents.AgentService;
 import lk.agentpass.agents.AgentService.AgentView;
 import lk.agentpass.agents.AgentService.Outcome;
 import lk.agentpass.agents.AgentService.Registered;
+import lk.agentpass.agents.AgentService;
 import lk.agentpass.config.ResourceServers;
 import lk.agentpass.oauth.ScopeDescriptions;
+import lk.agentpass.roles.Permission;
 import lk.agentpass.web.ApiProblems;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -29,7 +32,10 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <ul>
  *   <li>{@code GET /admin/api/agents/options}: the scopes an agent can have, and which of them can be risky.</li>
- *   <li>{@code GET /admin/api/agents}: every agent with its owner and status. Never a secret or its hash.</li>
+ *   <li>{@code GET /admin/api/agents}: every agent with its owner and status; a developer gets only the agents they
+ *       own. Never a secret or its hash.</li>
+ *   <li>{@code GET /admin/api/agents/{id}}: one agent. Somebody else's agent is 404 to a developer, exactly like one
+ *       that does not exist.</li>
  *   <li>{@code POST /admin/api/agents}: 201 {@code {agent, clientSecret}}; the secret is shown only here.</li>
  *   <li>{@code POST /admin/api/agents/{id}/suspend}, {@code .../activate}: 204; 409 {@code agent_expired},
  *       {@code agent_revoked}.</li>
@@ -51,23 +57,42 @@ public class AdminAgentController {
     }
 
     @GetMapping("/admin/api/agents/options")
+    @RequiresPermission(Permission.AGENTS_REGISTER)
     Options options() {
         return new Options(ScopeDescriptions.supported().stream()
                 .map(scope -> new ScopeOption(scope, ScopeDescriptions.describe(scope),
-                        ScopeDescriptions.USER_ONLY.contains(scope), !ScopeDescriptions.USER_ONLY.contains(scope)))
+                        ScopeDescriptions.USER_ONLY.contains(scope), !ScopeDescriptions.USER_ONLY.contains(scope),
+                        AgentRules.ALWAYS_RISKY.contains(scope)))
                 .toList(),
                 resources.resources().stream().map(api -> new ResourceOption(api.uri(), api.name(), api.scopes()))
                         .toList());
     }
 
     @GetMapping("/admin/api/agents")
-    List<AgentView> list() {
-        return service.list();
+    @RequiresPermission(Permission.AGENTS_READ)
+    List<AgentView> list(HttpServletRequest request) {
+        ConsoleUser caller = AdminGuard.currentUser(request);
+        return caller.may(Permission.AGENTS_READ_ANY) ? service.list() : service.listOwnedBy(caller.id());
+    }
+
+    @GetMapping("/admin/api/agents/{id}")
+    @RequiresPermission(Permission.AGENTS_READ)
+    ResponseEntity<?> one(@PathVariable UUID id, HttpServletRequest request) {
+        ConsoleUser caller = AdminGuard.currentUser(request);
+        Optional<AgentView> agent = service.get(id)
+                .filter(found -> caller.may(Permission.AGENTS_READ_ANY) || caller.id().equals(found.ownerUserId()));
+        return agent.isPresent() ? ResponseEntity.ok(agent.get()) : answer(Outcome.NOT_FOUND);
     }
 
     @PostMapping("/admin/api/agents")
+    @RequiresPermission(Permission.AGENTS_REGISTER)
     ResponseEntity<?> register(@RequestBody Registration body, HttpServletRequest request) {
-        Map<String, String> errors = service.check(body);
+        Map<String, String> errors = new LinkedHashMap<>(service.check(body));
+        ConsoleUser caller = AdminGuard.currentUser(request);
+        if (!caller.may(Permission.AGENTS_REGISTER_ANY) && !caller.id().toString().equals(body.ownerUserId())) {
+            // Instead of any other problem with the owner, which would tell whether that account exists.
+            errors.put("ownerUserId", "You can only register agents that you own yourself");
+        }
         if (!errors.isEmpty()) {
             return ApiProblems.validation(errors);
         }
@@ -77,16 +102,19 @@ public class AdminAgentController {
     }
 
     @PostMapping("/admin/api/agents/{id}/suspend")
+    @RequiresPermission(Permission.AGENTS_MANAGE)
     ResponseEntity<?> suspend(@PathVariable UUID id, HttpServletRequest request) {
         return answer(service.suspend(AdminGuard.currentAdmin(request), id, request.getRemoteAddr()));
     }
 
     @PostMapping("/admin/api/agents/{id}/activate")
+    @RequiresPermission(Permission.AGENTS_MANAGE)
     ResponseEntity<?> activate(@PathVariable UUID id, HttpServletRequest request) {
         return answer(service.activate(AdminGuard.currentAdmin(request), id, request.getRemoteAddr()));
     }
 
     @PostMapping("/admin/api/agents/{id}/secret")
+    @RequiresPermission(Permission.AGENTS_MANAGE)
     ResponseEntity<?> rotateSecret(@PathVariable UUID id, HttpServletRequest request) {
         Optional<String> secret = service.rotateSecret(AdminGuard.currentAdmin(request), id, request.getRemoteAddr());
         if (secret.isEmpty()) {
@@ -97,6 +125,7 @@ public class AdminAgentController {
     }
 
     @DeleteMapping("/admin/api/agents/{id}")
+    @RequiresPermission(Permission.AGENTS_MANAGE)
     ResponseEntity<?> delete(@PathVariable UUID id, HttpServletRequest request) {
         return answer(service.delete(AdminGuard.currentAdmin(request), id, request.getRemoteAddr()));
     }
@@ -128,8 +157,9 @@ public class AdminAgentController {
      *
      * @param userOnly   means "a person logged in" (openid, profile, email)
      * @param canBeRisky an action the user can be asked to approve one by one; never a user-only scope
+     * @param alwaysRisky the user approves every single use, so it cannot be registered without being risky
      */
-    record ScopeOption(String name, String description, boolean userOnly, boolean canBeRisky) {
+    record ScopeOption(String name, String description, boolean userOnly, boolean canBeRisky, boolean alwaysRisky) {
     }
 
     /** The answer to register / rotate: the secret, the only time anyone sees it. */

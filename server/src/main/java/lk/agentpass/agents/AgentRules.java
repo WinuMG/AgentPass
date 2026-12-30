@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lk.agentpass.admin.ClientRules;
 import lk.agentpass.authn.User;
@@ -24,6 +25,11 @@ public final class AgentRules {
     static final int MAX_RESOURCES = 5;
     /** An agent's permission always ends, and never more than a year ahead: the owner must renew it. */
     static final Duration MAX_LIFETIME = Duration.ofDays(365);
+    /**
+     * Actions nobody can switch the approval off for, not even an administrator: the person approves every payment.
+     * Otherwise whoever registers an agent could let it pay without asking anyone.
+     */
+    public static final Set<String> ALWAYS_RISKY = Set.of("payments:write");
 
     private AgentRules() {
     }
@@ -100,6 +106,9 @@ public final class AgentRules {
             errors.put("riskyScopes", "Risky scopes must be among the allowed scopes");
         } else if (risky.stream().anyMatch(ScopeDescriptions.USER_ONLY::contains)) {
             errors.put("riskyScopes", "openid, profile and email are never risky");
+        } else {
+            ALWAYS_RISKY.stream().filter(allowed::contains).filter(scope -> !risky.contains(scope)).findFirst()
+                    .ifPresent(scope -> errors.put("riskyScopes", scope + " always needs the person's approval"));
         }
 
         List<String> uris = registration.redirectUris();

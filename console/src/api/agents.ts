@@ -35,6 +35,8 @@ export interface AgentScopeOption {
   /** openid, profile, email: never risky. */
   userOnly: boolean
   canBeRisky: boolean
+  /** The user approves every single use; the server refuses the agent when it is not risky. */
+  alwaysRisky: boolean
 }
 
 /** An API AgentPass issues tokens for (agentpass.resources on the server). */

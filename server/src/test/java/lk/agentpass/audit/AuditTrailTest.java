@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.agents.AgentService;
 import lk.agentpass.agents.AgentService.Registered;
@@ -269,7 +270,7 @@ class AuditTrailTest {
     @Test
     void adminActionsNameTheAdmin() throws Exception {
         User admin = signupService.signup("admin-" + UUID.randomUUID() + "@example.com", PASSWORD);
-        jdbc.update("update users set is_admin = true where id = ?", admin.getId());
+        TestRoles.makeAdmin(jdbc, admin.getId());
         MockHttpSession adminSession = session(admin);
         adminSession.setAttribute(SessionKeys.LOGIN_METHOD, "passkey");
 

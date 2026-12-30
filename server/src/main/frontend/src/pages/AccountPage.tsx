@@ -248,7 +248,7 @@ function Overview({ account, passkeys }: { account: Account; passkeys: number })
           </a>
         </li>
       </ul>
-      {account.admin && account.consoleUrl !== null && (
+      {account.consoleUrl !== null && (
         <a className="button" href={account.consoleUrl}>
           Open the admin console
         </a>

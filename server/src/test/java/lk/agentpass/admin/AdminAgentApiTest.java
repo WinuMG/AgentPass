@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.SignupService;
@@ -66,7 +67,7 @@ class AdminAgentApiTest {
     @BeforeEach
     void setUp() {
         admin = newUser("admin");
-        jdbc.update("update users set is_admin = true where id = ?", admin.getId());
+        TestRoles.makeAdmin(jdbc, admin.getId());
         adminSession = session(admin);
         kasun = newUser("kasun");
     }
@@ -162,6 +163,8 @@ class AdminAgentApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scopes[?(@.name == 'openid')].canBeRisky").value(false))
                 .andExpect(jsonPath("$.scopes[?(@.name == 'payments:write')].canBeRisky").value(true))
+                .andExpect(jsonPath("$.scopes[?(@.name == 'payments:write')].alwaysRisky").value(true))
+                .andExpect(jsonPath("$.scopes[?(@.name == 'doctors:read')].alwaysRisky").value(false))
                 .andExpect(jsonPath("$.scopes[?(@.name == 'payments:write')].description")
                         .value("Make payments for you"))
                 .andExpect(jsonPath("$.resources[0].uri").value("https://mcp.medibot.local"))

@@ -27,6 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.authn.MfaPending;
 import lk.agentpass.authn.SessionKeys;
@@ -369,7 +370,7 @@ class TotpFlowTest {
     @Test
     void anAdminWhoCameFromTheConsoleIsSentBackThereAfterTheCode() throws Exception {
         // The console's "Open AgentPass login" link is /login?to=console; the login page passes "to" along.
-        jdbc.update("update users set is_admin = true where id = ?", user.getId());
+        TestRoles.makeAdmin(jdbc, user.getId());
         String secret = enableTotp();
         MockHttpSession browser = new MockHttpSession();
         mvc.perform(post("/api/auth/login").session(browser).with(csrf()).contentType(MediaType.APPLICATION_JSON)

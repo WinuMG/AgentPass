@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -191,7 +192,7 @@ class LoginTest {
                 .andExpect(jsonPath("$.consoleUrl").doesNotExist());
 
         // An admin's Account page links to the console (its address comes from the server's settings).
-        jdbc.update("update users set is_admin = true where id = ?", user.getId());
+        TestRoles.makeAdmin(jdbc, user.getId());
         mvc.perform(get("/api/account").session(session))
                 .andExpect(jsonPath("$.admin").value(true))
                 .andExpect(jsonPath("$.consoleUrl").value("http://localhost:5173"));

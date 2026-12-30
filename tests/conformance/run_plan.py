@@ -95,7 +95,7 @@ def make_client(args: argparse.Namespace, user: Account, number: int) -> dict[st
             browser.signup(user)
         admin = Account(f"admin-{secrets.token_hex(3)}@example.com", secrets.token_urlsafe(18))
         browser.signup(admin)
-        sql = f"update users set is_admin = true where email = '{admin.email}';\n"
+        sql = f"insert into user_roles (user_id, role) select id, 'ADMIN' from users where email = '{admin.email}';\n"
         subprocess.run(shlex.split(args.admin_sql), input=sql, text=True, check=True, capture_output=True)
         browser.login(admin)
         browser.turn_on_totp()

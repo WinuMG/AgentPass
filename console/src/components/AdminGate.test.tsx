@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { account, jsonResponse, mockFetch, renderApp } from '../test/helpers.tsx'
+import { jsonResponse, me, mockFetch, renderApp } from '../test/helpers.tsx'
 
 const EMPTY_PAGE = { items: [], page: 0, size: 20, total: 0 }
 
@@ -16,11 +16,11 @@ describe('AdminGate', () => {
     expect(link).not.toHaveAttribute('target')
   })
 
-  it('says when the account is not an admin', async () => {
-    mockFetch(jsonResponse(403, { status: 403, code: 'forbidden', detail: 'Admins only' }))
+  it('says when the account has no console role', async () => {
+    mockFetch(jsonResponse(403, { status: 403, code: 'forbidden', detail: 'No role' }))
     renderApp('/users')
 
-    expect(await screen.findByRole('heading', { name: 'Your account is not an admin' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Your account cannot use the console' })).toBeInTheDocument()
   })
 
   it('asks for a passkey or 2-step login after a password-only login', async () => {
@@ -35,7 +35,7 @@ describe('AdminGate', () => {
   it('checks again when the tab gets focus after logging in elsewhere', async () => {
     const fetchMock = mockFetch(
       jsonResponse(401, { status: 401, code: 'not_logged_in', detail: 'Log in first' }),
-      jsonResponse(200, account()),
+      jsonResponse(200, me()),
       jsonResponse(200, EMPTY_PAGE),
     )
     renderApp('/users')

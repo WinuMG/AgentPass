@@ -10,7 +10,7 @@ The audit log can never be deleted (a database trigger refuses it), so each demo
 What it does, through AgentPass's own APIs (so every step is checked and audited like a real one):
 1. Checks AgentPass is up and knows the medibot-mcp client (only the dev profile registers it).
 2. Signs up Kasun and Nimal (the patients) and an admin. An account that exists already is kept.
-3. Makes the admin an admin: the one step done in SQL, because no API may do it (README, "Admin console").
+3. Makes the admin an administrator: the one step done in SQL, because no API may do it (README, "Admin console").
 4. Logs the admin in with a 2-step code (turning 2-step login on the first time): the admin API needs a strong
    login.
 5. Registers MediBot as an AI agent of Kasun's (or keeps the one from the last run).
@@ -179,7 +179,10 @@ def make_admin(args: argparse.Namespace, email: str) -> None:
         f"email={email}",
         "-tA",
     ]
-    sql = "update users set is_admin = true where lower(email) = lower(:'email') returning id;\n"
+    sql = (
+        "insert into user_roles (user_id, role) select id, 'ADMIN' from users where lower(email) = lower(:'email') "
+        "on conflict (user_id, role) do update set role = excluded.role returning user_id;\n"
+    )
     done = subprocess.run(command, input=sql, capture_output=True, text=True, check=False)
     if done.returncode != 0 or not done.stdout.strip():
         raise DemoError(f"the SQL step failed: {(done.stderr or done.stdout).strip() or 'no such account'}")

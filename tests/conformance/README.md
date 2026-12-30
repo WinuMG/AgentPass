@@ -84,8 +84,8 @@ Then:
 
 1. **Accounts** (in the conformance database). Sign up an admin at `http://localhost:8090/signup`, turn on 2-step
    at `http://localhost:8090/account/totp`, and make it an admin:
-   `docker exec deploy-postgres-1 psql -U agentpass -d agentpass_conformance -c "UPDATE users SET is_admin = TRUE
-   WHERE email = '<admin email>';"`. Sign up a second, plain **test user** in the conformance Chrome window at
+   `docker exec deploy-postgres-1 psql -U agentpass -d agentpass_conformance -c "INSERT INTO user_roles
+   (user_id, role) SELECT id, 'ADMIN' FROM users WHERE email = '<admin email>';"`. Sign up a second, plain **test user** in the conformance Chrome window at
    `https://host.docker.internal:9443/signup`: the suite's logins use it.
 2. **Clients**, in the console (`$env:AGENTPASS_URL = "http://localhost:8090"; npm run dev` in `console/`): two
    confidential apps, `conformance-client-1` and `conformance-client-2`, scopes `openid profile email`, grants

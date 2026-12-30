@@ -3,10 +3,10 @@ import type { AgentOptions, AgentView } from '../api/agents.ts'
 /** What GET /admin/api/agents/options answers. */
 export const AGENT_OPTIONS: AgentOptions = {
   scopes: [
-    { name: 'openid', description: 'Confirm who you are', userOnly: true, canBeRisky: false },
-    { name: 'doctors:read', description: 'See the list of doctors', userOnly: false, canBeRisky: true },
-    { name: 'appointments:book', description: 'Book appointments for you', userOnly: false, canBeRisky: true },
-    { name: 'payments:write', description: 'Make payments for you', userOnly: false, canBeRisky: true },
+    { name: 'openid', description: 'Confirm who you are', userOnly: true, canBeRisky: false, alwaysRisky: false },
+    { name: 'doctors:read', description: 'See the list of doctors', userOnly: false, canBeRisky: true, alwaysRisky: false },
+    { name: 'appointments:book', description: 'Book appointments for you', userOnly: false, canBeRisky: true, alwaysRisky: false },
+    { name: 'payments:write', description: 'Make payments for you', userOnly: false, canBeRisky: true, alwaysRisky: true },
   ],
   resources: [
     {

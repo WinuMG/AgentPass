@@ -13,6 +13,9 @@ import { Alert, type AlertMessage } from '../components/Alert.tsx'
 import { ConfirmDeleteDialog } from '../components/ConfirmDeleteDialog.tsx'
 import { EmailSearch } from '../components/EmailSearch.tsx'
 import { Pager } from '../components/Pager.tsx'
+import { RoleDialog, RoleTable } from '../components/Roles.tsx'
+import { useMay, useMe } from '../lib/me.ts'
+import { ROLE_TEXT } from '../lib/roles.ts'
 import { useConfirm } from '../lib/useConfirm.tsx'
 import { useLatest } from '../lib/useLatest.ts'
 import { useListParams } from '../lib/useListParams.ts'
@@ -55,14 +58,16 @@ const ACTIONS: Record<Action, ActionText> = {
   },
 }
 
-/** Accounts: search, page through, disable / enable, reset 2-step verification, and delete (FR-09). */
-export default function Users({ me }: { me: UserView }) {
+/** Accounts: search, page through, disable / enable, reset 2-step verification, delete, and console roles (FR-09). */
+export default function Users() {
+  const me = useMe()
   const { params, page, update, goToPage } = useListParams()
   const search = params.get('search') ?? ''
 
   const [message, setMessage] = useState<AlertMessage | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<UserView | null>(null)
+  const [changingRoles, setChangingRoles] = useState<UserView | null>(null)
   const [reloads, setReloads] = useState(0)
   const { ask, dialog } = useConfirm()
   const { result, loading } = useLatest(
@@ -98,6 +103,12 @@ export default function Users({ me }: { me: UserView }) {
     setReloads((count) => count + 1)
   }
 
+  function rolesChanged(user: UserView) {
+    setChangingRoles(null)
+    setMessage({ tone: 'success', text: `The roles of ${user.email} are changed. They apply at once.` })
+    setReloads((count) => count + 1)
+  }
+
   return (
     <section>
       <header className="page-header">
@@ -123,7 +134,7 @@ export default function Users({ me }: { me: UserView }) {
               <th scope="col">Email</th>
               <th scope="col">Verified</th>
               <th scope="col">Created</th>
-              <th scope="col">Admin</th>
+              <th scope="col">Roles</th>
               <th scope="col">2-step</th>
               <th scope="col">Passkeys</th>
               <th scope="col">Status</th>
@@ -140,6 +151,10 @@ export default function Users({ me }: { me: UserView }) {
                 isMe={user.id === me.id}
                 busy={busyId !== null}
                 onAction={(action) => void act(user, action)}
+                onRoles={() => {
+                  setMessage(null)
+                  setChangingRoles(user)
+                }}
                 onDelete={() => {
                   setMessage(null)
                   setDeleting(user)
@@ -159,7 +174,16 @@ export default function Users({ me }: { me: UserView }) {
 
       {result && <Pager page={page} pageSize={PAGE_SIZE} total={result.total} onPage={goToPage} />}
 
+      <RoleTable />
+
       {dialog}
+      {changingRoles && (
+        <RoleDialog
+          user={changingRoles}
+          onClose={() => setChangingRoles(null)}
+          onChanged={() => rolesChanged(changingRoles)}
+        />
+      )}
       {deleting && (
         <ConfirmDeleteDialog
           title={`Delete ${deleting.email}?`}
@@ -184,10 +208,12 @@ interface UserRowProps {
   isMe: boolean
   busy: boolean
   onAction: (action: Action) => void
+  onRoles: () => void
   onDelete: () => void
 }
 
-function UserRow({ user, isMe, busy, onAction, onDelete }: UserRowProps) {
+function UserRow({ user, isMe, busy, onAction, onRoles, onDelete }: UserRowProps) {
+  const may = useMay()
   return (
     <tr>
       <th scope="row" className="email">
@@ -197,7 +223,13 @@ function UserRow({ user, isMe, busy, onAction, onDelete }: UserRowProps) {
       <td>
         <time dateTime={user.createdAt}>{new Date(user.createdAt).toLocaleDateString()}</time>
       </td>
-      <td>{user.admin ? 'Admin' : ''}</td>
+      <td>
+        {user.roles.map((role) => (
+          <span key={role} className="badge">
+            {ROLE_TEXT[role].name}
+          </span>
+        ))}
+      </td>
       <td>{user.totpEnabled ? 'On' : 'Off'}</td>
       <td>{user.passkeyCount}</td>
       <td>
@@ -208,30 +240,46 @@ function UserRow({ user, isMe, busy, onAction, onDelete }: UserRowProps) {
           <span className="muted">You</span>
         ) : (
           <>
-            {user.disabled ? (
+            {may('roles:manage') && (
               <button type="button" className="button" disabled={busy}
-                aria-label={`Enable ${user.email}`} onClick={() => onAction('enable')}>
-                Enable
-              </button>
-            ) : (
-              <button type="button" className="button danger" disabled={busy}
-                aria-label={`Disable ${user.email}`} onClick={() => onAction('disable')}>
-                Disable
+                aria-label={`Change the roles of ${user.email}`} onClick={onRoles}>
+                Roles
               </button>
             )}
-            {user.totpEnabled && (
-              <button type="button" className="button" disabled={busy}
-                aria-label={`Reset 2-step for ${user.email}`} onClick={() => onAction('reset')}>
-                Reset 2-step
-              </button>
+            {may('users:manage') && (
+              <UserActions user={user} busy={busy} onAction={onAction} onDelete={onDelete} />
             )}
-            <button type="button" className="button danger" disabled={busy}
-              aria-label={`Delete ${user.email}`} onClick={onDelete}>
-              Delete
-            </button>
           </>
         )}
       </td>
     </tr>
+  )
+}
+
+function UserActions({ user, busy, onAction, onDelete }: Omit<UserRowProps, 'isMe' | 'onRoles'>) {
+  return (
+    <>
+      {user.disabled ? (
+        <button type="button" className="button" disabled={busy}
+          aria-label={`Enable ${user.email}`} onClick={() => onAction('enable')}>
+          Enable
+        </button>
+      ) : (
+        <button type="button" className="button danger" disabled={busy}
+          aria-label={`Disable ${user.email}`} onClick={() => onAction('disable')}>
+          Disable
+        </button>
+      )}
+      {user.totpEnabled && (
+        <button type="button" className="button" disabled={busy}
+          aria-label={`Reset 2-step for ${user.email}`} onClick={() => onAction('reset')}>
+          Reset 2-step
+        </button>
+      )}
+      <button type="button" className="button danger" disabled={busy}
+        aria-label={`Delete ${user.email}`} onClick={onDelete}>
+        Delete
+      </button>
+    </>
   )
 }

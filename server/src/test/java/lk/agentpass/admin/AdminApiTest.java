@@ -21,6 +21,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import lk.agentpass.TestRoles;
 import lk.agentpass.TestcontainersConfiguration;
 import lk.agentpass.authn.SessionKeys;
 import lk.agentpass.authn.SignupService;
@@ -79,7 +80,7 @@ class AdminApiTest {
     @BeforeEach
     void setUp() {
         admin = newUser("admin");
-        jdbc.update("update users set is_admin = true where id = ?", admin.getId());
+        TestRoles.makeAdmin(jdbc, admin.getId());
         adminSession = session(admin, "passkey");
         Set<String> keys = redis.keys("*-fail:*");
         if (keys != null && !keys.isEmpty()) {
@@ -121,7 +122,7 @@ class AdminApiTest {
     @Test
     void takingAdminRightsAwayWorksAtOnce() throws Exception {
         mvc.perform(get("/admin/api/users").session(adminSession)).andExpect(status().isOk());
-        jdbc.update("update users set is_admin = false where id = ?", admin.getId());
+        TestRoles.takeAll(jdbc, admin.getId());
 
         mvc.perform(get("/admin/api/users").session(adminSession)).andExpect(status().isForbidden());
     }
@@ -210,7 +211,7 @@ class AdminApiTest {
     @Test
     void anotherAdminCanBeDisabledWhileOneStaysActive() throws Exception {
         User other = newUser("admin2");
-        jdbc.update("update users set is_admin = true where id = ?", other.getId());
+        TestRoles.makeAdmin(jdbc, other.getId());
 
         mvc.perform(post("/admin/api/users/" + other.getId() + "/disable").session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
@@ -219,10 +220,11 @@ class AdminApiTest {
     @Test
     void twoAdminsRemovingEachOtherAtOnceLeaveOneAdmin() throws Exception {
         for (int round = 0; round < 10; round++) {
-            jdbc.update("update users set is_admin = false");
+            jdbc.update("delete from user_roles");
             User one = newUser("admin-one");
             User two = newUser("admin-two");
-            jdbc.update("update users set is_admin = true where id in (?, ?)", one.getId(), two.getId());
+            TestRoles.makeAdmin(jdbc, one.getId());
+            TestRoles.makeAdmin(jdbc, two.getId());
             CountDownLatch start = new CountDownLatch(1);
             try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
                 Future<Integer> first = pool.submit(() -> disableWhen(start, one, two));
@@ -231,8 +233,9 @@ class AdminApiTest {
                 // The loser is refused as the last admin (409), or no longer an admin at all (401).
                 assertThat(List.of(first.get(), second.get())).containsOnlyOnce(204);
             }
-            assertThat(jdbc.queryForObject("select count(*) from users where is_admin and not disabled",
-                    Integer.class)).as("active admins after round " + round).isEqualTo(1);
+            assertThat(jdbc.queryForObject("select count(*) from users u join user_roles r on r.user_id = u.id"
+                    + " where r.role = 'ADMIN' and not u.disabled", Integer.class))
+                    .as("active admins after round " + round).isEqualTo(1);
         }
     }
 

@@ -1,4 +1,4 @@
-// The admin's own session. It belongs to AgentPass, not to the Admin API (server class lk.agentpass.authn.LoginController).
+// The session of whoever uses the console. It belongs to AgentPass, not to the Admin API (server class lk.agentpass.authn.LoginController).
 import { post } from './client.ts'
 
 /** Ends the login everywhere in this browser: the console and the account pages share it. */

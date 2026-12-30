@@ -4,7 +4,7 @@ import type { AuditRow } from '../api/audit.ts'
 import { agent } from '../test/agents.ts'
 import { account, fakeServer, jsonResponse, renderApp, type Call } from '../test/helpers.tsx'
 
-const KASUN = account({ id: '00000000-0000-0000-0000-000000000002', email: 'kasun@example.com', admin: false })
+const KASUN = account({ id: '00000000-0000-0000-0000-000000000002', email: 'kasun@example.com', roles: [] })
 const MEDIBOT = agent()
 const OPTIONS = {
   types: ['login.success', 'login.failure', 'token.exchanged', 'token.exchange_denied'],

@@ -1262,3 +1262,17 @@ legend {
     transition-duration: 1ms !important;
   }
 }
+
+/* ---------- Folded text ---------- */
+
+.more-info {
+  margin-top: var(--s6);
+}
+
+.more-info > summary {
+  min-height: var(--tap);
+  align-content: center;
+  color: var(--link);
+  font-weight: 600;
+  cursor: pointer;
+}

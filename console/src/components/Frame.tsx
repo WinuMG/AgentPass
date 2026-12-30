@@ -2,8 +2,9 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink } from 'react-router'
 import { messageOf } from '../api/client.ts'
 import { logout } from '../api/session.ts'
-import type { UserView } from '../api/users.ts'
+import type { Permission } from '../api/users.ts'
 import { ACCOUNT_URL, LOGGED_OUT_URL } from '../lib/agentpass.ts'
+import { useMay, useMe } from '../lib/me.ts'
 import { leaveFor } from '../navigation.ts'
 import { Alert } from './Alert.tsx'
 import {
@@ -20,17 +21,22 @@ import {
   UsersIcon,
 } from './icons.tsx'
 
-const PAGES = [
-  { path: '/', title: 'Overview', icon: <HomeIcon /> },
-  { path: '/users', title: 'Users', icon: <UsersIcon /> },
-  { path: '/apps', title: 'Apps', icon: <AppIcon /> },
-  { path: '/agents', title: 'Agents', icon: <BotIcon /> },
-  { path: '/consents', title: 'Permissions given', icon: <ShieldCheckIcon /> },
-  { path: '/audit', title: 'Audit log', icon: <ListIcon /> },
+const PAGES: { path: string; title: string; icon: ReactNode; needs: Permission }[] = [
+  { path: '/', title: 'Overview', icon: <HomeIcon />, needs: 'console:use' },
+  { path: '/users', title: 'Users', icon: <UsersIcon />, needs: 'users:read' },
+  { path: '/apps', title: 'Apps', icon: <AppIcon />, needs: 'apps:read' },
+  { path: '/agents', title: 'Agents', icon: <BotIcon />, needs: 'agents:read' },
+  { path: '/consents', title: 'Permissions given', icon: <ShieldCheckIcon />, needs: 'consents:read' },
+  { path: '/audit', title: 'Audit log', icon: <ListIcon />, needs: 'audit:read' },
 ]
 
-/** Around every page of the console: the menu, who is logged in, and the way out. On a phone the menu folds away. */
-export function Frame({ me, children }: { me: UserView; children: ReactNode }) {
+/**
+ * Around every page of the console: the menu with the pages this person may see, who is logged in, and the way
+ * out. On a phone the menu folds away.
+ */
+export function Frame({ children }: { children: ReactNode }) {
+  const me = useMe()
+  const may = useMay()
   const menuId = useId()
   const [open, setOpen] = useState(false)
   const [leaving, setLeaving] = useState(false)
@@ -88,7 +94,7 @@ export function Frame({ me, children }: { me: UserView; children: ReactNode }) {
         </div>
         <div className="sidebar-menu" id={menuId}>
           <nav aria-label="Console">
-            {PAGES.map((page) => (
+            {PAGES.filter((page) => may(page.needs)).map((page) => (
               <NavLink key={page.path} to={page.path} end={page.path === '/'} onClick={() => setOpen(false)}>
                 {page.icon}
                 {page.title}
