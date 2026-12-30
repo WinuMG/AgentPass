@@ -129,7 +129,7 @@ list in [6.1](06-acceptance-and-risks.md#61-when-is-something-finished) is true,
 | Task | Day | Package | What to do | Hours | Finished when |
 |---|---|---|---|---|---|
 | 1.1 | Mon | — | **Order what takes time:** buy the domain (D-02), open the hosting account and the DNS account (D-03), open a free test account at a payment provider (D-05), name the second person with access (D-10), send the client the list in [7.4](07-handover-plan.md#74-what-stays-open-on-the-last-day) | 2 | Domain and accounts exist; the client has the list in writing |
-| 1.2 | Mon | [WP-00](05-work-packages.md#wp-00) | Write `CLAUDE.md`, the rules for the AI | 2 | A new AI session answers "What are the rules here?" correctly |
+| 1.2 | Mon | [WP-00](05-work-packages.md#wp-00) | Write `docs/development-rules.md`, the rules for everyone who changes the code | 2 | Someone new answers "What are the rules here?" from that file alone |
 | 1.3 | Mon | [WP-01](05-work-packages.md#wp-01) | Make CI green on GitHub. Write down the answers for FA-29, FA-31 and FA-40 | 3 | All jobs green on `main` |
 | 1.4 | Mon | [WP-02](05-work-packages.md#wp-02) | Start from a fresh clone on another computer, run the demo once with a real phone, tag `v1.0.0` | 3 | You can always go back to a working version |
 | 1.5 | Tue | [WP-03](05-work-packages.md#wp-03) | A full Redis answers 503 (FA-38) | 2 | Login and `/introspect` answer 503 with `Retry-After` |
